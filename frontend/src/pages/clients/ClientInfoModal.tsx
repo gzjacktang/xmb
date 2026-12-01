@@ -6,7 +6,7 @@ import { CopyOutlined, EyeOutlined, QrcodeOutlined, ReloadOutlined } from '@ant-
 import { ClipboardManager, HttpUtil, IntlUtil, SizeFormatter } from '@/utils';
 import { formatInboundLabel } from '@/lib/inbounds/label';
 import { normalizeClientIps, type ClientIpInfo } from '@/lib/clients/ip-log';
-import { loadClientShareLinks } from '@/lib/clients/share-links';
+import { buildClientSubUrl, loadClientShareLinks } from '@/lib/clients/share-links';
 import { useDatepicker } from '@/hooks/useDatepicker';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
 import { isPostQuantumLink } from '@/lib/xray/inbound-link';
@@ -36,6 +36,8 @@ interface ClientInfoModalProps {
   client: ClientRecord | null;
   inboundsById: Record<number, InboundOption>;
   isOnline: boolean;
+  subPath?: string;
+  webDomain?: string;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -49,6 +51,8 @@ export default function ClientInfoModal({
   client,
   inboundsById,
   isOnline,
+  subPath,
+  webDomain,
   onOpenChange,
 }: ClientInfoModalProps) {
   const { datepicker } = useDatepicker();
@@ -94,6 +98,10 @@ export default function ClientInfoModal({
     return r > 0 ? r : 0;
   }, [totalBytes, used]);
 
+  const subUrl = useMemo(
+    () => buildClientSubUrl(client?.subId, { subPath, webDomain }),
+    [client?.subId, subPath, webDomain],
+  );
   const wgInbound = useMemo(() => findWireguardInbound(client, inboundsById), [client, inboundsById]);
   const wgConfigText = useMemo(() => {
     if (!client || !wgInbound || !isWireguardClient(client)) return '';
@@ -173,6 +181,15 @@ export default function ClientInfoModal({
                       : <Tag color="red">{t('none')}</Tag>}
                   </td>
                 </tr>
+                {client.subId && (
+                  <tr>
+                    <td>{t('pages.clients.subId')}</td>
+                    <td>
+                      <Tag className="info-large-tag">{client.subId}</Tag>
+                      <Button size="small" type="text" icon={<CopyOutlined />} aria-label={t('copy')} onClick={() => copyValue(client.subId!)} />
+                    </td>
+                  </tr>
+                )}
                 {client.uuid && (
                   <tr>
                     <td>{t('pages.clients.uuid')}</td>
@@ -307,6 +324,31 @@ export default function ClientInfoModal({
                 </tr>
               </tbody>
             </table>
+
+            {subUrl && (
+              <>
+                <Divider>{t('pages.clients.subscription')}</Divider>
+                <div className="link-row">
+                  <Tag color="blue" className="link-row-tag">SUB</Tag>
+                  <span className="link-row-title" title={subUrl}>{subUrl}</span>
+                  <div className="link-row-actions">
+                    <Tooltip title={t('pages.clients.copySubLink')}>
+                      <Button size="small" icon={<CopyOutlined />} aria-label={t('pages.clients.copySubLink')} onClick={() => copyValue(subUrl)} />
+                    </Tooltip>
+                    <Popover
+                      trigger="click"
+                      placement="left"
+                      destroyOnHidden
+                      content={<QrPanel value={subUrl} remark={client.email || 'subscription'} size={220} />}
+                    >
+                      <Tooltip title={t('pages.clients.qrCode')}>
+                        <Button size="small" icon={<QrcodeOutlined />} aria-label={t('pages.clients.qrCode')} />
+                      </Tooltip>
+                    </Popover>
+                  </div>
+                </div>
+              </>
+            )}
 
             {links.length > 0 && (
               <>

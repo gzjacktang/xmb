@@ -117,6 +117,7 @@ type Server struct {
 	api     *controller.APIController
 	ws      *controller.WebSocketController
 	agentWS *controller.AgentWSController
+	sub     *controller.SubController
 
 	xrayService    service.XrayService
 	settingService service.SettingService
@@ -268,6 +269,16 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		}
 	}
 
+	subPath, spErr := s.settingService.GetSubPath()
+	if spErr != nil || subPath == "" {
+		subPath = "s"
+	}
+	s.sub = controller.NewSubController()
+	engine.GET("/"+subPath+"/:subId", s.sub.HandleSub)
+	if basePath != "/" {
+		g.GET("/"+subPath+"/:subId", s.sub.HandleSub)
+	}
+
 	// Chrome DevTools endpoint for debugging web apps
 	engine.GET("/.well-known/appspecific/com.chrome.devtools.json", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{})
@@ -415,6 +426,7 @@ func (s *Server) start(restartXray bool) (err error) {
 		Authenticate: s.nodeService.AuthenticateAgentToken,
 		OnHello:      s.nodeService.HandleAgentHello,
 		OnHeartbeat:  s.nodeService.HandleAgentHeartbeat,
+		OnTraffic:    s.nodeService.HandleAgentTraffic,
 		OnOffline:    s.nodeService.HandleAgentOffline,
 		SyncNode:     s.nodeService.SyncAgentNode,
 	})

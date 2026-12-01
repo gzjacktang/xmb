@@ -312,6 +312,28 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 		return false, common.NewError("Duplicate email:", existEmail)
 	}
 
+	for i := range clients {
+		if strings.TrimSpace(clients[i].SubID) != "" {
+			continue
+		}
+		resolved := ""
+		if emailSubIDs != nil {
+			resolved = emailSubIDs[strings.ToLower(clients[i].Email)]
+		} else if rec, rErr := s.GetRecordByEmail(nil, clients[i].Email); rErr == nil && rec != nil {
+			resolved = rec.SubID
+		}
+		if strings.TrimSpace(resolved) == "" {
+			resolved = random.NumLower(16)
+		}
+		clients[i].SubID = resolved
+		if i < len(interfaceClients) {
+			if cm, ok := interfaceClients[i].(map[string]any); ok {
+				cm["subId"] = resolved
+				interfaceClients[i] = cm
+			}
+		}
+	}
+
 	oldInbound, err := inboundSvc.GetInbound(data.Id)
 	if err != nil {
 		return false, err

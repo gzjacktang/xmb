@@ -14,6 +14,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
 	"gorm.io/gorm"
@@ -56,31 +57,37 @@ func (s *InboundService) maintainTrafficLocked() (bool, bool, error) {
 		needRestart          bool
 		disabledClientsCount int64
 		renewedMtprotoIDs    []int
+		renewedAgentNodes    []int
+		agentClientDrops     []agentClientDropAction
+		disabledAgentNodes   []int
 	)
 	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var err error
-		needRestart0, count, mtprotoIDs, err := s.autoRenewClientsWithSidecars(tx)
+		needRestart0, count, mtprotoIDs, renewNodes, err := s.autoRenewClientsWithActions(tx)
 		if err != nil {
 			return fmt.Errorf("renew clients: %w", err)
 		}
 		renewedMtprotoIDs = mtprotoIDs
+		renewedAgentNodes = renewNodes
 		if count > 0 {
 			logger.Debugf("%v clients renewed", count)
 		}
 
-		needRestart1, count, err := s.disableInvalidClients(tx)
+		needRestart1, count, drops, err := s.disableInvalidClientsWithActions(tx)
 		if err != nil {
 			return fmt.Errorf("disable invalid clients: %w", err)
 		}
+		agentClientDrops = drops
 		if count > 0 {
 			logger.Debugf("%v clients disabled", count)
 			disabledClientsCount = count
 		}
 
-		needRestart2, count, err := s.disableInvalidInbounds(tx)
+		needRestart2, count, disabledNodes, err := s.disableInvalidInboundsWithActions(tx)
 		if err != nil {
 			return fmt.Errorf("disable invalid inbounds: %w", err)
 		}
+		disabledAgentNodes = disabledNodes
 		if count > 0 {
 			logger.Debugf("%v inbounds disabled", count)
 		}
@@ -93,6 +100,21 @@ func (s *InboundService) maintainTrafficLocked() (bool, bool, error) {
 	}
 	for _, inboundID := range renewedMtprotoIDs {
 		s.applyLocalMtproto(inboundID)
+	}
+	if len(agentClientDrops) > 0 {
+		s.dispatchAgentClientDrops(agentClientDrops)
+	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		for _, nodeID := range renewedAgentNodes {
+			if hub.IsOnline(nodeID) {
+				hub.TriggerSync(nodeID)
+			}
+		}
+		for _, nodeID := range disabledAgentNodes {
+			if hub.IsOnline(nodeID) {
+				hub.TriggerSync(nodeID)
+			}
+		}
 	}
 	return needRestart, disabledClientsCount > 0, nil
 }
@@ -114,6 +136,26 @@ func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic
 			if err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func (s *InboundService) addAgentInboundTraffic(tx *gorm.DB, nodeID int, traffics []*xray.Traffic) error {
+	if len(traffics) == 0 || nodeID <= 0 {
+		return nil
+	}
+	for _, traffic := range traffics {
+		if traffic == nil || !traffic.IsInbound {
+			continue
+		}
+		err := tx.Model(&model.Inbound{}).Where("tag = ? AND node_id = ?", traffic.Tag, nodeID).
+			Updates(map[string]any{
+				"up":   gorm.Expr(database.ClampedAddExpr("up"), traffic.Up),
+				"down": gorm.Expr(database.ClampedAddExpr("down"), traffic.Down),
+			}).Error
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -292,9 +334,13 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 		logger.Error(inbounds)
 		return nil, nil, err
 	}
+	dirtyNodes := make(map[int]struct{})
 	for _, ib := range inbounds {
 		if ib == nil {
 			continue
+		}
+		if ib.NodeID != nil {
+			dirtyNodes[*ib.NodeID] = struct{}{}
 		}
 		cs, gcErr := s.GetClients(ib)
 		if gcErr != nil {
@@ -303,6 +349,12 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 		}
 		if syncErr := s.clientService.SyncInbound(tx, ib.Id, cs); syncErr != nil {
 			logger.Warning("AddClientTraffic sync clients: SyncInbound failed", syncErr)
+		}
+	}
+	nodeSvc := NodeService{}
+	for _, nodeID := range slices.Sorted(maps.Keys(dirtyNodes)) {
+		if err := nodeSvc.MarkNodeDirtyTx(tx, nodeID); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -346,6 +398,11 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 }
 
 func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64, []int, error) {
+	needRestart, count, mtprotoIDs, _, err := s.autoRenewClientsWithActions(tx)
+	return needRestart, count, mtprotoIDs, err
+}
+
+func (s *InboundService) autoRenewClientsWithActions(tx *gorm.DB) (bool, int64, []int, []int, error) {
 	var traffics []*xray.ClientTraffic
 	now := time.Now().Unix() * 1000
 	var err, err1 error
@@ -356,13 +413,14 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 			Select("c.email").
 			Joins("JOIN clients c ON c.id = ci.client_id").
 			Joins("JOIN inbounds i ON i.id = ci.inbound_id").
-			Where("i.node_id IS NULL")).
+			Joins("LEFT JOIN nodes n ON n.id = i.node_id").
+			Where("i.node_id IS NULL OR n.mode = ? OR n.agent_token_hash <> ''", "agent")).
 		Find(&traffics).Error
 	if err != nil {
-		return false, 0, nil, err
+		return false, 0, nil, nil, err
 	}
 	if len(traffics) == 0 {
-		return false, 0, nil, nil
+		return false, 0, nil, nil, nil
 	}
 
 	var inbound_ids []int
@@ -374,6 +432,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 		client   map[string]any
 	}
 	var renewedMtprotoIDs []int
+	dirtyNodeSet := make(map[int]struct{})
 
 	renewEmails := make([]string, 0, len(traffics))
 	for _, traffic := range traffics {
@@ -386,7 +445,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 			Where("clients.email IN ?", batch).
 			Distinct().
 			Pluck("client_inbounds.inbound_id", &ids).Error; err != nil {
-			return false, 0, nil, err
+			return false, 0, nil, nil, err
 		}
 		inbound_ids = append(inbound_ids, ids...)
 	}
@@ -394,7 +453,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 	for _, batch := range chunkInts(inbound_ids, sqliteMaxVars) {
 		var page []*model.Inbound
 		if err = tx.Model(model.Inbound{}).Where("id IN ?", batch).Find(&page).Error; err != nil {
-			return false, 0, nil, err
+			return false, 0, nil, nil, err
 		}
 		inbounds = append(inbounds, page...)
 	}
@@ -408,7 +467,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 	}
 	lifecycleDisabled, err := lifecycleDisabledEmails(tx, switchedOff)
 	if err != nil {
-		return false, 0, nil, err
+		return false, 0, nil, nil, err
 	}
 	for inbound_index := range inbounds {
 		ib := inbounds[inbound_index]
@@ -423,6 +482,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 			cipher, _ = settings["method"].(string)
 		}
 		restoredInInbound := false
+		mutatedInbound := false
 		for client_index := range clients {
 			c := clients[client_index].(map[string]any)
 			email, _ := c["email"].(string)
@@ -430,6 +490,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 			if !ok {
 				continue
 			}
+			mutatedInbound = true
 			newExpiryTime := traffic.ExpiryTime
 			for newExpiryTime <= now {
 				newExpiryTime += (int64(traffic.Reset) * 86400000)
@@ -457,19 +518,22 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 			}
 			clients[client_index] = any(c)
 		}
+		if mutatedInbound && ib.NodeID != nil {
+			dirtyNodeSet[*ib.NodeID] = struct{}{}
+		}
 		if restoredInInbound && ib.NodeID == nil && ib.Enable && ib.Protocol == model.MTProto {
 			renewedMtprotoIDs = append(renewedMtprotoIDs, ib.Id)
 		}
 		settings["clients"] = clients
 		newSettings, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
-			return false, 0, nil, err
+			return false, 0, nil, nil, err
 		}
 		ib.Settings = string(newSettings)
 	}
 	err = tx.Save(inbounds).Error
 	if err != nil {
-		return false, 0, nil, err
+		return false, 0, nil, nil, err
 	}
 	for _, ib := range inbounds {
 		if ib == nil {
@@ -484,17 +548,24 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 			logger.Warning("autoRenewClients sync clients: SyncInbound failed", syncErr)
 		}
 	}
+	renewedAgentNodes := slices.Sorted(maps.Keys(dirtyNodeSet))
+	nodeSvc := NodeService{}
+	for _, nodeID := range renewedAgentNodes {
+		if err := nodeSvc.MarkNodeDirtyTx(tx, nodeID); err != nil {
+			return false, 0, nil, nil, err
+		}
+	}
 	err = tx.Save(traffics).Error
 	if err != nil {
-		return false, 0, nil, err
+		return false, 0, nil, nil, err
 	}
 	if err = clearGlobalTraffic(tx, renewEmails...); err != nil {
-		return false, 0, nil, err
+		return false, 0, nil, nil, err
 	}
 	if p != nil && len(clientsToAdd) > 0 {
 		err1 = s.xrayApi.Init(p.GetAPIPort())
 		if err1 != nil {
-			return true, int64(len(traffics)), renewedMtprotoIDs, nil
+			return true, int64(len(traffics)), renewedMtprotoIDs, renewedAgentNodes, nil
 		}
 		for _, clientToAdd := range clientsToAdd {
 			err1 = s.xrayApi.AddUser(clientToAdd.protocol, clientToAdd.tag, clientToAdd.client)
@@ -504,7 +575,7 @@ func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64,
 		}
 		s.xrayApi.Close()
 	}
-	return needRestart, int64(len(traffics)), renewedMtprotoIDs, nil
+	return needRestart, int64(len(traffics)), renewedMtprotoIDs, renewedAgentNodes, nil
 }
 
 // AddClientStat inserts a per-client accounting row, no-op on email

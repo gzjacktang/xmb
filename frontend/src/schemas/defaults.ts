@@ -8,6 +8,7 @@ export const DefaultsPayloadSchema = z.object({
   ipLimitEnable: z.boolean().optional(),
   accessLogEnable: z.boolean().optional(),
   webDomain: z.string().optional(),
+  subPath: z.string().optional(),
 }).loose();
 
 export type DefaultsPayload = z.infer<typeof DefaultsPayloadSchema>;

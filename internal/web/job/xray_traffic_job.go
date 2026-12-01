@@ -19,6 +19,7 @@ type XrayTrafficJob struct {
 	settingService  service.SettingService
 	xrayService     service.XrayService
 	inboundService  service.InboundService
+	nodeService     service.NodeService
 	outboundService outbound.OutboundService
 	runMu           sync.Mutex
 	pending         *xrayTrafficSample
@@ -78,66 +79,107 @@ func (j *XrayTrafficJob) pollTraffic(collect func() ([]*xray.Traffic, []*xray.Cl
 func (j *XrayTrafficJob) Run() {
 	j.runMu.Lock()
 	defer j.runMu.Unlock()
-	if j.pending == nil && !j.xrayService.IsXrayRunning() {
-		return
-	}
-	sample, needRestart, clientsDisabled := j.pollTraffic(j.xrayService.GetXrayTraffic)
-	if sample == nil {
-		return
-	}
-	traffics, clientTraffics := sample.traffics, sample.clients
-	if clientsDisabled {
-		restartOnDisable, settingErr := j.settingService.GetRestartXrayOnClientDisable()
-		if settingErr != nil {
-			logger.Warning("get RestartXrayOnClientDisable failed:", settingErr)
-		}
-		if restartOnDisable {
-			if !j.xrayService.IsXrayRunning() {
-				j.xrayService.QueueSessionDropRestart()
-				needRestart = true
-			} else if err := j.xrayService.RestartXrayDroppingSessions(); err != nil {
-				logger.Warning("reconcile xray after disabling clients failed:", err)
-				j.xrayService.QueueSessionDropRestart()
-				needRestart = true
-			}
-		}
-		websocket.BroadcastInvalidate(websocket.MessageTypeInbounds)
-	}
-	if needRestart {
-		j.xrayService.SetToNeedRestart()
-	}
-	if ExternalTrafficInformEnable, err := j.settingService.GetExternalTrafficInformEnable(); ExternalTrafficInformEnable {
-		j.informTrafficToExternalAPI(traffics, clientTraffics)
-	} else if err != nil {
-		logger.Warning("get ExternalTrafficInformEnable failed:", err)
-	}
 
-	if !j.xrayService.IsXrayRunning() {
+	localRunning := j.xrayService.IsXrayRunning()
+	var sample *xrayTrafficSample
+	var needRestart, clientsDisabled bool
+	if j.pending != nil || localRunning {
+		sample, needRestart, clientsDisabled = j.pollTraffic(j.xrayService.GetXrayTraffic)
+	}
+	nodeTraffics, agentClientDeltas, hasOnlineAgents := j.nodeService.MergedAgentLiveTraffic()
+	if sample == nil && !hasOnlineAgents {
 		return
 	}
 
-	movedTraffics, activeEmails, deltaActive := splitMovedClientTraffics(clientTraffics)
-	if onlineUsers, apiMode, ouErr := j.xrayService.GetOnlineUsers(); ouErr != nil {
-		logger.Debug("get online users from xray api failed:", ouErr)
-	} else if apiMode {
-		idleOnline := make([]string, 0, len(onlineUsers))
-		for _, u := range onlineUsers {
-			if !deltaActive[u.Email] {
-				activeEmails = append(activeEmails, u.Email)
-				idleOnline = append(idleOnline, u.Email)
+	var traffics []*xray.Traffic
+	var clientTraffics []*xray.ClientTraffic
+	if sample != nil {
+		traffics, clientTraffics = sample.traffics, sample.clients
+		if clientsDisabled {
+			restartOnDisable, settingErr := j.settingService.GetRestartXrayOnClientDisable()
+			if settingErr != nil {
+				logger.Warning("get RestartXrayOnClientDisable failed:", settingErr)
+			}
+			if restartOnDisable {
+				if !j.xrayService.IsXrayRunning() {
+					j.xrayService.QueueSessionDropRestart()
+					needRestart = true
+				} else if err := j.xrayService.RestartXrayDroppingSessions(); err != nil {
+					logger.Warning("reconcile xray after disabling clients failed:", err)
+					j.xrayService.QueueSessionDropRestart()
+					needRestart = true
+				}
+			}
+			websocket.BroadcastInvalidate(websocket.MessageTypeInbounds)
+		}
+		if needRestart {
+			j.xrayService.SetToNeedRestart()
+		}
+		if ExternalTrafficInformEnable, err := j.settingService.GetExternalTrafficInformEnable(); ExternalTrafficInformEnable {
+			j.informTrafficToExternalAPI(traffics, clientTraffics)
+		} else if err != nil {
+			logger.Warning("get ExternalTrafficInformEnable failed:", err)
+		}
+	}
+
+	var movedTraffics []*xray.ClientTraffic
+	var activeEmails []string
+	if j.xrayService.IsXrayRunning() && sample != nil {
+		var deltaActive map[string]bool
+		movedTraffics, activeEmails, deltaActive = splitMovedClientTraffics(clientTraffics)
+		if onlineUsers, apiMode, ouErr := j.xrayService.GetOnlineUsers(); ouErr != nil {
+			logger.Debug("get online users from xray api failed:", ouErr)
+		} else if apiMode {
+			idleOnline := make([]string, 0, len(onlineUsers))
+			for _, u := range onlineUsers {
+				if !deltaActive[u.Email] {
+					activeEmails = append(activeEmails, u.Email)
+					idleOnline = append(idleOnline, u.Email)
+				}
+			}
+			if err := j.inboundService.BumpClientsLastOnline(idleOnline); err != nil {
+				logger.Warning("bump last online for connected clients failed:", err)
 			}
 		}
-		if err := j.inboundService.BumpClientsLastOnline(idleOnline); err != nil {
-			logger.Warning("bump last online for connected clients failed:", err)
+		activeInboundTags := make([]string, 0, len(traffics))
+		for _, tr := range traffics {
+			if tr != nil && tr.IsInbound && tr.Up+tr.Down > 0 {
+				activeInboundTags = append(activeInboundTags, tr.Tag)
+			}
+		}
+		j.inboundService.RefreshLocalOnlineClients(activeEmails, activeInboundTags)
+	}
+
+	if len(agentClientDeltas) > 0 {
+		mergedByEmail := make(map[string]*xray.ClientTraffic, len(movedTraffics)+len(agentClientDeltas))
+		order := make([]string, 0, len(movedTraffics)+len(agentClientDeltas))
+		for _, ct := range movedTraffics {
+			if ct == nil || ct.Email == "" {
+				continue
+			}
+			cp := *ct
+			mergedByEmail[ct.Email] = &cp
+			order = append(order, ct.Email)
+		}
+		for _, ct := range agentClientDeltas {
+			if ct == nil || ct.Email == "" {
+				continue
+			}
+			if existing, ok := mergedByEmail[ct.Email]; ok {
+				existing.Up += ct.Up
+				existing.Down += ct.Down
+			} else {
+				cp := *ct
+				mergedByEmail[ct.Email] = &cp
+				order = append(order, ct.Email)
+				activeEmails = append(activeEmails, ct.Email)
+			}
+		}
+		movedTraffics = make([]*xray.ClientTraffic, 0, len(order))
+		for _, em := range order {
+			movedTraffics = append(movedTraffics, mergedByEmail[em])
 		}
 	}
-	activeInboundTags := make([]string, 0, len(traffics))
-	for _, tr := range traffics {
-		if tr != nil && tr.IsInbound && tr.Up+tr.Down > 0 {
-			activeInboundTags = append(activeInboundTags, tr.Tag)
-		}
-	}
-	j.inboundService.RefreshLocalOnlineClients(activeEmails, activeInboundTags)
 
 	if !websocket.HasClients() {
 		return
@@ -171,14 +213,20 @@ func (j *XrayTrafficJob) Run() {
 	if onlineClients == nil {
 		onlineClients = []string{}
 	}
-	websocket.BroadcastTraffic(map[string]any{
-		"traffics":       traffics,
+	trafficPayload := map[string]any{
 		"clientTraffics": movedTraffics,
 		"onlineClients":  onlineClients,
 		"onlineByGuid":   j.inboundService.GetOnlineClientsByGuid(),
 		"activeInbounds": j.inboundService.GetActiveInboundsByGuid(),
 		"lastOnlineMap":  lastOnlineMap,
-	})
+	}
+	if sample != nil {
+		trafficPayload["traffics"] = traffics
+	}
+	if hasOnlineAgents {
+		trafficPayload["nodeTraffics"] = nodeTraffics
+	}
+	websocket.BroadcastTraffic(trafficPayload)
 
 	clientStatsPayload := map[string]any{"snapshot": snapshot}
 	if len(stats) > 0 {
@@ -193,10 +241,12 @@ func (j *XrayTrafficJob) Run() {
 		websocket.BroadcastClientStats(clientStatsPayload)
 	}
 
-	if updatedOutbounds, err := j.outboundService.GetOutboundsTraffic(); err == nil && updatedOutbounds != nil {
-		websocket.BroadcastOutbounds(updatedOutbounds)
-	} else if err != nil {
-		logger.Warning("get all outbounds for websocket failed:", err)
+	if sample != nil {
+		if updatedOutbounds, err := j.outboundService.GetOutboundsTraffic(); err == nil && updatedOutbounds != nil {
+			websocket.BroadcastOutbounds(updatedOutbounds)
+		} else if err != nil {
+			logger.Warning("get all outbounds for websocket failed:", err)
+		}
 	}
 }
 

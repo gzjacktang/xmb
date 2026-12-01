@@ -35,6 +35,7 @@ type Hooks struct {
 	Authenticate func(plainToken string) (*model.Node, error)
 	OnHello      func(ctx context.Context, nodeID int, remoteIP string, rttMs int, hello agentproto.HelloPayload)
 	OnHeartbeat  func(ctx context.Context, nodeID int, remoteIP string, rttMs int, hb agentproto.HeartbeatPayload)
+	OnTraffic    func(ctx context.Context, nodeID int, sample agentproto.TrafficSamplePayload) error
 	OnOffline    func(nodeID int, reason string)
 	SyncNode     func(ctx context.Context, nodeID int) error
 }
@@ -50,10 +51,11 @@ type session struct {
 	gen      uint64
 	conn     *websocket.Conn
 
-	writeMu sync.Mutex
-	pendMu  sync.Mutex
-	pending map[string]*pendingCall
-	reqSeq  atomic.Uint64
+	writeMu   sync.Mutex
+	pendMu    sync.Mutex
+	pending   map[string]*pendingCall
+	reqSeq    atomic.Uint64
+	trafficCh chan agentproto.TrafficSamplePayload
 
 	pingSentNano atomic.Int64
 	rttMs        atomic.Int64
@@ -254,13 +256,14 @@ func (h *Hub) ServeSession(node *model.Node, conn *websocket.Conn, remoteIP stri
 	}
 	gen := h.genSeq.Add(1)
 	sess := &session{
-		nodeID:   node.Id,
-		nodeName: node.Name,
-		remoteIP: remoteIP,
-		gen:      gen,
-		conn:     conn,
-		pending:  make(map[string]*pendingCall),
-		done:     make(chan struct{}),
+		nodeID:    node.Id,
+		nodeName:  node.Name,
+		remoteIP:  remoteIP,
+		gen:       gen,
+		conn:      conn,
+		pending:   make(map[string]*pendingCall),
+		trafficCh: make(chan agentproto.TrafficSamplePayload, 16),
+		done:      make(chan struct{}),
 	}
 
 	var replaced *session
@@ -293,9 +296,43 @@ func (h *Hub) ServeSession(node *model.Node, conn *websocket.Conn, remoteIP stri
 		return nil
 	})
 
-	h.wg.Add(2)
+	h.wg.Add(3)
 	go h.pingLoop(sess)
+	go h.trafficWorker(sess)
 	go h.readLoop(sess)
+}
+
+func (h *Hub) trafficWorker(sess *session) {
+	defer h.wg.Done()
+	for {
+		select {
+		case <-h.ctx.Done():
+			return
+		case <-sess.done:
+			return
+		case sample := <-sess.trafficCh:
+			if h.hooks.OnTraffic == nil {
+				continue
+			}
+			if err := h.hooks.OnTraffic(h.ctx, sess.nodeID, sample); err != nil {
+				logger.Warningf("agenthub: traffic commit failed for node %d (%s): %v", sess.nodeID, sess.nodeName, err)
+				continue
+			}
+			if sample.SampleUUID != "" {
+				ack, err := agentproto.MarshalEnvelope(
+					agentproto.KindTrafficAck,
+					"",
+					"",
+					true,
+					"",
+					agentproto.TrafficAckPayload{SampleUUID: sample.SampleUUID},
+				)
+				if err == nil {
+					_ = sess.writeMessage(websocket.TextMessage, ack)
+				}
+			}
+		}
+	}
 }
 
 func (h *Hub) pingLoop(sess *session) {
@@ -374,6 +411,18 @@ func (h *Hub) readLoop(sess *session) {
 			}
 			if h.hooks.OnHeartbeat != nil {
 				h.hooks.OnHeartbeat(h.ctx, sess.nodeID, sess.remoteIP, int(sess.rttMs.Load()), hb)
+			}
+		case agentproto.KindTraffic:
+			var sample agentproto.TrafficSamplePayload
+			if err := json.Unmarshal(env.Payload, &sample); err != nil {
+				logger.Warningf("agenthub: invalid traffic sample from node %d: %v", sess.nodeID, err)
+				continue
+			}
+			select {
+			case sess.trafficCh <- sample:
+			case <-sess.done:
+			default:
+				logger.Warningf("agenthub: traffic queue full for node %d (%s), awaiting agent retry", sess.nodeID, sess.nodeName)
 			}
 		case agentproto.KindResponse:
 			if env.ID == "" {

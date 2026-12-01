@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -31,6 +32,97 @@ import (
 )
 
 const agentInstallScriptURL = "https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh"
+
+type agentLiveTrafficEntry struct {
+	updatedAt       time.Time
+	inboundTraffics []*xray.Traffic
+	clientTraffics  []*xray.ClientTraffic
+}
+
+var (
+	agentLiveTrafficMu sync.Mutex
+	agentLiveTraffic   = make(map[int]agentLiveTrafficEntry)
+)
+
+func recordAgentLiveTraffic(nodeID int, traffics []*xray.Traffic, clients []*xray.ClientTraffic) {
+	inboundOnly := make([]*xray.Traffic, 0, len(traffics))
+	for _, tr := range traffics {
+		if tr != nil && tr.IsInbound && (tr.Up > 0 || tr.Down > 0) {
+			cp := *tr
+			inboundOnly = append(inboundOnly, &cp)
+		}
+	}
+	movedClients := make([]*xray.ClientTraffic, 0, len(clients))
+	for _, ct := range clients {
+		if ct != nil && ct.Email != "" && (ct.Up > 0 || ct.Down > 0) {
+			cp := *ct
+			movedClients = append(movedClients, &cp)
+		}
+	}
+	agentLiveTrafficMu.Lock()
+	agentLiveTraffic[nodeID] = agentLiveTrafficEntry{
+		updatedAt:       time.Now(),
+		inboundTraffics: inboundOnly,
+		clientTraffics:  movedClients,
+	}
+	agentLiveTrafficMu.Unlock()
+}
+
+func clearAgentLiveTraffic(nodeID int) {
+	agentLiveTrafficMu.Lock()
+	delete(agentLiveTraffic, nodeID)
+	agentLiveTrafficMu.Unlock()
+}
+
+func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, bool) {
+	hub := agenthub.GetGlobal()
+	cutoff := time.Now().Add(-15 * time.Second)
+
+	agentLiveTrafficMu.Lock()
+	for id, entry := range agentLiveTraffic {
+		if entry.updatedAt.Before(cutoff) || (hub != nil && !hub.IsOnline(id)) {
+			delete(agentLiveTraffic, id)
+		}
+	}
+	hasOnline := len(agentLiveTraffic) > 0
+	if !hasOnline && hub != nil {
+		var ids []int
+		if err := database.GetDB().Model(model.Node{}).
+			Where("enable = ? AND (mode = ? OR agent_token_hash <> '')", true, "agent").
+			Pluck("id", &ids).Error; err == nil {
+			for _, id := range ids {
+				if hub.IsOnline(id) {
+					hasOnline = true
+					break
+				}
+			}
+		}
+	}
+	nodeTraffics := make([]*xray.Traffic, 0)
+	clientByEmail := make(map[string]*xray.ClientTraffic)
+	for _, entry := range agentLiveTraffic {
+		for _, tr := range entry.inboundTraffics {
+			cp := *tr
+			nodeTraffics = append(nodeTraffics, &cp)
+		}
+		for _, ct := range entry.clientTraffics {
+			if existing, ok := clientByEmail[ct.Email]; ok {
+				existing.Up += ct.Up
+				existing.Down += ct.Down
+			} else {
+				cp := *ct
+				clientByEmail[ct.Email] = &cp
+			}
+		}
+	}
+	agentLiveTrafficMu.Unlock()
+
+	mergedClients := make([]*xray.ClientTraffic, 0, len(clientByEmail))
+	for _, ct := range clientByEmail {
+		mergedClients = append(mergedClients, ct)
+	}
+	return nodeTraffics, mergedClients, hasOnline
+}
 
 type AgentNodeProvisionResult struct {
 	Node           *model.Node `json:"node"`
@@ -352,6 +444,8 @@ func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remote
 }
 
 func (s *NodeService) HandleAgentOffline(nodeID int, reason string) {
+	clearAgentLiveTraffic(nodeID)
+	(&InboundService{}).ClearNodeOnlineClients(nodeID)
 	err := database.GetDB().Model(model.Node{}).
 		Where("id = ?", nodeID).
 		Updates(map[string]any{
@@ -362,6 +456,74 @@ func (s *NodeService) HandleAgentOffline(nodeID int, reason string) {
 		logger.Warningf("agenthub: failed to mark node %d offline: %v", nodeID, err)
 	}
 	s.BroadcastNodesIfConnected()
+}
+
+func (s *NodeService) HandleAgentTraffic(_ context.Context, nodeID int, sample agentproto.TrafficSamplePayload) error {
+	inboundSvc := InboundService{}
+	if sample.SampleUUID != "" && (len(sample.Traffics) > 0 || len(sample.ClientTraffics) > 0) {
+		needRestart, clientsDisabled, err := inboundSvc.AddAgentTrafficBatch(
+			nodeID,
+			sample.SampleUUID,
+			sample.Traffics,
+			sample.ClientTraffics,
+		)
+		if err != nil {
+			return err
+		}
+		if clientsDisabled {
+			websocket.BroadcastInvalidate(websocket.MessageTypeInbounds)
+			websocket.BroadcastInvalidate(websocket.MessageTypeClients)
+		}
+		if needRestart {
+			(&XrayService{}).SetToNeedRestart()
+		}
+	}
+
+	deltaActive := make(map[string]bool, len(sample.ClientTraffics))
+	activeEmails := make([]string, 0, len(sample.ClientTraffics)+len(sample.OnlineUsers))
+	for _, ct := range sample.ClientTraffics {
+		if ct == nil || ct.Email == "" || ct.Up+ct.Down <= 0 {
+			continue
+		}
+		if !deltaActive[ct.Email] {
+			deltaActive[ct.Email] = true
+			activeEmails = append(activeEmails, ct.Email)
+		}
+	}
+	idleOnline := make([]string, 0, len(sample.OnlineUsers))
+	for _, u := range sample.OnlineUsers {
+		if u.Email == "" {
+			continue
+		}
+		if !deltaActive[u.Email] {
+			deltaActive[u.Email] = true
+			activeEmails = append(activeEmails, u.Email)
+			idleOnline = append(idleOnline, u.Email)
+		}
+	}
+	if len(idleOnline) > 0 {
+		if err := inboundSvc.BumpClientsLastOnline(idleOnline); err != nil {
+			logger.Warningf("agenthub: bump last online for node %d failed: %v", nodeID, err)
+		}
+	}
+
+	if n, err := s.GetById(nodeID); err == nil && n != nil {
+		if sample.NodeGuid != "" && n.Guid == "" {
+			n.Guid = sample.NodeGuid
+			_ = database.GetDB().Model(model.Node{}).Where("id = ?", nodeID).Update("guid", sample.NodeGuid).Error
+		}
+		key := effectiveNodeKey(n)
+		if key != "" {
+			if len(activeEmails) > 0 {
+				inboundSvc.SetNodeOnlineTree(nodeID, map[string][]string{key: activeEmails})
+			} else {
+				inboundSvc.SetNodeOnlineTree(nodeID, map[string][]string{})
+			}
+		}
+	}
+
+	recordAgentLiveTraffic(nodeID, sample.Traffics, sample.ClientTraffics)
+	return nil
 }
 
 func (s *NodeService) checkAndTriggerAgentConvergence(nodeID int, agentAppliedRev int64) {

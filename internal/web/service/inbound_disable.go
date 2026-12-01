@@ -4,18 +4,34 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
 	"gorm.io/gorm"
 )
 
+type agentClientDropAction struct {
+	nodeID         int
+	tag            string
+	inboundEnabled bool
+	emails         []string
+}
+
 func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error) {
+	needRestart, count, _, err := s.disableInvalidInboundsWithActions(tx)
+	return needRestart, count, err
+}
+
+func (s *InboundService) disableInvalidInboundsWithActions(tx *gorm.DB) (bool, int64, []int, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
 
@@ -26,7 +42,7 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
 			Scan(&tags).Error
 		if err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
 		_ = s.xrayApi.Init(p.GetAPIPort())
 		for _, tag := range tags {
@@ -44,9 +60,51 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 	result := tx.Model(model.Inbound{}).
 		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
 		Update("enable", false)
-	err := result.Error
+	if result.Error != nil {
+		return needRestart, 0, nil, result.Error
+	}
 	count := result.RowsAffected
-	return needRestart, count, err
+
+	type agentInboundRow struct {
+		ID     int `gorm:"column:id"`
+		NodeID int `gorm:"column:node_id"`
+	}
+	var agentRows []agentInboundRow
+	err := tx.Table("inbounds").
+		Select("inbounds.id AS id, inbounds.node_id AS node_id").
+		Joins("JOIN nodes ON nodes.id = inbounds.node_id").
+		Where("((inbounds.total > 0 and inbounds.up + inbounds.down >= inbounds.total) or (inbounds.expiry_time > 0 and inbounds.expiry_time <= ?)) and inbounds.enable = ? and (nodes.mode = ? or nodes.agent_token_hash <> '')", now, true, "agent").
+		Scan(&agentRows).Error
+	if err != nil {
+		return needRestart, count, nil, err
+	}
+	if len(agentRows) == 0 {
+		return needRestart, count, nil, nil
+	}
+
+	agentInboundIDs := make([]int, 0, len(agentRows))
+	dirtyNodeSet := make(map[int]struct{}, len(agentRows))
+	for _, r := range agentRows {
+		agentInboundIDs = append(agentInboundIDs, r.ID)
+		dirtyNodeSet[r.NodeID] = struct{}{}
+	}
+	slices.Sort(agentInboundIDs)
+	agentRes := tx.Model(model.Inbound{}).
+		Where("id IN ? AND enable = ?", agentInboundIDs, true).
+		Update("enable", false)
+	if agentRes.Error != nil {
+		return needRestart, count, nil, agentRes.Error
+	}
+	count += agentRes.RowsAffected
+
+	disabledNodes := slices.Sorted(maps.Keys(dirtyNodeSet))
+	nodeSvc := NodeService{}
+	for _, nodeID := range disabledNodes {
+		if err := nodeSvc.MarkNodeDirtyTx(tx, nodeID); err != nil {
+			return needRestart, count, nil, err
+		}
+	}
+	return needRestart, count, disabledNodes, nil
 }
 
 // Match the same pre-reset quota state used by the periodic reset. Expired
@@ -132,6 +190,14 @@ func depletedCond(tx *gorm.DB) string {
 }
 
 func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error) {
+	needRestart, count, drops, err := s.disableInvalidClientsWithActions(tx)
+	if err == nil && len(drops) > 0 {
+		s.dispatchAgentClientDrops(drops)
+	}
+	return needRestart, count, err
+}
+
+func (s *InboundService) disableInvalidClientsWithActions(tx *gorm.DB) (bool, int64, []agentClientDropAction, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
 	cond := depletedCond(tx)
@@ -141,10 +207,10 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		Where(cond+" AND enable = ?", now, true).
 		Find(&depletedRows).Error
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	if len(depletedRows) == 0 {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 
 	depletedEmails := make([]string, 0, len(depletedRows))
@@ -172,13 +238,14 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 			WHERE clients.email IN ?
 		`, depletedEmails).Scan(&targets).Error
 		if err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
 	}
 
 	var localTargets []target
 	localByInbound := make(map[int]map[string]struct{})
 	remoteByInbound := make(map[int][]target)
+	remoteNodeIDSet := make(map[int]struct{})
 	for _, t := range targets {
 		if t.NodeID == nil {
 			localTargets = append(localTargets, t)
@@ -188,6 +255,7 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 			localByInbound[t.InboundID][t.Email] = struct{}{}
 		} else {
 			remoteByInbound[t.InboundID] = append(remoteByInbound[t.InboundID], t)
+			remoteNodeIDSet[*t.NodeID] = struct{}{}
 		}
 	}
 
@@ -213,9 +281,6 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		}
 	}
 
-	// Flip the rows already collected above by primary key instead of
-	// re-evaluating the depleted predicate, which was a second full scan of
-	// client_traffics on every poll. Sorted ids keep the lock order stable.
 	ids := make([]int, 0, len(depletedRows))
 	for i := range depletedRows {
 		ids = append(ids, depletedRows[i].Id)
@@ -227,7 +292,7 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 			Where("id IN ? AND enable = ?", batch, true).
 			Update("enable", false)
 		if result.Error != nil {
-			return needRestart, count, result.Error
+			return needRestart, count, nil, result.Error
 		}
 		count += result.RowsAffected
 	}
@@ -240,10 +305,47 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		}
 	}
 
-	for inboundID, group := range remoteByInbound {
+	agentNodeMap := make(map[int]bool, len(remoteNodeIDSet))
+	if len(remoteNodeIDSet) > 0 {
+		nodeIDs := slices.Sorted(maps.Keys(remoteNodeIDSet))
+		var nodes []model.Node
+		if nErr := tx.Select("id", "mode", "agent_token_hash").Where("id IN ?", nodeIDs).Find(&nodes).Error; nErr == nil {
+			for i := range nodes {
+				if nodes[i].IsAgent() {
+					agentNodeMap[nodes[i].Id] = true
+				}
+			}
+		}
+	}
+
+	var agentDrops []agentClientDropAction
+	dirtyAgentNodes := make(map[int]struct{})
+	for _, inboundID := range slices.Sorted(maps.Keys(remoteByInbound)) {
+		group := remoteByInbound[inboundID]
 		emails := make(map[string]struct{}, len(group))
+		var nodeID int
 		for _, t := range group {
 			emails[t.Email] = struct{}{}
+			if t.NodeID != nil {
+				nodeID = *t.NodeID
+			}
+		}
+		if nodeID > 0 && agentNodeMap[nodeID] {
+			_, updatedIb, mErr := s.markClientsDisabledInSettings(tx, inboundID, emails)
+			if mErr != nil {
+				logger.Warning("disableInvalidClients: settings.JSON sync failed for agent inbound", inboundID, ":", mErr)
+				continue
+			}
+			dirtyAgentNodes[nodeID] = struct{}{}
+			if updatedIb != nil {
+				agentDrops = append(agentDrops, agentClientDropAction{
+					nodeID:         nodeID,
+					tag:            updatedIb.Tag,
+					inboundEnabled: updatedIb.Enable,
+					emails:         slices.Sorted(maps.Keys(emails)),
+				})
+			}
+			continue
 		}
 		if pushErr := s.disableRemoteClients(tx, inboundID, emails); pushErr != nil {
 			logger.Warning("disableInvalidClients: push to remote failed for inbound", inboundID, ":", pushErr)
@@ -251,7 +353,60 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		}
 	}
 
-	return needRestart, count, nil
+	nodeSvc := NodeService{}
+	for _, nodeID := range slices.Sorted(maps.Keys(dirtyAgentNodes)) {
+		if mErr := nodeSvc.MarkNodeDirtyTx(tx, nodeID); mErr != nil {
+			return needRestart, count, nil, mErr
+		}
+	}
+
+	return needRestart, count, agentDrops, nil
+}
+
+func (s *InboundService) dispatchAgentClientDrops(actions []agentClientDropAction) {
+	hub := agenthub.GetGlobal()
+	if hub == nil || len(actions) == 0 {
+		return
+	}
+	dropSessions, err := (&SettingService{}).GetRestartXrayOnClientDisable()
+	if err != nil {
+		dropSessions = true
+	}
+
+	byNode := make(map[int][]agentClientDropAction)
+	for _, act := range actions {
+		if act.nodeID > 0 {
+			byNode[act.nodeID] = append(byNode[act.nodeID], act)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for nodeID, nodeActions := range byNode {
+		if !hub.IsOnline(nodeID) {
+			continue
+		}
+		wg.Add(1)
+		go func(nid int, acts []agentClientDropAction) {
+			defer wg.Done()
+			for _, act := range acts {
+				if !act.inboundEnabled || act.tag == "" || len(act.emails) == 0 {
+					continue
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				callErr := hub.Call(ctx, nid, agentproto.MethodDropUsers, agentproto.DropUsersRequest{
+					Tag:          act.tag,
+					Emails:       act.emails,
+					DropSessions: dropSessions,
+				}, nil)
+				cancel()
+				if callErr != nil {
+					logger.Warningf("disableInvalidClients: drop_users on agent node %d (%s) failed: %v", nid, act.tag, callErr)
+				}
+			}
+			hub.TriggerSync(nid)
+		}(nodeID, nodeActions)
+	}
+	wg.Wait()
 }
 
 func (s *InboundService) markClientEnabledInSettings(tx *gorm.DB, inboundID int, email string) error {

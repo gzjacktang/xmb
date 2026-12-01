@@ -29,12 +29,14 @@ import type { ColumnsType, TableProps } from 'antd/es/table';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
+  CopyOutlined,
   DeleteOutlined,
   DisconnectOutlined,
   DownloadOutlined,
   EditOutlined,
   FilterOutlined,
   InfoCircleOutlined,
+  LinkOutlined,
   MoreOutlined,
   PlusOutlined,
   QrcodeOutlined,
@@ -52,6 +54,7 @@ import { activateOnKey } from '@/utils/a11y';
 
 import { useTheme } from '@/hooks/useTheme';
 import { formatInboundLabel } from '@/lib/inbounds/label';
+import { buildClientSubUrl, loadClientShareLinks } from '@/lib/clients/share-links';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { useClients } from '@/hooks/useClients';
@@ -61,7 +64,7 @@ import ClientTrafficCell from '@/components/clients/ClientTrafficCell';
 import ClientSpeedTag, { isActiveSpeed } from '@/components/clients/ClientSpeedTag';
 import ClientCardComment from '@/components/clients/ClientCardComment';
 import AppSidebar from '@/layouts/AppSidebar';
-import { IntlUtil, SizeFormatter } from '@/utils';
+import { ClipboardManager, IntlUtil, SizeFormatter } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 import { LazyMount } from '@/components/utility';
 import { SPEED_COLUMN_WIDTH, SPEED_TAG_CLASS_NAME, SPEED_TAG_STYLE } from '@/components/utility/speedTagStyle';
@@ -162,7 +165,7 @@ export default function ClientsPage() {
     summary: serverSummary,
     setQuery,
     inbounds, onlines, loading, transitioning, fetched, fetchError,
-    expireDiff, trafficDiff, pageSize,
+    expireDiff, trafficDiff, pageSize, webDomain, subPath,
     create, update, remove, bulkDelete, bulkAdjust, bulkEnable, bulkDisable, attach, setExternalLinks, bulkAttach, detach, bulkDetach,
     resetTraffic, resetAllTraffics, delDepleted, delOrphans, exportClients, importClients, setEnable,
     clientSpeed,
@@ -435,6 +438,35 @@ export default function ClientsPage() {
     setQrOpen(true);
   }
 
+  async function onCopySub(row: ClientRecord) {
+    let token = row.subId || '';
+    if (!token && row.email) {
+      const full = await hydrate(row.email);
+      token = full?.client?.subId || '';
+    }
+    const url = buildClientSubUrl(token, { subPath, webDomain });
+    if (!url) {
+      messageApi.warning(t('pages.clients.noLinks'));
+      return;
+    }
+    const ok = await ClipboardManager.copyText(url);
+    if (ok) messageApi.success(t('copied'));
+  }
+
+  async function onCopyAllLinks(row: ClientRecord) {
+    const full = await hydrate(row.email);
+    const merged: ClientRecord = full ? { ...row, ...full.client, inboundIds: full.inboundIds } : row;
+    const shareLinks = await loadClientShareLinks(merged, inboundsById);
+    const extLinks = (full?.externalLinks ?? []).map((item) => item.value.trim()).filter(Boolean);
+    const allLinks = [...new Set([...shareLinks, ...extLinks])];
+    if (allLinks.length === 0) {
+      messageApi.warning(t('pages.clients.noLinks'));
+      return;
+    }
+    const ok = await ClipboardManager.copyText(allLinks.join('\n'));
+    if (ok) messageApi.success(t('copied'));
+  }
+
   const openText = useCallback((opts: { title: string; content: string; fileName?: string }) => {
     setTextTitle(opts.title);
     setTextContent(opts.content);
@@ -655,9 +687,15 @@ export default function ClientsPage() {
     {
       title: t('pages.clients.actions'),
       key: 'actions',
-      width: 200,
+      width: 248,
       render: (_v, record) => (
         <Space size={4}>
+          <Tooltip title={t('pages.clients.copySubLink')}>
+            <Button size="small" type="text" style={{ fontSize: 16 }} icon={<LinkOutlined />} aria-label={t('pages.clients.copySubLink')} onClick={() => onCopySub(record)} />
+          </Tooltip>
+          <Tooltip title={t('pages.clients.copyAllLinks')}>
+            <Button size="small" type="text" style={{ fontSize: 16 }} icon={<CopyOutlined />} aria-label={t('pages.clients.copyAllLinks')} onClick={() => onCopyAllLinks(record)} />
+          </Tooltip>
           <Tooltip title={t('pages.clients.qrCode')}>
             <Button size="small" type="text" style={{ fontSize: 16 }} icon={<QrcodeOutlined />} aria-label={t('pages.clients.qrCode')} onClick={() => onShowQr(record)} />
           </Tooltip>
@@ -1252,6 +1290,16 @@ export default function ClientsPage() {
                                         menu={{
                                           items: [
                                             {
+                                              key: 'copySub',
+                                              label: <><LinkOutlined /> {t('pages.clients.copySubLink')}</>,
+                                              onClick: () => onCopySub(row),
+                                            },
+                                            {
+                                              key: 'copyAll',
+                                              label: <><CopyOutlined /> {t('pages.clients.copyAllLinks')}</>,
+                                              onClick: () => onCopyAllLinks(row),
+                                            },
+                                            {
                                               key: 'qr',
                                               label: <><QrcodeOutlined /> {t('pages.clients.qrCode')}</>,
                                               onClick: () => onShowQr(row),
@@ -1330,6 +1378,8 @@ export default function ClientsPage() {
             client={infoClient}
             inboundsById={inboundsById}
             isOnline={infoClient ? isOnline(infoClient.email) : false}
+            subPath={subPath}
+            webDomain={webDomain}
             onOpenChange={setInfoOpen}
           />
         </LazyMount>
@@ -1338,6 +1388,8 @@ export default function ClientsPage() {
             open={qrOpen}
             client={qrClient}
             inboundsById={inboundsById}
+            subPath={subPath}
+            webDomain={webDomain}
             onOpenChange={setQrOpen}
           />
         </LazyMount>

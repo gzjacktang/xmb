@@ -29,6 +29,7 @@ const (
 	MethodAddUser       = "add_user"
 	MethodRemoveUser    = "remove_user"
 	MethodUpdateUser    = "update_user"
+	MethodDropUsers     = "drop_users"
 	MethodRestartXray   = "restart_xray"
 	MethodListTags      = "list_tags"
 )
@@ -131,6 +132,25 @@ type MutationResult struct {
 type ListTagsResult struct {
 	Tags       []string `json:"tags"`
 	AppliedRev int64    `json:"appliedRev"`
+}
+
+type TrafficSamplePayload struct {
+	SampleUUID     string                `json:"sampleUuid,omitempty"`
+	NodeGuid       string                `json:"nodeGuid,omitempty"`
+	Traffics       []*xray.Traffic       `json:"traffics,omitempty"`
+	ClientTraffics []*xray.ClientTraffic `json:"clientTraffics,omitempty"`
+	OnlineUsers    []xray.OnlineUser     `json:"onlineUsers,omitempty"`
+}
+
+type TrafficAckPayload struct {
+	SampleUUID string `json:"sampleUuid"`
+}
+
+type DropUsersRequest struct {
+	ConfigRev    int64    `json:"configRev,omitempty"`
+	Tag          string   `json:"tag"`
+	Emails       []string `json:"emails"`
+	DropSessions bool     `json:"dropSessions,omitempty"`
 }
 
 func HashToken(plain string) string {

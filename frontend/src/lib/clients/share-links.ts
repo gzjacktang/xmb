@@ -2,7 +2,20 @@ import { HttpUtil } from '@/utils';
 import type { ClientRecord, InboundOption } from '@/schemas/client';
 import { InboundDetailSchema } from '@/schemas/inbound';
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
-import { genAllLinks, getInboundClients, preferPublicHost } from '@/lib/xray/inbound-link';
+import { formatUrlHost, genAllLinks, getInboundClients, preferPublicHost } from '@/lib/xray/inbound-link';
+
+export function buildClientSubUrl(
+  subId: string | undefined,
+  opts?: { subPath?: string; webDomain?: string },
+): string {
+  const token = (subId ?? '').trim();
+  if (!token) return '';
+  const cleanPath = (opts?.subPath || 's').trim().replace(/^\/+|\/+$/g, '') || 's';
+  const host = preferPublicHost(window.location.hostname, opts?.webDomain || '');
+  const authorityHost = formatUrlHost(host);
+  const portPart = window.location.port ? `:${window.location.port}` : '';
+  return `${window.location.protocol}//${authorityHost}${portPart}/${cleanPath}/${encodeURIComponent(token)}`;
+}
 
 export async function loadClientShareLinks(
   client: ClientRecord,

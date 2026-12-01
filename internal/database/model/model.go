@@ -904,13 +904,11 @@ func (r ClientRecord) MarshalJSON() ([]byte, error) {
 	type alias ClientRecord
 	return json.Marshal(struct {
 		alias
-		SubID   string          `json:"-"`
 		TgID    int64           `json:"-"`
 		Group   string          `json:"-"`
 		Reverse json.RawMessage `json:"reverse"`
 	}{
 		alias:   alias(r),
-		SubID:   r.SubID,
 		TgID:    r.TgID,
 		Group:   r.Group,
 		Reverse: jsonStringFieldToRaw(r.Reverse),

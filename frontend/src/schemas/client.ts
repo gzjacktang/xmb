@@ -169,6 +169,12 @@ export const ClientFormSchema = z.object({
     .trim()
     .min(1, 'pages.clients.email')
     .refine((v) => !hasForbiddenClientChars(v), 'pages.clients.emailInvalidChars'),
+  subId: z
+    .string()
+    .trim()
+    .optional()
+    .default('')
+    .refine((v) => !hasForbiddenClientChars(v), 'pages.clients.subIdInvalidChars'),
   uuid: z.string(),
   password: z.string(),
   auth: z.string(),

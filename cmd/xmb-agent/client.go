@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/host"
@@ -24,6 +25,7 @@ import (
 
 const (
 	heartbeatInterval = 10 * time.Second
+	trafficInterval   = 5 * time.Second
 	readDeadlineWait  = 50 * time.Second
 	writeDeadlineWait = 15 * time.Second
 	maxAgentFrameSize = 32 << 20
@@ -38,6 +40,10 @@ type AgentClient struct {
 	lastNetAt  time.Time
 	lastBytesS uint64
 	lastBytesR uint64
+
+	trafficMu     sync.Mutex
+	pendingSample *agentproto.TrafficSamplePayload
+	lastHadOnline bool
 }
 
 func NewAgentClient(cfg *AgentConfig, sup *XraySupervisor) *AgentClient {
@@ -141,8 +147,10 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 	if err := c.sendHello(writeFrame); err != nil {
 		return err
 	}
+	_ = c.flushPendingTraffic(writeFrame)
 
 	go c.heartbeatLoop(sessCtx, writeFrame)
+	go c.trafficLoop(sessCtx, writeFrame)
 
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -155,8 +163,14 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 		if err := json.Unmarshal(raw, &env); err != nil {
 			continue
 		}
-		if env.Kind == agentproto.KindRequest {
+		switch env.Kind {
+		case agentproto.KindRequest:
 			go c.handleRPC(env, writeFrame)
+		case agentproto.KindTrafficAck:
+			var ack agentproto.TrafficAckPayload
+			if json.Unmarshal(env.Payload, &ack) == nil && ack.SampleUUID != "" {
+				c.ackTrafficSample(ack.SampleUUID)
+			}
 		}
 	}
 }
@@ -285,6 +299,13 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 		}
 		rev, err := c.supervisor.UpdateUser(req)
 		return agentproto.MutationResult{AppliedRev: rev}, err
+	case agentproto.MethodDropUsers:
+		var req agentproto.DropUsersRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		rev, err := c.supervisor.DropUsers(req)
+		return agentproto.MutationResult{AppliedRev: rev}, err
 	case agentproto.MethodRestartXray:
 		rev, err := c.supervisor.RestartXray()
 		return agentproto.MutationResult{AppliedRev: rev}, err
@@ -338,6 +359,95 @@ func (c *AgentClient) collectSystemMetrics() (cpuPct float64, memPct float64, ne
 		c.netMu.Unlock()
 	}
 	return cpuPct, memPct, netUp, netDown, uptimeSecs
+}
+
+func (c *AgentClient) ackTrafficSample(sampleUUID string) {
+	c.trafficMu.Lock()
+	if c.pendingSample != nil && c.pendingSample.SampleUUID == sampleUUID {
+		c.pendingSample = nil
+	}
+	c.trafficMu.Unlock()
+}
+
+func (c *AgentClient) flushPendingTraffic(writeFrame func([]byte) error) error {
+	c.trafficMu.Lock()
+	pending := c.pendingSample
+	c.trafficMu.Unlock()
+	if pending == nil {
+		return nil
+	}
+	wire, err := agentproto.MarshalEnvelope(agentproto.KindTraffic, "", "", true, "", pending)
+	if err != nil {
+		return err
+	}
+	return writeFrame(wire)
+}
+
+func (c *AgentClient) trafficLoop(ctx context.Context, writeFrame func([]byte) error) {
+	ticker := time.NewTicker(trafficInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := c.pollAndSendTraffic(writeFrame); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (c *AgentClient) pollAndSendTraffic(writeFrame func([]byte) error) error {
+	c.trafficMu.Lock()
+	pending := c.pendingSample
+	c.trafficMu.Unlock()
+
+	if pending != nil {
+		wire, err := agentproto.MarshalEnvelope(agentproto.KindTraffic, "", "", true, "", pending)
+		if err != nil {
+			return nil
+		}
+		return writeFrame(wire)
+	}
+
+	traffics, clients, online, guid, running, err := c.supervisor.CollectTrafficSample()
+	if err != nil || !running {
+		return nil
+	}
+
+	hasDelta := len(traffics) > 0 || len(clients) > 0
+	hasOnline := len(online) > 0
+
+	c.trafficMu.Lock()
+	wasOnline := c.lastHadOnline
+	c.lastHadOnline = hasOnline
+	var sample *agentproto.TrafficSamplePayload
+	if hasDelta {
+		sample = &agentproto.TrafficSamplePayload{
+			SampleUUID:     uuid.NewString(),
+			NodeGuid:       guid,
+			Traffics:       traffics,
+			ClientTraffics: clients,
+			OnlineUsers:    online,
+		}
+		c.pendingSample = sample
+	} else if hasOnline || wasOnline {
+		sample = &agentproto.TrafficSamplePayload{
+			NodeGuid:    guid,
+			OnlineUsers: online,
+		}
+	}
+	c.trafficMu.Unlock()
+
+	if sample == nil {
+		return nil
+	}
+	wire, mErr := agentproto.MarshalEnvelope(agentproto.KindTraffic, "", "", true, "", sample)
+	if mErr != nil {
+		return nil
+	}
+	return writeFrame(wire)
 }
 
 func computeBackoff(attempt int) time.Duration {

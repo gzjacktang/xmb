@@ -227,6 +227,8 @@ export function useClients() {
   const expireDiff = ((defaults.expireDiff as number) ?? 0) * 86400000;
   const trafficDiff = ((defaults.trafficDiff as number) ?? 0) * 1073741824;
   const pageSize = (defaults.pageSize as number) ?? 0;
+  const webDomain = typeof defaults.webDomain === 'string' ? defaults.webDomain : '';
+  const subPath = typeof defaults.subPath === 'string' && defaults.subPath.trim() ? defaults.subPath.trim() : 's';
 
   // Live summary: the client_stats WS event refreshes allClientStats every few
   // seconds, so the top counters track reality without a page refresh. Falls
@@ -564,6 +566,8 @@ export function useClients() {
     expireDiff,
     trafficDiff,
     pageSize,
+    webDomain,
+    subPath,
     refresh,
     create,
     bulkCreate,

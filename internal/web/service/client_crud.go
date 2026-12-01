@@ -113,6 +113,10 @@ func (s *ClientService) Create(inboundSvc *InboundService, payload *ClientCreate
 		}
 	}
 
+	if strings.TrimSpace(client.SubID) == "" {
+		client.SubID = random.NumLower(16)
+	}
+
 	if client.SubID != "" {
 		var subTaken int64
 		if err := database.GetDB().Model(&model.ClientRecord{}).
@@ -341,6 +345,9 @@ func (s *ClientService) update(inboundSvc *InboundService, id int, updated model
 	}
 	if updated.SubID == "" {
 		updated.SubID = existing.SubID
+	}
+	if strings.TrimSpace(updated.SubID) == "" {
+		updated.SubID = random.NumLower(16)
 	}
 	updated.UpdatedAt = time.Now().UnixMilli()
 	if updated.CreatedAt == 0 {

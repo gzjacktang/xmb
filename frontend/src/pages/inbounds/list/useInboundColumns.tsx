@@ -344,5 +344,5 @@ export function useInboundColumns({
     );
 
     return cols;
-  }, [t, hasAnyRemark, clientCount, inboundSpeed, expireDiff, trafficDiff, datepicker, onRowAction, onSwitchEnable]);
+  }, [t, hasAnyRemark, clientCount, inboundSpeed, expireDiff, trafficDiff, datepicker, nodes, onRowAction, onSwitchEnable]);
 }

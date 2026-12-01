@@ -597,6 +597,9 @@ func (s *NodeService) Delete(id int) error {
 		if err := tx.Where("node_id = ?", id).Delete(&model.NodeClientTraffic{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("id = ?", -id).Delete(&model.XrayTrafficReceipt{}).Error; err != nil {
+			return err
+		}
 		guids := []string{synthNodeGuid(id)}
 		if guid != "" {
 			guids = append(guids, guid)
@@ -608,6 +611,8 @@ func (s *NodeService) Delete(id int) error {
 	}); err != nil {
 		return err
 	}
+	clearAgentLiveTraffic(id)
+	(&InboundService{}).ClearNodeOnlineClients(id)
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)
 	}

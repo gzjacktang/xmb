@@ -121,6 +121,9 @@ func initModels() error {
 	if err := migrateVmessRemovedSecurities(); err != nil {
 		return err
 	}
+	if err := backfillEmptyClientRecordSubIDs(); err != nil {
+		return err
+	}
 	if IsPostgres() {
 		if err := resyncPostgresSequences(db, models); err != nil {
 			log.Printf("Error resyncing postgres sequences: %v", err)
@@ -132,6 +135,24 @@ func initModels() error {
 
 func normalizeRemovedFeatureData() error {
 	return db.Where("kind = ?", "subscription").Delete(&model.ClientExternalLink{}).Error
+}
+
+func backfillEmptyClientRecordSubIDs() error {
+	var rows []model.ClientRecord
+	if err := db.Select("id", "sub_id").Where("sub_id = '' OR sub_id IS NULL").Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, r := range rows {
+			if err := tx.Model(&model.ClientRecord{}).Where("id = ?", r.Id).Update("sub_id", random.NumLower(16)).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func postgresModelSettled(mdl any) bool {

@@ -45,6 +45,9 @@ type XraySupervisor struct {
 	xrayState     string
 	xrayError     string
 	stopping      bool
+
+	statsMu  sync.Mutex
+	statsAPI xray.XrayAPI
 }
 
 func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySupervisor {
@@ -417,6 +420,154 @@ func (s *XraySupervisor) RestartXray() (int64, error) {
 	return s.state.AppliedRev, nil
 }
 
+func (s *XraySupervisor) DropUsers(req agentproto.DropUsersRequest) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if req.Tag == "" || len(req.Emails) == 0 {
+		return s.state.AppliedRev, nil
+	}
+	wanted := make(map[string]struct{}, len(req.Emails))
+	for _, em := range req.Emails {
+		if em != "" {
+			wanted[em] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return s.state.AppliedRev, nil
+	}
+
+	updatedIb, err := s.removeStoredInboundClientsLocked(req.Tag, wanted)
+	if err != nil {
+		return 0, err
+	}
+
+	if s.isRunningLocked() {
+		if req.DropSessions && updatedIb != nil && updatedIb.Protocol != "wireguard" {
+			rawIb, mErr := json.Marshal(updatedIb)
+			if mErr == nil {
+				recycleErr := s.withXrayAPI(func(api *xray.XrayAPI) error {
+					_ = api.DelInbound(req.Tag)
+					return api.AddInbound(rawIb)
+				})
+				if recycleErr != nil {
+					_ = s.restartLocked()
+				}
+				return s.state.AppliedRev, nil
+			}
+		}
+		rmErr := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			var firstErr error
+			for em := range wanted {
+				if e := api.RemoveUser(req.Tag, em); e != nil && !strings.Contains(strings.ToLower(e.Error()), "not found") && firstErr == nil {
+					firstErr = e
+				}
+			}
+			return firstErr
+		})
+		if rmErr != nil {
+			_ = s.restartLocked()
+		}
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) removeStoredInboundClientsLocked(tag string, emails map[string]struct{}) (*xray.InboundConfig, error) {
+	if s.desiredConfig == nil {
+		return nil, nil
+	}
+	base := cloneConfig(s.desiredConfig)
+	idx := -1
+	for i := range base.InboundConfigs {
+		if base.InboundConfigs[i].Tag == tag {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, nil
+	}
+	ib := &base.InboundConfigs[idx]
+	var settings map[string]any
+	if err := json.Unmarshal(ib.Settings, &settings); err != nil || settings == nil {
+		settings = map[string]any{}
+	}
+	if ib.Protocol == "wireguard" {
+		peers, _ := settings["peers"].([]any)
+		filtered := make([]any, 0, len(peers))
+		for _, p := range peers {
+			pm, ok := p.(map[string]any)
+			if !ok {
+				continue
+			}
+			em, _ := pm["email"].(string)
+			if _, drop := emails[em]; drop {
+				continue
+			}
+			filtered = append(filtered, pm)
+		}
+		settings["peers"] = filtered
+	} else {
+		clients, _ := settings["clients"].([]any)
+		filtered := make([]any, 0, len(clients))
+		for _, raw := range clients {
+			cm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			em, _ := cm["email"].(string)
+			if _, drop := emails[em]; drop {
+				continue
+			}
+			filtered = append(filtered, cm)
+		}
+		settings["clients"] = filtered
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	ib.Settings = json_util.RawMessage(encoded)
+	runtimeCfg := s.withLocalAPIInbound(base)
+	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+		return nil, err
+	}
+	s.desiredConfig = base
+	cp := *ib
+	return &cp, nil
+}
+
+func (s *XraySupervisor) CollectTrafficSample() ([]*xray.Traffic, []*xray.ClientTraffic, []xray.OnlineUser, string, bool, error) {
+	s.mu.Lock()
+	running := s.isRunningLocked()
+	apiPort := s.apiPort
+	guid := s.state.NodeGuid
+	s.mu.Unlock()
+
+	if !running || apiPort <= 0 {
+		return nil, nil, nil, guid, false, nil
+	}
+
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+
+	if s.statsAPI.StatsServiceClient == nil {
+		if err := s.statsAPI.Init(apiPort); err != nil {
+			return nil, nil, nil, guid, true, err
+		}
+	}
+	traffics, clients, err := s.statsAPI.GetTraffic()
+	if err != nil {
+		s.statsAPI.Close()
+		return nil, nil, nil, guid, true, err
+	}
+	online, ouErr := s.statsAPI.GetOnlineUsers()
+	if ouErr != nil && !xray.IsUnimplementedErr(ouErr) {
+		online = nil
+	}
+	return traffics, clients, online, guid, true, nil
+}
+
 func (s *XraySupervisor) mutateStoredInboundClientLocked(tag, email string, replacement map[string]any) error {
 	if s.desiredConfig == nil {
 		return nil
@@ -693,6 +844,9 @@ func (s *XraySupervisor) restartLocked() error {
 }
 
 func (s *XraySupervisor) stopLocked() error {
+	s.statsMu.Lock()
+	s.statsAPI.Close()
+	s.statsMu.Unlock()
 	if s.cmd == nil || s.procDone == nil {
 		s.xrayState = "stopped"
 		return nil
@@ -733,6 +887,11 @@ func (s *XraySupervisor) startLocked() error {
 	s.procDone = done
 	s.xrayState = "running"
 	s.xrayError = ""
+
+	s.statsMu.Lock()
+	s.statsAPI.Close()
+	s.statsAPI.ResetTrafficForManagedProcess()
+	s.statsMu.Unlock()
 
 	go func(proc *exec.Cmd, ch chan struct{}, tail *tailBuffer) {
 		waitErr := proc.Wait()

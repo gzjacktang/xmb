@@ -24,6 +24,7 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 	}
 
 	helloCh := make(chan agentproto.HelloPayload, 1)
+	trafficCh := make(chan agentproto.TrafficSamplePayload, 1)
 	offlineCh := make(chan int, 1)
 	var syncCalled atomic.Int32
 
@@ -40,6 +41,12 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 				helloCh <- hello
 				hub.TriggerSync(nodeID)
 			}
+		},
+		OnTraffic: func(_ context.Context, nodeID int, sample agentproto.TrafficSamplePayload) error {
+			if nodeID == 7 {
+				trafficCh <- sample
+			}
+			return nil
 		},
 		OnOffline: func(nodeID int, _ string) {
 			offlineCh <- nodeID
@@ -92,6 +99,7 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 	}
 
 	agentDone := make(chan struct{})
+	ackCh := make(chan string, 1)
 	go func() {
 		defer close(agentDone)
 		for {
@@ -109,6 +117,11 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 					AppliedRev: 2,
 				})
 				_ = agentConn.WriteMessage(websocket.TextMessage, resp)
+			} else if env.Kind == agentproto.KindTrafficAck {
+				var ack agentproto.TrafficAckPayload
+				if json.Unmarshal(env.Payload, &ack) == nil {
+					ackCh <- ack.SampleUUID
+				}
 			}
 		}
 	}()
@@ -140,6 +153,33 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 	}
 	if syncCalled.Load() == 0 {
 		t.Fatal("expected TriggerSync to invoke SyncNode")
+	}
+
+	trafficWire, err := agentproto.MarshalEnvelope(agentproto.KindTraffic, "", "", true, "", agentproto.TrafficSamplePayload{
+		SampleUUID: "sample-uuid-123",
+		NodeGuid:   "guid-hk-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agentConn.WriteMessage(websocket.TextMessage, trafficWire); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case gotSample := <-trafficCh:
+		if gotSample.SampleUUID != "sample-uuid-123" {
+			t.Fatalf("unexpected sample UUID: %q", gotSample.SampleUUID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for OnTraffic")
+	}
+	select {
+	case gotAck := <-ackCh:
+		if gotAck != "sample-uuid-123" {
+			t.Fatalf("unexpected ack UUID: %q", gotAck)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for KindTrafficAck")
 	}
 
 	_ = agentConn.Close()

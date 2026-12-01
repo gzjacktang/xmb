@@ -104,6 +104,7 @@ type Values = ClientFormValues & {
 
 const EMPTY: Values = {
   email: '',
+  subId: '',
   uuid: '',
   password: '',
   auth: '',
@@ -176,6 +177,7 @@ export default function ClientFormModal({
   const reverseTag = useWatch({ control: methods.control, name: 'reverseTag' });
   const secret = useWatch({ control: methods.control, name: 'secret' });
   const email = useWatch({ control: methods.control, name: 'email' });
+  const subId = useWatch({ control: methods.control, name: 'subId' });
   const uuid = useWatch({ control: methods.control, name: 'uuid' });
   const password = useWatch({ control: methods.control, name: 'password' });
   const auth = useWatch({ control: methods.control, name: 'auth' });
@@ -210,6 +212,7 @@ export default function ClientFormModal({
       const seed: Values = {
         ...EMPTY,
         email: client.email || '',
+        subId: client.subId || RandomUtil.randomLowerAndNum(16),
         uuid: client.uuid || '',
         password: client.password || '',
         auth: client.auth || '',
@@ -248,6 +251,7 @@ export default function ClientFormModal({
       methods.reset({
         ...EMPTY,
         email: RandomUtil.randomLowerAndNum(10),
+        subId: RandomUtil.randomLowerAndNum(16),
         uuid: RandomUtil.randomUUID(),
         password: RandomUtil.randomLowerAndNum(16),
         auth: RandomUtil.randomLowerAndNum(16),
@@ -455,6 +459,7 @@ export default function ClientFormModal({
     const schema = isEdit ? ClientFormSchema : ClientCreateFormSchema;
     const validated = schema.safeParse({
       email: values.email,
+      subId: values.subId,
       uuid: values.uuid,
       password: values.password,
       auth: values.auth,
@@ -481,6 +486,7 @@ export default function ClientFormModal({
     const totalBytes = resolveTotalBytes(client ? (client.totalGB ?? 0) : null, values.totalGB);
     const clientPayload: Record<string, unknown> = {
       email: values.email.trim(),
+      subId: (values.subId || '').trim(),
       id: values.uuid,
       password: values.password,
       auth: values.auth,
@@ -693,6 +699,23 @@ export default function ClientFormModal({
                       </Row>
 
                       <Row gutter={16}>
+                        <Col xs={24} md={12}>
+                          <Form.Item label={t('pages.clients.subId')}>
+                            <Space.Compact style={{ display: 'flex' }}>
+                              <Input
+                                value={subId}
+                                placeholder={t('pages.clients.subId')}
+                                style={{ flex: 1 }}
+                                onChange={(e) => methods.setValue('subId', e.target.value)}
+                              />
+                              <Button
+                                aria-label={t('regenerate')}
+                                icon={<ReloadOutlined />}
+                                onClick={() => methods.setValue('subId', RandomUtil.randomLowerAndNum(16))}
+                              />
+                            </Space.Compact>
+                          </Form.Item>
+                        </Col>
                         <Col xs={24} md={12}>
                           <FormField name="comment" label={t('pages.clients.comment')}>
                             <Input />

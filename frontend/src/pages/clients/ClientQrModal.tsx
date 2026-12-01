@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Collapse, Modal, Spin, Tag } from 'antd';
 import { isPostQuantumLink } from '@/lib/xray/inbound-link';
-import { loadClientShareLinks } from '@/lib/clients/share-links';
+import { buildClientSubUrl, loadClientShareLinks } from '@/lib/clients/share-links';
 import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
 import { QrPanel } from '@/pages/inbounds/qr';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
@@ -12,6 +12,8 @@ interface ClientQrModalProps {
   open: boolean;
   client: ClientRecord | null;
   inboundsById: Record<number, InboundOption>;
+  subPath?: string;
+  webDomain?: string;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -19,19 +21,25 @@ export default function ClientQrModal({
   open,
   client,
   inboundsById,
+  subPath,
+  webDomain,
   onOpenChange,
 }: ClientQrModalProps) {
   const { t } = useTranslation();
   const [links, setLinks] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const subUrl = useMemo(
+    () => buildClientSubUrl(client?.subId, { subPath, webDomain }),
+    [client?.subId, subPath, webDomain],
+  );
   const wgInbound = useMemo(() => findWireguardInbound(client, inboundsById), [client, inboundsById]);
   const wgConfigText = useMemo(() => {
     if (!client || !wgInbound || !isWireguardClient(client)) return '';
     return buildWireguardClientConfig(client, wgInbound, window.location.hostname, '');
   }, [client, wgInbound]);
 
-  const hasAnything = !!wgConfigText || links.length > 0;
+  const hasAnything = !!subUrl || !!wgConfigText || links.length > 0;
 
   useEffect(() => {
     if (!open || !client) {
@@ -55,6 +63,18 @@ export default function ClientQrModal({
 
   const items = useMemo(() => {
     const out: { key: string; label: React.ReactNode; children: React.ReactNode }[] = [];
+    if (subUrl) {
+      out.push({
+        key: 'sub',
+        label: <Tag color="blue" style={{ margin: 0 }}>{t('pages.clients.subscription')}</Tag>,
+        children: (
+          <QrPanel
+            value={subUrl}
+            remark={client?.email || 'subscription'}
+          />
+        ),
+      });
+    }
     links.forEach((link, idx) => {
       const parts = parseLinkParts(link);
       const meta = parts ? linkMetaText(parts) : '';
@@ -90,7 +110,7 @@ export default function ClientQrModal({
       });
     }
     return out;
-  }, [wgConfigText, links, client?.email, t]);
+  }, [subUrl, wgConfigText, links, client?.email, t]);
 
   useEffect(() => {
     if (!open) {

@@ -78,6 +78,7 @@ var defaultValueMap = map[string]string{
 	"panelOutbound":               "",
 	"devChannelEnable":            "false",
 	"agentPath":                   "xmb-agent",
+	"subPath":                     "s",
 
 	// LDAP defaults
 	"ldapEnable":             "false",
@@ -880,6 +881,7 @@ func (s *SettingService) GetDefaultSettings(_ string) (any, error) {
 		"ipLimitEnable":    func() (any, error) { return s.GetIpLimitEnable() },
 		"accessLogEnable":  func() (any, error) { return s.GetAccessLogEnable() },
 		"webDomain":        func() (any, error) { return s.GetWebDomain() },
+		"subPath":          func() (any, error) { return s.GetSubPath() },
 		"devChannelEnable": func() (any, error) { return s.GetDevChannelEnable() },
 		"isDevBuild":       func() (any, error) { return config.IsDevBuild(), nil },
 	}
@@ -905,6 +907,18 @@ func (s *SettingService) GetAgentPath() (string, error) {
 	trimmed := strings.Trim(strings.TrimSpace(raw), "/")
 	if trimmed == "" {
 		return "xmb-agent", nil
+	}
+	return trimmed, nil
+}
+
+func (s *SettingService) GetSubPath() (string, error) {
+	raw, err := s.getString("subPath")
+	if err != nil {
+		return "s", err
+	}
+	trimmed := strings.Trim(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "s", nil
 	}
 	return trimmed, nil
 }
