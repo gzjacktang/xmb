@@ -1,6 +1,6 @@
-# 3X-UI Lite
+# XMB
 
-3X-UI Lite 是一个面向小型 VPS 的低内存 Web 面板，用于管理单台服务器上的 [Xray-core](https://github.com/XTLS/Xray-core)。当前版本保留入站、客户端、手工出站、路由、DNS、Balancer、Xray 设置和必要的流量限制功能，移除了系统监控、主机、节点、分组、API 文档、Telegram、邮件和订阅服务。
+XMB 基于 `3x-ui-lite`（`v3.6.6`）独立分支初始化，面向「**单主控面板 + 轻量 `xmb-agent` 反向 WSS 多节点集群**」场景，与原有单机仓库 `gzjacktang/3x-ui` 完全隔离、互不覆盖。主控机兼具本地 [Xray-core](https://github.com/XTLS/Xray-core) 管理能力，被控节点仅部署轻量无状态 `xmb-agent` 守护进程并通过公网反向 WSS 连接主控，共享客户端配额、到期时间、全局 IP 限制与极简 Base64 订阅。集群架构与演进路线详见 [CLUSTER_DESIGN.md](CLUSTER_DESIGN.md)。
 
 界面只保留 English 和简体中文两种语言。
 
@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-当前仓库提供正式稳定版（[Releases](https://github.com/gzjacktang/3x-ui/releases/latest)）与主分支滚动开发版（[`dev-latest`](https://github.com/gzjacktang/3x-ui/releases/tag/dev-latest)）Linux amd64 安装包，均附带 `.sha256` 校验文件；安装/更新在校验缺失或不匹配时中止。安装命令只从本仓库下载脚本和构建产物。
+当前仓库提供正式稳定版（[Releases](https://github.com/gzjacktang/xmb/releases/latest)）与主分支滚动开发版（[`dev-latest`](https://github.com/gzjacktang/xmb/releases/tag/dev-latest)）Linux amd64 安装包，均附带 `.sha256` 校验文件；安装/更新在校验缺失或不匹配时中止。安装命令只从本仓库下载脚本和构建产物。
 
 当前构建包使用 Go `1.27.4` 静态构建，内置 Xray-core `v26.10.31`；已安装的面板也可在“Xray 配置”页面内按需切换其他官方版本（升级或降级均不受限）。
 
@@ -30,19 +30,19 @@
 **一键安装 / 升级（默认自动获取最新正式稳定版）：**
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh)
 ```
 
 **安装 / 升级到指定版本：**
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh) v3.6.6
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh) v3.6.6
 ```
 
 **安装 / 升级滚动开发版（`dev-latest`，逐提交测试构建，不推荐日常使用）：**
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh) dev
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh) dev
 ```
 
 > 已有安装再次运行上述命令会自动走非交互式暂存升级流程，不会覆盖数据库、证书路径或短访问路径。
@@ -69,7 +69,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.
 
 ### 开发版更新
 
-主分支构建由 [GitHub Actions 发布工作流](https://github.com/gzjacktang/3x-ui/actions/workflows/release.yml) 自动发布到滚动标签 [`dev-latest`](https://github.com/gzjacktang/3x-ui/releases/tag/dev-latest)。该构建属于测试版，面板中显示为 `dev+<提交号>`，不等同于稳定版；只有显式传入 `dev`（或 `dev-latest`）或在 `x-ui` 菜单中选择 “Update to Dev Channel” 时才会安装。
+主分支构建由 [GitHub Actions 发布工作流](https://github.com/gzjacktang/xmb/actions/workflows/release.yml) 自动发布到滚动标签 [`dev-latest`](https://github.com/gzjacktang/xmb/releases/tag/dev-latest)。该构建属于测试版，面板中显示为 `dev+<提交号>`，不等同于稳定版；只有显式传入 `dev`（或 `dev-latest`）或在 `x-ui` 菜单中选择 “Update to Dev Channel” 时才会安装。
 
 ### 已安装面板的升级
 
@@ -91,13 +91,13 @@ cp -a /etc/x-ui/x-ui.db "/etc/x-ui/x-ui.db.bak.$(date +%Y%m%d%H%M%S)"
 
 ```bash
 # 升级到最新正式稳定版
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh)
 
 # 旧安装曾手动降级过 Xray（无标记文件）：首次升级保留现有内核并补写标记
-XUI_KEEP_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh)
+XUI_KEEP_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh)
 
 # 升级并强制恢复为安装包内置 Xray（v26.10.31）
-XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh)
+XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh)
 ```
 
 升级时如果依赖软件包都已安装，脚本会跳过软件源刷新；fail2ban 配置没有变化时也不会重启 fail2ban，以降低小内存 VPS 升级时的瞬时负载。需要强制重新安装依赖时，在命令前加 `XUI_FORCE_DEPS=1`。
@@ -128,7 +128,7 @@ XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjac
 适用于 cloud-init 的非交互式安装（默认最新正式稳定版）：
 
 ```bash
-XUI_NONINTERACTIVE=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh)
+XUI_NONINTERACTIVE=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh)
 ```
 
 更多部署示例见 [`deploy/`](deploy/)，包括 [Cloud-init 配置](deploy/cloud-init/) 和 [Hetzner 部署说明](deploy/marketplace/hetzner/)。
@@ -150,11 +150,12 @@ XUI_DB_DSN=postgres://xui:password@127.0.0.1:5432/xui?sslmode=disable
 
 ## 文档与开发
 
+- [集群设计方案](CLUSTER_DESIGN.md)
 - [仓库文档](docs/README.md)
 - [架构说明](docs/architecture.md)
 - [贡献指南](CONTRIBUTING.md)
-- [Issues](https://github.com/gzjacktang/3x-ui/issues)
-- [Releases](https://github.com/gzjacktang/3x-ui/releases)
+- [Issues](https://github.com/gzjacktang/xmb/issues)
+- [Releases](https://github.com/gzjacktang/xmb/releases)
 
 前端开发：
 
@@ -164,10 +165,11 @@ npm ci
 npm run build
 ```
 
-后端测试：
+后端编译校验（全量测试由 GitHub Actions CI 执行）：
 
 ```bash
-go test -p 1 ./...
+go vet ./...
+go build ./...
 ```
 
 ## 许可证

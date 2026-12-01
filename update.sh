@@ -8,7 +8,7 @@ plain='\033[0m'
 
 xui_folder="${XUI_MAIN_FOLDER:=/usr/local/x-ui}"
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
-xui_repo="${XUI_REPO:=gzjacktang/3x-ui}"
+xui_repo="${XUI_REPO:=gzjacktang/xmb}"
 xui_github="https://github.com/${xui_repo}"
 xui_raw="https://raw.githubusercontent.com/${xui_repo}"
 xui_stage_dir=""

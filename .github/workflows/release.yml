@@ -1,4 +1,4 @@
-name: Release 3X-UI
+name: Release XMB
 
 on:
   workflow_dispatch:
@@ -147,18 +147,16 @@ jobs:
             return 1
           }
           short="${COMMIT::8}"
-          notes="Linux amd64 精简版滚动构建，可在面板更新入口或安装脚本直接升级。
+          notes="XMB Linux amd64 滚动构建，可在主控面板更新入口或安装脚本直接升级。
 
           commit=${COMMIT}
           built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-          内置 Xray-core 26.10.31。只提供 x-ui-linux-amd64.tar.gz 及 SHA-256 校验文件；Docker、Windows、386/ARM/s390x 不再发布。
+          内置 Xray-core 26.10.31。安装包及所有面板更新入口均来自 gzjacktang/xmb，与单机项目 gzjacktang/3x-ui 独立隔离。
 
-          已选择性同步登录/会话/Web连接安全、客户端停用与续期、ENC/回落校验、旧Xray配置迁移和升级流程修复。安装包及所有面板更新入口均来自 gzjacktang/3x-ui。
+          已有数据库、登录凭据、路径和证书保留；升级前务必备份数据库，迁移失败会停止升级，不会自动回滚数据库。
 
-          已有数据库、登录凭据、路径和证书保留；一次性会话密钥轮换后需要重新登录。升级前务必备份数据库；迁移失败会停止升级，不会自动回滚数据库。
-
-          详细移植范围与验证记录见仓库 UPGRADE_PROGRESS.md。本构建来自main，仍是测试版，不等同于稳定版。"
+          集群架构与分阶段计划见 CLUSTER_DESIGN.md。本构建来自 main，属于滚动测试版，不等同于稳定版。"
 
           # Force-move the dev-latest tag to this commit so the release tracks it.
           git tag -f dev-latest "${COMMIT}"

@@ -1,14 +1,16 @@
 # CLAUDE.md
 
-Operational guide for AI agents working in this repo. Long-form human docs:
-`CONTRIBUTING.md` (setup, testing philosophy) and `frontend/README.md`.
-Read those before large changes. This file is the short, must-follow version.
+Operational guide for AI agents working in `xmb` (`https://github.com/gzjacktang/xmb`).
+Cluster architecture and phased roadmap: `CLUSTER_DESIGN.md` (must read first).
+Long-form human docs: `CONTRIBUTING.md` and `frontend/README.md`.
 For a deep navigation map (request lifecycle, cron-job table, symptom → file
 index, layering rules), read `docs/architecture.md` on demand — do not guess
 file locations when it can answer in one hop.
 
+> **Repository isolation**: Never modify or overwrite `/Users/wl/Desktop/ai修图/3x-ui-lite` (`gzjacktang/3x-ui`). All XMB cluster work stays strictly inside `/Users/wl/Desktop/ai修图/xmb`.
+
 ## Stack
-- Backend: Go 1.26 (`module github.com/mhsanaei/3x-ui/v3`), Gin, GORM.
+- Backend: Go 1.27.4 (`module github.com/mhsanaei/3x-ui/v3`), Gin, GORM.
   Runs Xray-core as a managed child process (`internal/xray/process.go`) and
   imports `github.com/xtls/xray-core` for config types + gRPC stats/handler/router
   API. MTProto inbounds run a second managed child — the `mtg-multi` binary
@@ -22,9 +24,12 @@ file locations when it can answer in one hop.
   falls back to a process restart on older binaries. A client's panel-side
   traffic reset also calls `POST /secrets/{name}/reset-quota` so a renewed client
   is not re-blocked by the sidecar's quota counter.
+- Cluster agent: Remote nodes run lightweight stateless `xmb-agent` + `xray-linux-amd64`
+  (`/usr/local/xmb-agent`, `/etc/xmb-agent`, `xmb-agent.service`) connecting outbound
+  over WSS to the single master panel's HTTPS port.
 - Storage: SQLite by default (`/etc/x-ui/x-ui.db` on Linux; the executable dir on
   Windows), PostgreSQL optional (`XUI_DB_TYPE` / `XUI_DB_DSN`). The CGo SQLite
-  driver (`mattn/go-sqlite3`) needs a C compiler — `CGO_ENABLED=0` builds fail.
+  driver (`mattn/go-sqlite3`) needs a C compiler — `CGO_ENABLED=0` builds fail on the panel binary.
 - Frontend: React 19 + Ant Design 6 + Vite 8 + TypeScript in `frontend/`,
   built into `internal/web/dist/` (gitignored) and embedded via `embed.FS`.
 
@@ -49,28 +54,26 @@ file locations when it can answer in one hop.
   - `job/` — cron jobs (traffic, fail2ban IP-limit, node heartbeat/sync, LDAP).
   - `middleware/`, `entity/`, `global/`, `session/` (CSRF), `network/`,
     `runtime/` (master/sub-node over mTLS), `websocket/`.
-  - `locale/` + `translation/` — i18n, 13 embedded locale JSON files.
+  - `locale/` + `translation/` — i18n, 2 embedded locale JSON files (`en-US.json`, `zh-CN.json`).
 - `frontend/` — React + TS source (see `frontend/CLAUDE.md`).
 - `tools/openapigen/` — Go generator that emits frontend types + Zod/JSON schemas
-  into `frontend/src/generated/` from Go structs. The OpenAPI doc itself
-  (`frontend/public/openapi.json`) is assembled from those + `endpoints.ts` by
-  `frontend/scripts/build-openapi.mjs`.
+  into `frontend/src/generated/` from Go structs (`cd frontend && npm run gen`).
 
 ## Hard rules (non-negotiable)
 - NO `//` line comments in committed Go/TS. Names carry meaning; rename instead
   of annotating. Exempt: `//go:build`, `//go:generate`, and other directives.
   HTML `<!-- -->` is fine. (A linter cannot enforce this — you must.)
-- New `g.POST`/`g.GET` in `internal/web/controller/` REQUIRES a matching entry
-  in `frontend/src/pages/api-docs/endpoints.ts`, then `make gen` (or
-  `cd frontend && npm run gen`). It is a hand-maintained registry — nothing checks
-  it against the Go routes, so an omitted route silently vanishes from the docs.
-- Response examples come from Go struct `example:` tags via `tools/openapigen` —
-  never hand-write them. A new struct must be added to openapigen's `StructAllow`
-  allowlist (`tools/openapigen/main.go`) or it is silently omitted from
-  schemas/examples (and `build-openapi.mjs` then fails on the missing schema).
+- DO NOT run full `go test` locally. Locally, only run static and compile checks
+  (`go build`, `go vet`, `go test -c`, plus frontend `npm run gen` / `npm run lint` /
+  `npm run typecheck` / `npm run build`). Full Go test execution (`go-test`, `race`,
+  `postgres-durable-first`, `fuzz-smoke`, `govulncheck`, `golangci`) runs in GitHub Actions CI.
+- Response examples and generated schemas come from Go struct tags via `tools/openapigen` —
+  never hand-write `frontend/src/generated/`. A new struct exposed to the frontend must be
+  added to openapigen's `StructAllow` allowlist (`tools/openapigen/main.go`), followed by
+  `cd frontend && npm run gen`.
 - A new English i18n key must be added to EVERY locale JSON in
-  `internal/web/translation/` (13 files). Missing keys fall back to en-US (or
-  render the raw key if absent there too); nothing fails the build, so they are
+  `internal/web/translation/` (`en-US.json` and `zh-CN.json`). Missing keys fall back to
+  en-US (or render the raw key if absent there too); nothing fails the build, so they are
   easy to miss.
 - DB / model changes require a migration in `internal/database/db.go`.
 - Conventional-commit prefixes (`feat`, `fix`, `refactor`, `chore`, `docs`,
@@ -99,15 +102,15 @@ file locations when it can answer in one hop.
   output changes, never to make a red test green.
 
 ## Build, test, verify
-Run `make help` for all targets. The full local gate that mirrors CI:
+Local verification gate (no local `go test` execution — full Go test suite runs on GitHub Actions CI):
 
-    make verify
+    mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
+    go vet ./...
+    go build ./...
+    cd frontend && npm run gen && npm run lint && npm run typecheck && npm run build
 
-Common targets: `make gen` (regenerate Zod/OpenAPI), `make lint` (Go + frontend),
-`make test` (Go `-shuffle=on` + frontend), `make race`, `make build`. See `Makefile`.
-
-## Definition of done (before opening a PR)
-1. `make gen` and confirm `git diff` on `frontend/src/generated` +
-   `frontend/public/openapi.json` is clean.
-2. `make verify` passes.
-3. Diff is focused; refactors are separate from feature work.
+## Definition of done (before pushing / opening a PR)
+1. `cd frontend && npm run gen` and confirm `git diff` on `frontend/src/generated` is clean.
+2. Local compile, vet, lint, typecheck, and frontend build pass; test binaries compile cleanly (`go test -c`).
+3. GitHub Actions CI passes all jobs.
+4. Diff is focused; refactors are separate from feature work; zero `//` line comments in touched Go/TS code.

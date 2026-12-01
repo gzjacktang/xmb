@@ -74,12 +74,12 @@ func TestStableUpdateInfo(t *testing.T) {
 }
 
 func TestPanelUpdateSourcesUseFork(t *testing.T) {
-	if want := "https://raw.githubusercontent.com/gzjacktang/3x-ui/main/update.sh"; panelUpdaterURL != want {
+	if want := "https://raw.githubusercontent.com/gzjacktang/xmb/main/update.sh"; panelUpdaterURL != want {
 		t.Fatalf("panelUpdaterURL = %q, want %q", panelUpdaterURL, want)
 	}
 	for tag, want := range map[string]string{
-		"":           "https://api.github.com/repos/gzjacktang/3x-ui/releases/latest",
-		"dev-latest": "https://api.github.com/repos/gzjacktang/3x-ui/releases/tags/dev-latest",
+		"":           "https://api.github.com/repos/gzjacktang/xmb/releases/latest",
+		"dev-latest": "https://api.github.com/repos/gzjacktang/xmb/releases/tags/dev-latest",
 	} {
 		if got := panelReleaseAPIURL(tag); got != want {
 			t.Errorf("panelReleaseAPIURL(%q) = %q, want %q", tag, got, want)
