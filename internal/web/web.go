@@ -22,6 +22,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netpolicy"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/sys"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/controller"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/job"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/locale"
@@ -111,14 +112,17 @@ type Server struct {
 	httpServer *http.Server
 	listener   net.Listener
 
-	index *controller.IndexController
-	panel *controller.XUIController
-	api   *controller.APIController
-	ws    *controller.WebSocketController
+	index   *controller.IndexController
+	panel   *controller.XUIController
+	api     *controller.APIController
+	ws      *controller.WebSocketController
+	agentWS *controller.AgentWSController
 
 	xrayService    service.XrayService
 	settingService service.SettingService
+	nodeService    service.NodeService
 	wsHub          *websocket.Hub
+	agentHub       *agenthub.Hub
 
 	cron *cron.Cron
 
@@ -249,11 +253,20 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	s.wsHub = websocket.NewHub()
 	go s.wsHub.Run()
 
-	// Initialize WebSocket controller — service owns per-connection pumps,
-	// controller is HTTP-layer only (auth + upgrade).
 	s.ws = controller.NewWebSocketController(panel.NewWebSocketService(s.wsHub))
-	// Register WebSocket route with basePath (g already has basePath prefix)
 	g.GET("/ws", s.ws.HandleWebSocket)
+
+	if s.agentHub != nil {
+		agentPath, apErr := s.settingService.GetAgentPath()
+		if apErr != nil || agentPath == "" {
+			agentPath = "xmb-agent"
+		}
+		s.agentWS = controller.NewAgentWSController(s.agentHub)
+		g.GET("/"+agentPath+"/ws", s.agentWS.HandleWS)
+		if basePath != "/" {
+			engine.GET("/"+agentPath+"/ws", s.agentWS.HandleWS)
+		}
+	}
 
 	// Chrome DevTools endpoint for debugging web apps
 	engine.GET("/.well-known/appspecific/com.chrome.devtools.json", func(c *gin.Context) {
@@ -280,6 +293,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 // counters.
 const (
 	cadenceXrayRunning  = "@every 1s"
+	cadenceAgentSync    = "@every 3s"
 	cadenceXrayRestart  = "@every 30s"
 	cadenceXrayTraffic  = "@every 5s"
 	cadenceMtproto      = "@every 10s"
@@ -302,6 +316,9 @@ func (s *Server) startTask(restartXray bool) {
 	// Check if xray needs to be restarted every 30 seconds
 	_, _ = s.cron.AddFunc(cadenceXrayRestart, func() {
 		s.xrayService.ApplyPendingRestart()
+	})
+	_, _ = s.cron.AddFunc(cadenceAgentSync, func() {
+		s.nodeService.TriggerDirtyAgentSyncs()
 	})
 
 	go func() {
@@ -394,7 +411,18 @@ func (s *Server) start(restartXray bool) (err error) {
 	// add/update/delete to either the local xray or a remote node panel.
 	// The closures bridge into XrayService (which owns the running xray
 	// process state) without forcing the runtime package to import service.
-	runtime.SetManager(runtime.NewManager(s.xrayService.LocalRuntimeDeps()))
+	s.agentHub = agenthub.NewHub(agenthub.Hooks{
+		Authenticate: s.nodeService.AuthenticateAgentToken,
+		OnHello:      s.nodeService.HandleAgentHello,
+		OnHeartbeat:  s.nodeService.HandleAgentHeartbeat,
+		OnOffline:    s.nodeService.HandleAgentOffline,
+		SyncNode:     s.nodeService.SyncAgentNode,
+	})
+	agenthub.SetGlobal(s.agentHub)
+
+	mgr := runtime.NewManager(s.xrayService.LocalRuntimeDeps())
+	mgr.SetAgentDispatcher(s.agentHub)
+	runtime.SetManager(mgr)
 	// Supply the master client certificate for nodes in mtls mode. Issued lazily
 	// from the node CA on first use; runtime stays free of a service import.
 	runtime.SetMasterClientCertProvider(func() (tls.Certificate, error) {
@@ -507,6 +535,10 @@ func (s *Server) stop(stopXray bool) error {
 	// Gracefully stop WebSocket hub
 	if s.wsHub != nil {
 		s.wsHub.Stop()
+	}
+	if s.agentHub != nil {
+		agenthub.SetGlobal(nil)
+		s.agentHub.Stop()
 	}
 	var err1 error
 	var err2 error

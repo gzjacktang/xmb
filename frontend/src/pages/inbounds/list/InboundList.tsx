@@ -36,6 +36,7 @@ import './InboundList.css';
 
 export default function InboundList({
   dbInbounds,
+  nodes = [],
   clientCount,
   lastOnlineMap: _lastOnlineMap,
   inboundSpeed,
@@ -53,15 +54,27 @@ export default function InboundList({
   const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
   const [searchKey, setSearchKey] = useState('');
 
+  const nodeById = useMemo(() => {
+    const map = new Map<number, (typeof nodes)[number]>();
+    for (const n of nodes) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [nodes]);
+
   const visibleInbounds = useMemo(() => {
     const q = searchKey.trim().toLowerCase();
     if (!q) return dbInbounds;
-    return dbInbounds.filter((ib) => (
-      (ib.remark || '').toLowerCase().includes(q)
-      || String(ib.port).includes(q)
-      || (ib.protocol || '').toLowerCase().includes(q)
-    ));
-  }, [dbInbounds, searchKey]);
+    return dbInbounds.filter((ib) => {
+      const nodeName = typeof ib.nodeId === 'number' ? (nodeById.get(ib.nodeId)?.name || '') : '';
+      return (
+        (ib.remark || '').toLowerCase().includes(q)
+        || String(ib.port).includes(q)
+        || (ib.protocol || '').toLowerCase().includes(q)
+        || nodeName.toLowerCase().includes(q)
+      );
+    });
+  }, [dbInbounds, nodeById, searchKey]);
 
   const onSwitchEnable = useCallback(async (dbInbound: DBInboundRecord, next: boolean) => {
     const previous = dbInbound.enable;
@@ -103,6 +116,7 @@ export default function InboundList({
 
   const columns = useInboundColumns({
     hasAnyRemark,
+    nodes,
     clientCount,
     inboundSpeed,
     expireDiff,

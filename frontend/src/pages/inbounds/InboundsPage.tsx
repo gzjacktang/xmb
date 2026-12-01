@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
@@ -23,6 +23,8 @@ import {
 } from '@ant-design/icons';
 
 import { HttpUtil, SizeFormatter, RandomUtil } from '@/utils';
+import { useNodesQuery } from '@/api/queries/useNodesQuery';
+import type { Node } from '@/generated/types';
 import { createDefaultInboundSettings } from '@/lib/xray/inbound-defaults';
 import { genInboundLinks, genWireguardLinks, preferPublicHost } from '@/lib/xray/inbound-link';
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
@@ -135,7 +137,23 @@ export default function InboundsPage() {
   const [promptLoading, setPromptLoading] = useState(false);
   const [promptHandler, setPromptHandler] = useState<((value: string) => Promise<boolean | void> | boolean | void) | null>(null);
 
-  const hostOverrideFor = useCallback(() => '', []);
+  const nodesQuery = useNodesQuery();
+  const availableNodes = useMemo(() => nodesQuery.data ?? [], [nodesQuery.data]);
+  const nodeById = useMemo(() => {
+    const map = new Map<number, Node>();
+    for (const n of availableNodes) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [availableNodes]);
+
+  const hostOverrideFor = useCallback((ib?: { nodeId?: number | null } | null) => {
+    const nid = ib?.nodeId;
+    if (typeof nid === 'number' && nid > 0) {
+      return nodeById.get(nid)?.address || '';
+    }
+    return '';
+  }, [nodeById]);
 
   const openText = useCallback((opts: { title: string; content: string; fileName?: string; json?: boolean; tabs?: TextModalTab[] }) => {
     setTextTitle(opts.title);
@@ -234,7 +252,7 @@ export default function InboundsPage() {
     const genInput = {
       inbound: inboundFromDb(projected),
       remark: projected.remark,
-      hostOverride: hostOverrideFor(),
+      hostOverride: hostOverrideFor(projected),
       fallbackHostname: preferPublicHost(window.location.hostname, publicHost),
     };
     const content = genInboundLinks(genInput);
@@ -544,6 +562,7 @@ export default function InboundsPage() {
                   <Col span={24}>
                     <InboundList
                       dbInbounds={dbInbounds}
+                      nodes={availableNodes}
                       clientCount={clientCount}
                       onlineClients={onlineClients}
                       lastOnlineMap={lastOnlineMap}
@@ -572,6 +591,8 @@ export default function InboundsPage() {
             mode={formMode}
             dbInbound={formDbInbound}
             dbInbounds={dbInbounds}
+            availableNodes={availableNodes}
+            availableNodesFetched={nodesQuery.isSuccess}
           />
         </LazyMount>
         <LazyMount when={infoOpen}>
@@ -583,6 +604,7 @@ export default function InboundsPage() {
             expireDiff={expireDiff}
             trafficDiff={trafficDiff}
             ipLimitEnable={ipLimitEnable}
+            nodeAddress={hostOverrideFor(infoDbInbound)}
             publicHost={publicHost}
             lastOnlineMap={lastOnlineMap}
           />
@@ -593,6 +615,7 @@ export default function InboundsPage() {
             onClose={() => setQrOpen(false)}
             dbInbound={qrDbInbound}
             client={null}
+            nodeAddress={hostOverrideFor(qrDbInbound)}
             publicHost={publicHost}
           />
         </LazyMount>

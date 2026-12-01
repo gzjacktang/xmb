@@ -15,6 +15,7 @@ import (
 type APIController struct {
 	BaseController
 	inboundController     *InboundController
+	nodeController        *NodeController
 	serverController      *ServerController
 	settingController     *SettingController
 	xraySettingController *XraySettingController
@@ -71,9 +72,11 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	api.Use(a.checkAPIAuth)
 	api.Use(middleware.CSRFMiddleware())
 
-	// Inbounds API
 	inbounds := api.Group("/inbounds")
 	a.inboundController = NewInboundController(inbounds)
+
+	nodes := api.Group("/nodes")
+	a.nodeController = NewNodeController(nodes)
 
 	clients := api.Group("/clients")
 	NewClientController(clients)

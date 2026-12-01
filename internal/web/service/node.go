@@ -24,6 +24,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netpolicy"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netsafe"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
@@ -107,6 +108,11 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 	err := db.Model(model.Node{}).Order("id asc").Find(&nodes).Error
 	if err != nil || len(nodes) == 0 {
 		return nodes, err
+	}
+	for _, n := range nodes {
+		if n.InboundTags == nil {
+			n.InboundTags = []string{}
+		}
 	}
 
 	type inboundRow struct {
@@ -376,6 +382,9 @@ func (s *NodeService) normalize(n *model.Node) error {
 		return common.NewError(err.Error())
 	}
 	n.Address = addr
+	if n.IsAgent() && n.Port <= 0 {
+		n.Port = 443
+	}
 	if n.Port <= 0 || n.Port > 65535 {
 		return common.NewError("node port must be 1-65535")
 	}
@@ -602,6 +611,10 @@ func (s *NodeService) Delete(id int) error {
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)
 	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		hub.Disconnect(id, "node deleted")
+	}
+	s.BroadcastNodesIfConnected()
 	return nil
 }
 
@@ -613,6 +626,14 @@ func (s *NodeService) SetEnable(id int, enable bool) error {
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)
 	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		if !enable {
+			hub.Disconnect(id, "node disabled")
+		} else {
+			hub.TriggerSync(id)
+		}
+	}
+	s.BroadcastNodesIfConnected()
 	return nil
 }
 
@@ -744,7 +765,13 @@ func (s *NodeService) warnOnDuplicateGuid(id int, guid string) {
 }
 
 func (s *NodeService) MarkNodeDirty(id int) error {
-	return s.MarkNodeDirtyTx(database.GetDB(), id)
+	if err := s.MarkNodeDirtyTx(database.GetDB(), id); err != nil {
+		return err
+	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		hub.TriggerSync(id)
+	}
+	return nil
 }
 
 func (s *NodeService) MarkNodeDirtyTx(tx *gorm.DB, id int) error {
@@ -759,6 +786,7 @@ func (s *NodeService) MarkNodeDirtyTx(tx *gorm.DB, id int) error {
 		Updates(map[string]any{
 			"config_dirty":    true,
 			"config_dirty_at": time.Now().UnixMilli(),
+			"config_rev":      gorm.Expr("COALESCE(config_rev, 0) + 1"),
 		}).Error
 }
 

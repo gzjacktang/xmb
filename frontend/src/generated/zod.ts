@@ -18,6 +18,15 @@ export type staticEgressResolver = z.infer<typeof staticEgressResolverSchema>;
 export const transportBitsSchema = z.number().int();
 export type transportBits = z.infer<typeof transportBitsSchema>;
 
+export const AgentNodeProvisionResultSchema = z.object({
+  certSha256: z.string().optional(),
+  installCommand: z.string(),
+  masterWsUrl: z.string(),
+  node: z.lazy(() => NodeSchema).nullable().optional(),
+  nodeToken: z.string().optional(),
+});
+export type AgentNodeProvisionResult = z.infer<typeof AgentNodeProvisionResultSchema>;
+
 export const AllSettingSchema = z.object({
   datepicker: z.string(),
   expireDiff: z.number().int().min(0),
@@ -311,12 +320,16 @@ export type Msg = z.infer<typeof MsgSchema>;
 export const NodeSchema = z.object({
   activeCount: z.number().int(),
   address: z.string(),
+  agentTokenPrefix: z.string().optional(),
+  agentVersion: z.string().optional(),
   allowPrivateAddress: z.boolean(),
   apiToken: z.string(),
+  appliedRev: z.number().int(),
   basePath: z.string(),
   clientCount: z.number().int(),
   configDirty: z.boolean(),
   configDirtyAt: z.number().int(),
+  configRev: z.number().int(),
   cpuPct: z.number(),
   createdAt: z.number().int(),
   depletedCount: z.number().int(),
@@ -331,6 +344,7 @@ export const NodeSchema = z.object({
   lastHeartbeat: z.number().int(),
   latencyMs: z.number().int(),
   memPct: z.number(),
+  mode: z.string(),
   name: z.string(),
   netDown: z.number().int(),
   netUp: z.number().int(),
@@ -341,6 +355,7 @@ export const NodeSchema = z.object({
   pinnedCertSha256: z.string(),
   port: z.number().int().min(1).max(65535),
   remark: z.string(),
+  remoteIp: z.string().optional(),
   scheme: z.enum(['http', 'https']),
   status: z.string(),
   tlsVerifyMode: z.enum(['verify', 'skip', 'pin', 'mtls']),

@@ -1,0 +1,156 @@
+package agenthub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+)
+
+func TestHubSessionLifecycleAndRPC(t *testing.T) {
+	plain, _, hash, err := agentproto.GenerateToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	helloCh := make(chan agentproto.HelloPayload, 1)
+	offlineCh := make(chan int, 1)
+	var syncCalled atomic.Int32
+
+	var hub *Hub
+	hub = NewHub(Hooks{
+		Authenticate: func(tok string) (*model.Node, error) {
+			if !agentproto.MatchTokenHash(tok, hash) {
+				return nil, errors.New("bad token")
+			}
+			return &model.Node{Id: 7, Name: "hk-1", Enable: true, Mode: "agent"}, nil
+		},
+		OnHello: func(_ context.Context, nodeID int, _ string, _ int, hello agentproto.HelloPayload) {
+			if nodeID == 7 {
+				helloCh <- hello
+				hub.TriggerSync(nodeID)
+			}
+		},
+		OnOffline: func(nodeID int, _ string) {
+			offlineCh <- nodeID
+		},
+		SyncNode: func(_ context.Context, nodeID int) error {
+			if nodeID == 7 {
+				syncCalled.Add(1)
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { hub.Stop() })
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		node, authErr := hub.Authenticate(tok)
+		if authErr != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		conn, upErr := upgrader.Upgrade(w, r, nil)
+		if upErr != nil {
+			return
+		}
+		hub.ServeSession(node, conn, "198.51.100.9")
+	}))
+	t.Cleanup(srv.Close)
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+plain)
+	agentConn, _, err := websocket.DefaultDialer.Dial(wsURL, headers)
+	if err != nil {
+		t.Fatalf("Dial failed: %v", err)
+	}
+
+	helloWire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", agentproto.HelloPayload{
+		NodeGuid:     "guid-hk-1",
+		AgentVersion: "3.6.6",
+		XrayVersion:  "26.10.31",
+		XrayState:    "running",
+		AppliedRev:   2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agentConn.WriteMessage(websocket.TextMessage, helloWire); err != nil {
+		t.Fatal(err)
+	}
+
+	agentDone := make(chan struct{})
+	go func() {
+		defer close(agentDone)
+		for {
+			_, raw, rErr := agentConn.ReadMessage()
+			if rErr != nil {
+				return
+			}
+			var env agentproto.Envelope
+			if json.Unmarshal(raw, &env) != nil {
+				continue
+			}
+			if env.Kind == agentproto.KindRequest && env.Method == agentproto.MethodListTags {
+				resp, _ := agentproto.MarshalEnvelope(agentproto.KindResponse, env.ID, env.Method, true, "", agentproto.ListTagsResult{
+					Tags:       []string{"n7-in-443-tcp"},
+					AppliedRev: 2,
+				})
+				_ = agentConn.WriteMessage(websocket.TextMessage, resp)
+			}
+		}
+	}()
+
+	select {
+	case gotHello := <-helloCh:
+		if gotHello.NodeGuid != "guid-hk-1" || gotHello.AppliedRev != 2 {
+			t.Fatalf("unexpected hello payload: %+v", gotHello)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for OnHello")
+	}
+
+	if !hub.IsOnline(7) {
+		t.Fatal("expected node 7 to be online")
+	}
+
+	var listOut agentproto.ListTagsResult
+	if err := hub.Call(context.Background(), 7, agentproto.MethodListTags, struct{}{}, &listOut); err != nil {
+		t.Fatalf("hub.Call(list_tags) failed: %v", err)
+	}
+	if len(listOut.Tags) != 1 || listOut.Tags[0] != "n7-in-443-tcp" {
+		t.Fatalf("listOut = %+v, want [n7-in-443-tcp]", listOut)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for syncCalled.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if syncCalled.Load() == 0 {
+		t.Fatal("expected TriggerSync to invoke SyncNode")
+	}
+
+	_ = agentConn.Close()
+	<-agentDone
+
+	select {
+	case offID := <-offlineCh:
+		if offID != 7 {
+			t.Fatalf("offline nodeID = %d, want 7", offID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for OnOffline")
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/session"
@@ -22,6 +24,46 @@ type InboundController struct {
 	clientService   service.ClientService
 	xrayService     service.XrayService
 	fallbackService service.FallbackService
+	nodeService     service.NodeService
+}
+
+func isNodeEligibleInboundProtocol(p model.Protocol) bool {
+	switch p {
+	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.Hysteria, model.WireGuard:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *InboundController) validateInboundNodeAssignment(inbound *model.Inbound) error {
+	if inbound.NodeID == nil {
+		return nil
+	}
+	if *inbound.NodeID <= 0 {
+		inbound.NodeID = nil
+		return nil
+	}
+	if !isNodeEligibleInboundProtocol(inbound.Protocol) {
+		return common.NewError("protocol is not supported on remote nodes")
+	}
+	exists, err := a.nodeService.NodeExists(*inbound.NodeID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return common.NewError("selected node does not exist")
+	}
+	return nil
+}
+
+func triggerAgentSyncIfNeeded(nodeID *int) {
+	if nodeID == nil || *nodeID <= 0 {
+		return
+	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		hub.TriggerSync(*nodeID)
+	}
 }
 
 // NewInboundController creates a new InboundController and sets up its routes.
@@ -139,13 +181,17 @@ func (a *InboundController) addInbound(c *gin.Context) {
 	}
 	user := session.GetLoginUser(c)
 	inbound.UserId = user.Id
-	inbound.NodeID = nil
+	if err := a.validateInboundNodeAssignment(inbound); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
 
 	inbound, needRestart, err := a.inboundService.AddInbound(inbound)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	triggerAgentSyncIfNeeded(inbound.NodeID)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundCreateSuccess"), inbound, nil)
 	if needRestart {
 		a.xrayService.SetToNeedRestart()
@@ -161,11 +207,16 @@ func (a *InboundController) delInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundDeleteSuccess"), err)
 		return
 	}
+	var prevNodeID *int
+	if existing, gErr := a.inboundService.GetInbound(id); gErr == nil && existing != nil {
+		prevNodeID = existing.NodeID
+	}
 	needRestart, err := a.inboundService.DelInbound(id)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	triggerAgentSyncIfNeeded(prevNodeID)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundDeleteSuccess"), id, nil)
 	if needRestart {
 		a.xrayService.SetToNeedRestart()
@@ -214,12 +265,21 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 	if !middleware.BindAndValidateInto(c, inbound) {
 		return
 	}
-	inbound.NodeID = nil
+	if err := a.validateInboundNodeAssignment(inbound); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	var prevNodeID *int
+	if existing, gErr := a.inboundService.GetInbound(id); gErr == nil && existing != nil {
+		prevNodeID = existing.NodeID
+	}
 	inbound, needRestart, err := a.inboundService.UpdateInbound(inbound)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	triggerAgentSyncIfNeeded(prevNodeID)
+	triggerAgentSyncIfNeeded(inbound.NodeID)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), inbound, nil)
 	if needRestart {
 		a.xrayService.SetToNeedRestart()
@@ -252,6 +312,9 @@ func (a *InboundController) setInboundEnable(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if existing, gErr := a.inboundService.GetInbound(id); gErr == nil && existing != nil {
+		triggerAgentSyncIfNeeded(existing.NodeID)
 	}
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), nil)
 	if needRestart {
@@ -357,7 +420,12 @@ func (a *InboundController) importInbound(c *gin.Context) {
 	user := session.GetLoginUser(c)
 	inbound.Id = 0
 	inbound.UserId = user.Id
-	inbound.NodeID = nil
+	if inbound.NodeID != nil {
+		exists, nErr := a.nodeService.NodeExists(*inbound.NodeID)
+		if nErr != nil || !exists || !isNodeEligibleInboundProtocol(inbound.Protocol) {
+			inbound.NodeID = nil
+		}
+	}
 
 	for index := range inbound.ClientStats {
 		inbound.ClientStats[index].Id = 0
@@ -369,6 +437,7 @@ func (a *InboundController) importInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	triggerAgentSyncIfNeeded(inbound.NodeID)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundCreateSuccess"), inbound, nil)
 	if needRestart {
 		a.xrayService.SetToNeedRestart()

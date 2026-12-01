@@ -4,6 +4,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-do
 import PanelLayout from '@/layouts/PanelLayout';
 
 const InboundsPage = lazy(() => import('@/pages/inbounds/InboundsPage'));
+const NodesPage = lazy(() => import('@/pages/nodes/NodesPage'));
 const ClientsPage = lazy(() => import('@/pages/clients/ClientsPage'));
 const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
 const XrayPage = lazy(() => import('@/pages/xray/XrayPage'));
@@ -19,6 +20,7 @@ const routes: RouteObject[] = [
     children: [
       { index: true, element: <Navigate to="inbounds" replace /> },
       { path: 'inbounds', element: withSuspense(<InboundsPage />) },
+      { path: 'nodes', element: withSuspense(<NodesPage />) },
       { path: 'clients', element: withSuspense(<ClientsPage />) },
       { path: 'settings', element: withSuspense(<SettingsPage />) },
       { path: 'xray', element: withSuspense(<XrayPage />) },

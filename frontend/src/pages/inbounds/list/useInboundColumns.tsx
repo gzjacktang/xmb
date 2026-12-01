@@ -1,8 +1,9 @@
 import { useMemo, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Popover, Switch, Tag, type TableColumnType } from 'antd';
+import { Popover, Switch, Tag, Tooltip, type TableColumnType } from 'antd';
 import { TeamOutlined } from '@ant-design/icons';
 
+import type { Node } from '@/generated/types';
 import { SizeFormatter, IntlUtil, ColorUtils } from '@/utils';
 import { InfinityIcon } from '@/components/ui';
 import { useDatepicker } from '@/hooks/useDatepicker';
@@ -23,6 +24,7 @@ import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry, RowAction } 
 
 interface UseInboundColumnsParams {
   hasAnyRemark: boolean;
+  nodes?: Node[];
   clientCount: Record<number, ClientCountEntry>;
   inboundSpeed: Record<number, InboundSpeedEntry>;
   expireDiff: number;
@@ -33,6 +35,7 @@ interface UseInboundColumnsParams {
 
 export function useInboundColumns({
   hasAnyRemark,
+  nodes = [],
   clientCount,
   inboundSpeed,
   expireDiff,
@@ -127,6 +130,42 @@ export function useInboundColumns({
         align: 'center',
         width: 90,
         sorter: (a, b) => compareText(a.remark, b.remark),
+      });
+    }
+
+    if (nodes.length > 0) {
+      const nodeMap = new Map<number, Node>();
+      for (const n of nodes) {
+        nodeMap.set(n.id, n);
+      }
+      cols.push({
+        title: t('menu.nodes'),
+        key: 'node',
+        align: 'center',
+        width: 120,
+        render: (_, record) => {
+          const nid = record.nodeId;
+          if (typeof nid !== 'number' || nid <= 0) {
+            return <Tag>{t('pages.inbounds.form.localNodeShort')}</Tag>;
+          }
+          const node = nodeMap.get(nid);
+          if (!node) {
+            return <Tag color="warning">#{nid}</Tag>;
+          }
+          const isOnline = node.enable && node.status === 'online';
+          const isDirty = node.configDirty || (node.configRev > 0 && node.appliedRev !== node.configRev);
+          const color = !isOnline ? 'default' : isDirty ? 'warning' : 'cyan';
+          const tip = !isOnline
+            ? `${node.address} (${t('offline')})`
+            : isDirty
+              ? `${node.address} (${t('pages.nodes.syncPending')})`
+              : node.address;
+          return (
+            <Tooltip title={tip}>
+              <Tag color={color}>{node.name}</Tag>
+            </Tooltip>
+          );
+        },
       });
     }
 

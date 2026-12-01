@@ -18,7 +18,7 @@ import {
 import { Controller, FormProvider, useForm, useWatch } from 'react-hook-form';
 
 import { HttpUtil, NumberFormatter, RandomUtil, SizeFormatter, Wireguard } from '@/utils';
-import type { RealityScanResult } from '@/generated/types';
+import type { Node, RealityScanResult } from '@/generated/types';
 import {
   rawInboundToFormValues,
   formValuesToWirePayload,
@@ -139,7 +139,7 @@ interface InboundFormModalProps {
   mode: 'add' | 'edit';
   dbInbound: DBInbound | null;
   dbInbounds: DBInbound[];
-  availableNodes?: unknown[];
+  availableNodes?: Node[];
   availableNodesFetched?: boolean;
 }
 
@@ -188,6 +188,8 @@ export default function InboundFormModal({
   mode,
   dbInbound,
   dbInbounds,
+  availableNodes = [],
+  availableNodesFetched = true,
 }: InboundFormModalProps) {
   const { t } = useTranslation();
   const [messageApi, messageContextHolder] = message.useMessage();
@@ -214,7 +216,9 @@ export default function InboundFormModal({
   } = useInboundFallbacks(dbInbound, dbInbounds);
 
   const protocol = (useWatch({ control, name: 'protocol' }) ?? '') as string;
-  const nodeShareOptionAvailable = false;
+  const wNodeId = useWatch({ control, name: 'nodeId' }) ?? null;
+  const canAssignToNode = NODE_ELIGIBLE_PROTOCOLS.has(protocol);
+  const nodeShareOptionAvailable = canAssignToNode && typeof wNodeId === 'number' && wNodeId > 0;
   const vlessEncryption = useWatch({ control, name: 'settings.encryption' }) ?? '';
   const vlessDecryption = useWatch({ control, name: 'settings.decryption' }) ?? '';
   const ssMethod = useWatch({ control, name: 'settings.method' });
@@ -242,7 +246,6 @@ export default function InboundFormModal({
   const wPort = useWatch({ control, name: 'port' });
   const wListen = (useWatch({ control, name: 'listen' }) ?? '') as string;
   const isUdsListen = wListen.startsWith('/') || wListen.startsWith('@');
-  const wNodeId = useWatch({ control, name: 'nodeId' }) ?? null;
   const shareAddrStrategy = useWatch({ control, name: 'shareAddrStrategy' }) ?? 'node';
   const wTag = (useWatch({ control, name: 'tag' }) ?? '') as string;
   const wSsNetwork = useWatch({ control, name: 'settings.network' });
@@ -406,13 +409,13 @@ export default function InboundFormModal({
    */
   useEffect(() => {
     if (!open) return;
-    if (!protocol) return;
+    if (!protocol || !availableNodesFetched) return;
     const current = getV('shareAddrStrategy') as InboundFormValues['shareAddrStrategy'] | undefined;
     if (!nodeShareOptionAvailable && (current ?? 'node') === 'node') {
       setV('shareAddrStrategy', 'listen');
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [open, protocol, nodeShareOptionAvailable, shareAddrStrategy]);
+  }, [open, protocol, availableNodesFetched, nodeShareOptionAvailable, shareAddrStrategy]);
 
   /*
    * Protocol picker reset cascades through the form — clearing the settings DU
@@ -540,6 +543,39 @@ export default function InboundFormModal({
       <FormField name="protocol" label={t('pages.inbounds.protocol')}>
         <Select id="protocol" disabled={mode === 'edit'} options={PROTOCOL_OPTIONS} />
       </FormField>
+
+      {canAssignToNode && (availableNodes.length > 0 || (typeof wNodeId === 'number' && wNodeId > 0)) && (
+        <Controller
+          name="nodeId"
+          control={control}
+          render={({ field }) => (
+            <Form.Item
+              label={labelWithHint(t('pages.inbounds.form.targetNode'), t('pages.inbounds.form.targetNodeHelp'))}
+            >
+              <Select
+                value={typeof field.value === 'number' && field.value > 0 ? field.value : 0}
+                onChange={(val: number) => {
+                  const nextNodeId = val > 0 ? val : null;
+                  field.onChange(nextNodeId);
+                  const curStrategy = (getV('shareAddrStrategy') as InboundFormValues['shareAddrStrategy'] | undefined) ?? 'listen';
+                  if (nextNodeId != null && curStrategy === 'listen') {
+                    setV('shareAddrStrategy', 'node');
+                  } else if (nextNodeId == null && curStrategy === 'node') {
+                    setV('shareAddrStrategy', 'listen');
+                  }
+                }}
+                options={[
+                  { value: 0, label: t('pages.inbounds.form.localNode') },
+                  ...availableNodes.map((n) => ({
+                    value: n.id,
+                    label: `${n.name} (${n.address})${n.enable && n.status === 'online' ? '' : ` [${t('offline')}]`}`,
+                  })),
+                ]}
+              />
+            </Form.Item>
+          )}
+        />
+      )}
 
       <FormField
         name="listen"

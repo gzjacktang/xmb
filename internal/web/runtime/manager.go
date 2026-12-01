@@ -15,18 +15,28 @@ type NodeEgressResolver interface {
 type Manager struct {
 	local Runtime
 
-	mu             sync.RWMutex
-	remotes        map[int]*Remote
-	overrides      map[int]Runtime // test-only: forces RuntimeFor to return a stub
-	localOverride  Runtime         // test-only: forces RuntimeFor(nil) to return a stub
-	egressResolver NodeEgressResolver
+	mu              sync.RWMutex
+	remotes         map[int]*Remote
+	agents          map[int]*AgentRuntime
+	overrides       map[int]Runtime
+	localOverride   Runtime
+	egressResolver  NodeEgressResolver
+	agentDispatcher AgentDispatcher
 }
 
 func NewManager(localDeps LocalDeps) *Manager {
 	return &Manager{
 		local:   NewLocal(localDeps),
 		remotes: make(map[int]*Remote),
+		agents:  make(map[int]*AgentRuntime),
 	}
+}
+
+func (m *Manager) SetAgentDispatcher(d AgentDispatcher) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.agentDispatcher = d
+	clear(m.agents)
 }
 
 // SetRuntimeOverride makes RuntimeFor(nodeID) return rt instead of building a
@@ -85,6 +95,10 @@ func (m *Manager) RuntimeFor(nodeID *int) (Runtime, error) {
 		m.mu.RUnlock()
 		return rt, nil
 	}
+	if rt, ok := m.agents[*nodeID]; ok {
+		m.mu.RUnlock()
+		return rt, nil
+	}
 	if rt, ok := m.remotes[*nodeID]; ok {
 		m.mu.RUnlock()
 		return rt, nil
@@ -93,6 +107,9 @@ func (m *Manager) RuntimeFor(nodeID *int) (Runtime, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if rt, ok := m.agents[*nodeID]; ok {
+		return rt, nil
+	}
 	if rt, ok := m.remotes[*nodeID]; ok {
 		return rt, nil
 	}
@@ -102,6 +119,11 @@ func (m *Manager) RuntimeFor(nodeID *int) (Runtime, error) {
 	}
 	if !n.Enable {
 		return nil, errors.New("node " + n.Name + " is disabled")
+	}
+	if n.IsAgent() {
+		rt := NewAgentRuntime(n, m.agentDispatcher)
+		m.agents[*nodeID] = rt
+		return rt, nil
 	}
 	rt := NewRemote(n, m.egressResolver)
 	m.remotes[*nodeID] = rt
@@ -172,6 +194,7 @@ func (m *Manager) InvalidateNode(nodeID int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.remotes, nodeID)
+	delete(m.agents, nodeID)
 }
 
 func loadNode(id int) (*model.Node, error) {

@@ -1,0 +1,15 @@
+[Unit]
+Description=XMB Lightweight Node Agent
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/usr/local/xmb-agent
+ExecStart=/usr/local/xmb-agent/xmb-agent -config /etc/xmb-agent/agent.json
+Restart=always
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

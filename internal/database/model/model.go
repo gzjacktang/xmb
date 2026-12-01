@@ -744,6 +744,13 @@ type Node struct {
 	InboundSyncMode     string   `json:"inboundSyncMode" form:"inboundSyncMode" gorm:"column:inbound_sync_mode;default:all" validate:"omitempty,oneof=all selected"`
 	InboundTags         []string `json:"inboundTags" form:"inboundTags" gorm:"serializer:json;column:inbound_tags"`
 	OutboundTag         string   `json:"outboundTag" form:"outboundTag" gorm:"column:outbound_tag"`
+	Mode                string   `json:"mode" form:"mode" gorm:"column:mode;default:''" example:"agent"`
+	AgentTokenHash      string   `json:"-" gorm:"column:agent_token_hash;index"`
+	AgentTokenPrefix    string   `json:"agentTokenPrefix,omitempty" gorm:"column:agent_token_prefix" example:"xmbt_a1b2"`
+	AgentVersion        string   `json:"agentVersion,omitempty" gorm:"column:agent_version" example:"3.6.6"`
+	RemoteIP            string   `json:"remoteIp,omitempty" gorm:"column:remote_ip" example:"203.0.113.10"`
+	ConfigRev           int64    `json:"configRev" gorm:"column:config_rev;default:0" example:"1"`
+	AppliedRev          int64    `json:"appliedRev" gorm:"column:applied_rev;default:0" example:"1"`
 
 	// Guid is the remote panel's stable self-identifier (its panelGuid),
 	// learned from each heartbeat. It is the globally stable node identity used
@@ -796,6 +803,10 @@ type Node struct {
 
 	CreatedAt int64 `json:"createdAt" gorm:"autoCreateTime:milli" example:"1700000000"`
 	UpdatedAt int64 `json:"updatedAt" gorm:"autoUpdateTime:milli" example:"1700000000"`
+}
+
+func (n *Node) IsAgent() bool {
+	return n != nil && (n.Mode == "agent" || n.AgentTokenHash != "")
 }
 
 // NodeSummary is the read-only identity of a node as published one hop up: the

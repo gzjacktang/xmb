@@ -1,0 +1,19 @@
+.nodes-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.nodes-subtext {
+  font-size: 12px;
+  opacity: 0.72;
+}
+
+.nodes-metrics-line {
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}

@@ -18,6 +18,7 @@ func TestLiteAPIRouteSurface(t *testing.T) {
 
 	retained := []string{
 		"/panel/api/inbounds/list",
+		"/panel/api/nodes/list",
 		"/panel/api/clients/list/paged",
 		"/panel/api/xray/",
 		"/panel/api/xray/routeTest",
@@ -30,7 +31,6 @@ func TestLiteAPIRouteSurface(t *testing.T) {
 	}
 
 	removed := []string{
-		"/panel/api/nodes",
 		"/panel/api/hosts",
 		"/panel/api/clients/groups",
 		"/panel/api/clients/subLinks",

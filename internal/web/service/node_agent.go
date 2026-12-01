@@ -1,0 +1,651 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/netsafe"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/websocket"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray"
+)
+
+const agentInstallScriptURL = "https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh"
+
+type AgentNodeProvisionResult struct {
+	Node           *model.Node `json:"node"`
+	NodeToken      string      `json:"nodeToken,omitempty" example:"xmbt_0123456789abcdef0123456789abcdef0123456789abcdef"`
+	MasterWsUrl    string      `json:"masterWsUrl" example:"wss://panel.example.com:2053/xmb-agent/ws"`
+	CertSha256     string      `json:"certSha256,omitempty" example:"AbCdEf0123456789+/=="`
+	InstallCommand string      `json:"installCommand" example:"curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'"`
+}
+
+func (s *NodeService) CreateAgentNode(name, address, remark string, enable bool, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
+	plain, prefix, hash, err := agentproto.GenerateToken()
+	if err != nil {
+		return nil, err
+	}
+	n := &model.Node{
+		Name:             strings.TrimSpace(name),
+		Address:          strings.TrimSpace(address),
+		Remark:           strings.TrimSpace(remark),
+		Enable:           enable,
+		Mode:             "agent",
+		Scheme:           "https",
+		Port:             443,
+		BasePath:         "/",
+		TlsVerifyMode:    "verify",
+		InboundSyncMode:  "all",
+		InboundTags:      []string{},
+		Status:           "offline",
+		AgentTokenHash:   hash,
+		AgentTokenPrefix: prefix,
+		ConfigRev:        1,
+		AppliedRev:       0,
+		ConfigDirty:      true,
+		ConfigDirtyAt:    time.Now().UnixMilli(),
+	}
+	if err := s.normalize(n); err != nil {
+		return nil, err
+	}
+	if n.InboundTags == nil {
+		n.InboundTags = []string{}
+	}
+	if err := database.GetDB().Create(n).Error; err != nil {
+		return nil, err
+	}
+	s.BroadcastNodesIfConnected()
+	return s.buildProvisionResult(n, plain, reqHost, reqTLS), nil
+}
+
+func (s *NodeService) UpdateAgentNode(id int, name, address, remark string, enable bool) (*model.Node, error) {
+	db := database.GetDB()
+	existing := &model.Node{}
+	if err := db.Where("id = ?", id).First(existing).Error; err != nil {
+		return nil, err
+	}
+	existing.Name = strings.TrimSpace(name)
+	existing.Address = strings.TrimSpace(address)
+	existing.Remark = strings.TrimSpace(remark)
+	existing.Enable = enable
+	if existing.Mode == "" {
+		existing.Mode = "agent"
+	}
+	if existing.Port <= 0 {
+		existing.Port = 443
+	}
+	if err := s.normalize(existing); err != nil {
+		return nil, err
+	}
+	updates := map[string]any{
+		"name":    existing.Name,
+		"remark":  existing.Remark,
+		"address": existing.Address,
+		"enable":  existing.Enable,
+		"mode":    existing.Mode,
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(model.Node{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+			return err
+		}
+		return s.MarkNodeDirtyTx(tx, id)
+	}); err != nil {
+		return nil, err
+	}
+	if mgr := runtime.GetManager(); mgr != nil {
+		mgr.InvalidateNode(id)
+	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		if !enable {
+			hub.Disconnect(id, "node disabled")
+		} else {
+			hub.TriggerSync(id)
+		}
+	}
+	updated, err := s.GetById(id)
+	if err != nil {
+		return nil, err
+	}
+	if updated.InboundTags == nil {
+		updated.InboundTags = []string{}
+	}
+	s.BroadcastNodesIfConnected()
+	return updated, nil
+}
+
+func (s *NodeService) RotateAgentToken(id int, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
+	db := database.GetDB()
+	n := &model.Node{}
+	if err := db.Where("id = ?", id).First(n).Error; err != nil {
+		return nil, err
+	}
+	plain, prefix, hash, err := agentproto.GenerateToken()
+	if err != nil {
+		return nil, err
+	}
+	updates := map[string]any{
+		"mode":               "agent",
+		"agent_token_hash":   hash,
+		"agent_token_prefix": prefix,
+	}
+	if err := db.Model(model.Node{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		return nil, err
+	}
+	n.Mode = "agent"
+	n.AgentTokenHash = hash
+	n.AgentTokenPrefix = prefix
+	if n.InboundTags == nil {
+		n.InboundTags = []string{}
+	}
+	if mgr := runtime.GetManager(); mgr != nil {
+		mgr.InvalidateNode(id)
+	}
+	if hub := agenthub.GetGlobal(); hub != nil {
+		hub.Disconnect(id, "token rotated")
+	}
+	s.BroadcastNodesIfConnected()
+	return s.buildProvisionResult(n, plain, reqHost, reqTLS), nil
+}
+
+func (s *NodeService) GetAgentInstallInfo(id int, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
+	n, err := s.GetById(id)
+	if err != nil {
+		return nil, err
+	}
+	if n.InboundTags == nil {
+		n.InboundTags = []string{}
+	}
+	return s.buildProvisionResult(n, "", reqHost, reqTLS), nil
+}
+
+func (s *NodeService) AuthenticateAgentToken(plainToken string) (*model.Node, error) {
+	hash := agentproto.HashToken(plainToken)
+	if hash == "" {
+		return nil, common.NewError("empty agent token")
+	}
+	var n model.Node
+	if err := database.GetDB().Where("agent_token_hash = ?", hash).First(&n).Error; err != nil {
+		return nil, common.NewError("invalid agent token")
+	}
+	if !agentproto.MatchTokenHash(plainToken, n.AgentTokenHash) {
+		return nil, common.NewError("invalid agent token")
+	}
+	if !n.Enable {
+		return nil, common.NewError("node is disabled")
+	}
+	return &n, nil
+}
+
+func (s *NodeService) buildProvisionResult(n *model.Node, plainToken string, reqHost string, reqTLS bool) *AgentNodeProvisionResult {
+	wsURL := s.resolveMasterAgentWSURL(reqHost, reqTLS)
+	pin := s.readMasterCertPin()
+	tok := plainToken
+	if tok == "" {
+		tok = "<NODE_TOKEN>"
+	}
+	cmd := fmt.Sprintf("curl -fsSL %s | sudo bash -s -- --master %s --token %s",
+		agentInstallScriptURL,
+		shellSingleQuote(wsURL),
+		shellSingleQuote(tok),
+	)
+	if pin != "" {
+		cmd += " --pin " + shellSingleQuote(pin)
+	}
+	return &AgentNodeProvisionResult{
+		Node:           n,
+		NodeToken:      plainToken,
+		MasterWsUrl:    wsURL,
+		CertSha256:     pin,
+		InstallCommand: cmd,
+	}
+}
+
+func shellSingleQuote(val string) string {
+	return "'" + strings.ReplaceAll(val, "'", "'\\''") + "'"
+}
+
+func (s *NodeService) resolveMasterAgentWSURL(reqHost string, reqTLS bool) string {
+	settings := SettingService{}
+	certFile, _ := settings.GetCertFile()
+	keyFile, _ := settings.GetKeyFile()
+	hasCert := strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != ""
+
+	scheme := "ws"
+	if hasCert || reqTLS {
+		scheme = "wss"
+	}
+
+	hostPort := strings.TrimSpace(reqHost)
+	webDomain, _ := settings.GetWebDomain()
+	panelPort, _ := settings.GetPort()
+	if strings.TrimSpace(webDomain) != "" {
+		normHost, err := netsafe.NormalizeHost(webDomain)
+		if err == nil && normHost != "" {
+			if panelPort > 0 && !isDefaultPortForWSScheme(scheme, panelPort) {
+				hostPort = net.JoinHostPort(normHost, strconv.Itoa(panelPort))
+			} else {
+				hostPort = normHost
+			}
+		}
+	}
+	if hostPort == "" {
+		if panelPort > 0 {
+			hostPort = net.JoinHostPort("127.0.0.1", strconv.Itoa(panelPort))
+		} else {
+			hostPort = "127.0.0.1:2053"
+		}
+	}
+
+	basePath, _ := settings.GetBasePath()
+	agentPath, _ := settings.GetAgentPath()
+	prefix := normalizeBasePath(basePath)
+	return fmt.Sprintf("%s://%s%s%s/ws", scheme, hostPort, prefix, agentPath)
+}
+
+func isDefaultPortForWSScheme(scheme string, port int) bool {
+	return (scheme == "wss" && port == 443) || (scheme == "ws" && port == 80)
+}
+
+func (s *NodeService) readMasterCertPin() string {
+	settings := SettingService{}
+	certFile, err := settings.GetCertFile()
+	if err != nil || strings.TrimSpace(certFile) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(certFile)
+	if err != nil {
+		return ""
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return ""
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(cert.Raw)
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP string, rttMs int, hello agentproto.HelloPayload) {
+	now := time.Now().Unix()
+	updates := map[string]any{
+		"status":         "online",
+		"last_heartbeat": now,
+		"latency_ms":     rttMs,
+		"agent_version":  hello.AgentVersion,
+		"panel_version":  hello.AgentVersion,
+		"xray_version":   hello.XrayVersion,
+		"xray_state":     hello.XrayState,
+		"xray_error":     hello.XrayError,
+		"applied_rev":    hello.AppliedRev,
+		"uptime_secs":    hello.UptimeSecs,
+		"cpu_pct":        hello.CpuPct,
+		"mem_pct":        hello.MemPct,
+		"net_up":         hello.NetUp,
+		"net_down":       hello.NetDown,
+		"remote_ip":      remoteIP,
+		"last_error":     "",
+	}
+	if hello.NodeGuid != "" {
+		updates["guid"] = hello.NodeGuid
+		s.warnOnDuplicateGuid(nodeID, hello.NodeGuid)
+	}
+	db := database.GetDB()
+	if err := db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
+		logger.Warningf("agenthub: failed to update hello state for node %d: %v", nodeID, err)
+	}
+	s.checkAndTriggerAgentConvergence(nodeID, hello.AppliedRev)
+	s.BroadcastNodesIfConnected()
+}
+
+func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remoteIP string, rttMs int, hb agentproto.HeartbeatPayload) {
+	now := time.Now().Unix()
+	updates := map[string]any{
+		"status":         "online",
+		"last_heartbeat": now,
+		"latency_ms":     rttMs,
+		"agent_version":  hb.AgentVersion,
+		"panel_version":  hb.AgentVersion,
+		"xray_version":   hb.XrayVersion,
+		"xray_state":     hb.XrayState,
+		"xray_error":     hb.XrayError,
+		"applied_rev":    hb.AppliedRev,
+		"uptime_secs":    hb.UptimeSecs,
+		"cpu_pct":        hb.CpuPct,
+		"mem_pct":        hb.MemPct,
+		"net_up":         hb.NetUp,
+		"net_down":       hb.NetDown,
+		"remote_ip":      remoteIP,
+		"last_error":     "",
+	}
+	if hb.NodeGuid != "" {
+		updates["guid"] = hb.NodeGuid
+		s.warnOnDuplicateGuid(nodeID, hb.NodeGuid)
+	}
+	if err := database.GetDB().Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
+		logger.Warningf("agenthub: failed to update heartbeat for node %d: %v", nodeID, err)
+	}
+	s.checkAndTriggerAgentConvergence(nodeID, hb.AppliedRev)
+	s.BroadcastNodesIfConnected()
+}
+
+func (s *NodeService) HandleAgentOffline(nodeID int, reason string) {
+	err := database.GetDB().Model(model.Node{}).
+		Where("id = ?", nodeID).
+		Updates(map[string]any{
+			"status":     "offline",
+			"last_error": reason,
+		}).Error
+	if err != nil {
+		logger.Warningf("agenthub: failed to mark node %d offline: %v", nodeID, err)
+	}
+	s.BroadcastNodesIfConnected()
+}
+
+func (s *NodeService) checkAndTriggerAgentConvergence(nodeID int, agentAppliedRev int64) {
+	var row model.Node
+	err := database.GetDB().Model(model.Node{}).
+		Select("id", "enable", "config_rev", "config_dirty").
+		Where("id = ?", nodeID).
+		First(&row).Error
+	if err != nil || !row.Enable {
+		return
+	}
+	if row.ConfigDirty || row.ConfigRev == 0 || agentAppliedRev != row.ConfigRev {
+		if hub := agenthub.GetGlobal(); hub != nil {
+			hub.TriggerSync(nodeID)
+		}
+	}
+}
+
+func (s *NodeService) BroadcastNodesIfConnected() {
+	if !websocket.HasClients() {
+		return
+	}
+	nodes, err := s.GetAll()
+	if err != nil {
+		return
+	}
+	websocket.BroadcastNodes(nodes)
+}
+
+func (s *NodeService) TriggerDirtyAgentSyncs() {
+	hub := agenthub.GetGlobal()
+	if hub == nil {
+		return
+	}
+	var ids []int
+	err := database.GetDB().Model(model.Node{}).
+		Where("enable = ? AND (mode = ? OR agent_token_hash <> '') AND config_dirty = ?", true, "agent", true).
+		Pluck("id", &ids).Error
+	if err != nil {
+		return
+	}
+	for _, id := range ids {
+		if hub.IsOnline(id) {
+			hub.TriggerSync(id)
+		}
+	}
+}
+
+func (s *NodeService) SyncAgentNode(ctx context.Context, nodeID int) error {
+	hub := agenthub.GetGlobal()
+	if hub == nil {
+		return errors.New("agent hub unavailable")
+	}
+	db := database.GetDB()
+	var n model.Node
+	if err := db.Where("id = ?", nodeID).First(&n).Error; err != nil {
+		return err
+	}
+	if !n.Enable {
+		return nil
+	}
+	rev := n.ConfigRev
+	dirtyAt := n.ConfigDirtyAt
+	if rev <= 0 {
+		rev = 1
+		_ = db.Model(model.Node{}).Where("id = ? AND config_rev <= 0", nodeID).Update("config_rev", rev).Error
+	}
+	cfg, err := s.BuildNodeXrayConfig(nodeID)
+	if err != nil {
+		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Update("last_error", err.Error()).Error
+		s.BroadcastNodesIfConnected()
+		return err
+	}
+
+	var res agentproto.SyncConfigResult
+	err = hub.Call(ctx, nodeID, agentproto.MethodSyncConfig, agentproto.SyncConfigRequest{
+		ConfigRev: rev,
+		Config:    cfg,
+	}, &res)
+	if err != nil {
+		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Update("last_error", err.Error()).Error
+		s.BroadcastNodesIfConnected()
+		return err
+	}
+
+	updates := map[string]any{
+		"applied_rev": res.AppliedRev,
+		"last_error":  "",
+	}
+	if res.XrayState != "" {
+		updates["xray_state"] = res.XrayState
+		updates["xray_error"] = res.XrayError
+	}
+	_ = db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error
+	_ = db.Model(model.Node{}).
+		Where("id = ? AND config_dirty_at = ? AND config_rev = ?", nodeID, dirtyAt, rev).
+		Update("config_dirty", false).Error
+	_ = s.MarkNodeInboundsAdopted(nodeID)
+
+	var after model.Node
+	if err := db.Model(model.Node{}).Select("config_rev", "config_dirty").Where("id = ?", nodeID).First(&after).Error; err == nil {
+		if after.ConfigDirty || after.ConfigRev != res.AppliedRev {
+			hub.TriggerSync(nodeID)
+		}
+	}
+	s.BroadcastNodesIfConnected()
+	return nil
+}
+
+func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
+	db := database.GetDB()
+	var inbounds []*model.Inbound
+	if err := db.Model(model.Inbound{}).
+		Preload("ClientStats").
+		Where("node_id = ? AND enable = ?", nodeID, true).
+		Order("id asc").
+		Find(&inbounds).Error; err != nil {
+		return nil, err
+	}
+
+	inboundSvc := InboundService{}
+	builtInbounds := make([]xray.InboundConfig, 0, len(inbounds))
+
+	for _, inbound := range inbounds {
+		if inbound.Protocol == model.MTProto {
+			continue
+		}
+		clone := *inbound
+		if err := normalizeVlessFallbacks(&clone); err != nil {
+			return nil, err
+		}
+		if err := validateVlessManagedFallbacks(nil, &clone); err != nil {
+			return nil, err
+		}
+
+		settings := map[string]any{}
+		_ = json.Unmarshal([]byte(clone.Settings), &settings)
+
+		dbClients, listErr := inboundSvc.clientService.ListForInbound(nil, clone.Id)
+		if listErr != nil {
+			return nil, listErr
+		}
+		enableMap := make(map[string]bool, len(clone.ClientStats))
+		for _, ct := range clone.ClientStats {
+			enableMap[ct.Email] = ct.Enable
+		}
+
+		var finalClients []any
+		var wgPeers []any
+		for i := range dbClients {
+			c := dbClients[i]
+			if en, exists := enableMap[c.Email]; exists && !en {
+				continue
+			}
+			if !c.Enable {
+				continue
+			}
+			flow := c.Flow
+			if flow == "xtls-rprx-vision-udp443" {
+				flow = "xtls-rprx-vision"
+			}
+			entry := map[string]any{"email": c.Email}
+			switch clone.Protocol {
+			case model.VLESS:
+				if c.ID != "" {
+					entry["id"] = c.ID
+				}
+				if flow != "" {
+					entry["flow"] = flow
+				}
+				if c.Reverse != nil {
+					entry["reverse"] = c.Reverse
+				}
+			case model.VMESS:
+				if c.ID != "" {
+					entry["id"] = c.ID
+				}
+				if c.Security != "" {
+					entry["security"] = c.Security
+				}
+			case model.Trojan:
+				if c.Password != "" {
+					entry["password"] = c.Password
+				}
+				if flow != "" {
+					entry["flow"] = flow
+				}
+			case model.Shadowsocks:
+				if c.Password != "" {
+					entry["password"] = c.Password
+				}
+			case model.Hysteria:
+				if c.Auth != "" {
+					entry["auth"] = c.Auth
+				}
+			case model.WireGuard:
+				wgPeers = append(wgPeers, model.WireguardPeerFromClient(c))
+				continue
+			}
+			finalClients = append(finalClients, entry)
+		}
+
+		mutated := false
+		if clone.Protocol == model.WireGuard {
+			delete(settings, "clients")
+			if wgPeers == nil {
+				wgPeers = []any{}
+			}
+			settings["peers"] = wgPeers
+			mutated = true
+		} else {
+			_, hadClients := settings["clients"]
+			mutated = hadClients || len(finalClients) > 0
+			if mutated {
+				settings["clients"] = finalClients
+			}
+		}
+
+		if clone.Protocol == model.Shadowsocks && xray.LockShadowsocks2022(settings) {
+			mutated = true
+		}
+		if clone.Protocol == model.VLESS {
+			if _, hasEnc := settings["encryption"]; hasEnc {
+				delete(settings, "encryption")
+				mutated = true
+			}
+		}
+		if inboundCanHostFallbacks(&clone) {
+			fallbacks, fbErr := inboundSvc.fallbackService.BuildFallbacksJSON(nil, clone.Id)
+			if fbErr != nil {
+				return nil, fbErr
+			}
+			if len(fallbacks) > 0 {
+				generic := make([]any, 0, len(fallbacks))
+				for _, f := range fallbacks {
+					generic = append(generic, f)
+				}
+				settings["fallbacks"] = generic
+				mutated = true
+			}
+		}
+		if mutated {
+			modifiedSettings, err := json.MarshalIndent(settings, "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			clone.Settings = string(modifiedSettings)
+		}
+
+		if upgraded, changed := database.RewriteStreamXdnsCompat(clone.StreamSettings); changed {
+			clone.StreamSettings = upgraded
+		}
+		if len(clone.StreamSettings) > 0 {
+			var stream map[string]any
+			if json.Unmarshal([]byte(clone.StreamSettings), &stream) == nil && stream != nil {
+				if tlsSettings, ok := stream["tlsSettings"].(map[string]any); ok {
+					delete(tlsSettings, "settings")
+				}
+				if realitySettings, ok := stream["realitySettings"].(map[string]any); ok {
+					delete(realitySettings, "settings")
+				}
+				delete(stream, "externalProxy")
+				if len(finalMaskRealityTcpMasks(stream)) > 0 {
+					delete(stream, "finalmask")
+				}
+				liftXhttpSessionIDKeys(stream)
+				if newStream, mErr := json.MarshalIndent(stream, "", "  "); mErr == nil {
+					clone.StreamSettings = string(newStream)
+				}
+			}
+			clone.StreamSettings = runtime.PrepareInboundStreamForAgent(clone.StreamSettings)
+		}
+
+		builtInbounds = append(builtInbounds, *clone.GenXrayInboundConfig())
+	}
+
+	cfg := &xray.Config{
+		LogConfig:       json_util.RawMessage(`{"loglevel":"warning"}`),
+		API:             ensureAPIServices(nil),
+		Policy:          ensureStatsPolicy(nil),
+		Stats:           json_util.RawMessage(`{}`),
+		InboundConfigs:  builtInbounds,
+		OutboundConfigs: json_util.RawMessage(`[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"blocked"}]`),
+		RouterConfig:    json_util.RawMessage(`{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"},{"type":"field","ip":["geoip:private"],"outboundTag":"blocked"}]}`),
+	}
+	return cfg, nil
+}

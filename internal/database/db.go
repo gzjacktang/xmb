@@ -131,11 +131,6 @@ func initModels() error {
 }
 
 func normalizeRemovedFeatureData() error {
-	if err := db.Model(&model.Inbound{}).
-		Where("node_id IS NOT NULL").
-		Updates(map[string]any{"node_id": nil, "share_addr_strategy": "listen"}).Error; err != nil {
-		return err
-	}
 	return db.Where("kind = ?", "subscription").Delete(&model.ClientExternalLink{}).Error
 }
 

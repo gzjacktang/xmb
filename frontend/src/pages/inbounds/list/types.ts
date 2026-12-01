@@ -1,3 +1,5 @@
+import type { Node } from '@/generated/types';
+
 export interface StreamHints {
   network: string;
   isTls: boolean;
@@ -61,6 +63,7 @@ export type GeneralAction = 'import' | 'export' | 'resetInbounds';
 
 export interface InboundListProps {
   dbInbounds: DBInboundRecord[];
+  nodes?: Node[];
   clientCount: Record<number, ClientCountEntry>;
   onlineClients: string[];
   lastOnlineMap: Record<string, number>;

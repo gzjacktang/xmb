@@ -1,0 +1,989 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/netpolicy"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray"
+)
+
+const xrayCheckLimit = 30 * time.Second
+
+type PersistedState struct {
+	NodeGuid   string `json:"nodeGuid"`
+	AppliedRev int64  `json:"appliedRev"`
+}
+
+type XraySupervisor struct {
+	xrayBin    string
+	assetDir   string
+	configPath string
+	statePath  string
+
+	mu            sync.Mutex
+	state         PersistedState
+	desiredConfig *xray.Config
+	apiPort       int
+	cmd           *exec.Cmd
+	procDone      chan struct{}
+	xrayVersion   string
+	xrayState     string
+	xrayError     string
+	stopping      bool
+}
+
+func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySupervisor {
+	return &XraySupervisor{
+		xrayBin:    cfg.XrayBin,
+		assetDir:   cfg.AssetDir,
+		configPath: cfg.XrayConfigPath,
+		statePath:  cfg.StatePath,
+		state:      initialState,
+		apiPort:    cfg.APIPort,
+		xrayState:  "stopped",
+	}
+}
+
+func (s *XraySupervisor) Bootstrap(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.xrayVersion = detectXrayVersion(ctx, s.xrayBin)
+	if s.apiPort <= 0 {
+		port, err := pickFreeLoopbackPort()
+		if err != nil {
+			return fmt.Errorf("allocate local xray api port: %w", err)
+		}
+		s.apiPort = port
+	}
+
+	loaded, err := readConfigFromDisk(s.configPath)
+	if err != nil || loaded == nil {
+		loaded = defaultBootstrapXrayConfig()
+		runtimeCfg := s.withLocalAPIInbound(loaded)
+		if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+			return err
+		}
+	} else {
+		loaded = stripAPIInbound(loaded)
+		runtimeCfg := s.withLocalAPIInbound(loaded)
+		if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+			return err
+		}
+	}
+	s.desiredConfig = loaded
+	return s.startLocked()
+}
+
+func (s *XraySupervisor) Stop() {
+	s.mu.Lock()
+	s.stopping = true
+	err := s.stopLocked()
+	s.mu.Unlock()
+	_ = err
+}
+
+func (s *XraySupervisor) SnapshotStatus() (guid string, appliedRev int64, xrayVer string, xrayState string, xrayErr string, tags []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tags = s.currentTagsLocked()
+	return s.state.NodeGuid, s.state.AppliedRev, s.xrayVersion, s.xrayState, s.xrayError, tags
+}
+
+func (s *XraySupervisor) currentTagsLocked() []string {
+	if s.desiredConfig == nil {
+		return nil
+	}
+	tags := make([]string, 0, len(s.desiredConfig.InboundConfigs))
+	for _, ib := range s.desiredConfig.InboundConfigs {
+		if ib.Tag != "" && ib.Tag != "api" {
+			tags = append(tags, ib.Tag)
+		}
+	}
+	sort.Strings(tags)
+	return tags
+}
+
+func (s *XraySupervisor) ApplySyncConfig(req agentproto.SyncConfigRequest) (*agentproto.SyncConfigResult, error) {
+	if req.Config == nil {
+		return nil, errors.New("sync_config: nil config")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cleanCfg := stripAPIInbound(req.Config)
+	if s.desiredConfig != nil && s.isRunningLocked() && configsSemanticallyEqual(s.desiredConfig, cleanCfg) {
+		s.state.AppliedRev = req.ConfigRev
+		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+		return &agentproto.SyncConfigResult{
+			AppliedRev:  s.state.AppliedRev,
+			InboundTags: s.currentTagsLocked(),
+			XrayState:   s.xrayState,
+			XrayError:   s.xrayError,
+		}, nil
+	}
+
+	if err := s.preflightPortsLocked(cleanCfg.InboundConfigs); err != nil {
+		return nil, err
+	}
+	runtimeCfg := s.withLocalAPIInbound(cleanCfg)
+	if err := s.checkXrayConfigLocked(runtimeCfg); err != nil {
+		return nil, err
+	}
+	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+		return nil, err
+	}
+
+	hotApplied := false
+	if s.desiredConfig != nil && s.isRunningLocked() && baseConfigEqual(s.desiredConfig, cleanCfg) {
+		if err := s.hotApplyInboundsLocked(s.desiredConfig.InboundConfigs, cleanCfg.InboundConfigs); err == nil {
+			hotApplied = true
+		}
+	}
+	s.desiredConfig = cleanCfg
+	if !hotApplied {
+		if err := s.restartLocked(); err != nil {
+			return nil, err
+		}
+	}
+	s.state.AppliedRev = req.ConfigRev
+	_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	return &agentproto.SyncConfigResult{
+		AppliedRev:  s.state.AppliedRev,
+		InboundTags: s.currentTagsLocked(),
+		XrayState:   s.xrayState,
+		XrayError:   s.xrayError,
+	}, nil
+}
+
+func (s *XraySupervisor) AddInbound(req agentproto.InboundMutationRequest) (int64, error) {
+	if req.Inbound == nil || req.Inbound.Tag == "" {
+		return 0, errors.New("add_inbound: missing inbound or tag")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	base := cloneConfig(s.desiredConfig)
+	next := make([]xray.InboundConfig, 0, len(base.InboundConfigs)+1)
+	for _, ib := range base.InboundConfigs {
+		if ib.Tag != req.Inbound.Tag {
+			next = append(next, ib)
+		}
+	}
+	next = append(next, *req.Inbound)
+	base.InboundConfigs = next
+
+	if err := s.preflightPortsLocked(base.InboundConfigs); err != nil {
+		return 0, err
+	}
+	runtimeCfg := s.withLocalAPIInbound(base)
+	if err := s.checkXrayConfigLocked(runtimeCfg); err != nil {
+		return 0, err
+	}
+	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+		return 0, err
+	}
+
+	rawIb, err := json.Marshal(req.Inbound)
+	if err != nil {
+		return 0, err
+	}
+	applied := false
+	if s.isRunningLocked() {
+		err = s.withXrayAPI(func(api *xray.XrayAPI) error {
+			_ = api.DelInbound(req.Inbound.Tag)
+			return api.AddInbound(rawIb)
+		})
+		applied = err == nil
+	}
+	s.desiredConfig = base
+	if !applied {
+		if err := s.restartLocked(); err != nil {
+			return 0, err
+		}
+	}
+	if req.ConfigRev > 0 {
+		s.state.AppliedRev = req.ConfigRev
+		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) DelInbound(req agentproto.DelInboundRequest) (int64, error) {
+	if req.Tag == "" {
+		return s.state.AppliedRev, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	base := cloneConfig(s.desiredConfig)
+	next := make([]xray.InboundConfig, 0, len(base.InboundConfigs))
+	found := false
+	for _, ib := range base.InboundConfigs {
+		if ib.Tag == req.Tag {
+			found = true
+			continue
+		}
+		next = append(next, ib)
+	}
+	base.InboundConfigs = next
+	runtimeCfg := s.withLocalAPIInbound(base)
+	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+		return 0, err
+	}
+	if found && s.isRunningLocked() {
+		if err := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			return api.DelInbound(req.Tag)
+		}); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+			s.desiredConfig = base
+			if rErr := s.restartLocked(); rErr != nil {
+				return 0, rErr
+			}
+			return s.state.AppliedRev, nil
+		}
+	}
+	s.desiredConfig = base
+	if req.ConfigRev > 0 {
+		s.state.AppliedRev = req.ConfigRev
+		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) UpdateInbound(req agentproto.UpdateInboundRequest) (int64, error) {
+	if !req.Enable {
+		return s.DelInbound(agentproto.DelInboundRequest{ConfigRev: req.ConfigRev, Tag: req.OldTag})
+	}
+	if req.Inbound == nil {
+		return 0, errors.New("update_inbound: missing inbound config")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	base := cloneConfig(s.desiredConfig)
+	next := make([]xray.InboundConfig, 0, len(base.InboundConfigs)+1)
+	for _, ib := range base.InboundConfigs {
+		if ib.Tag == req.OldTag || ib.Tag == req.Inbound.Tag {
+			continue
+		}
+		next = append(next, ib)
+	}
+	next = append(next, *req.Inbound)
+	base.InboundConfigs = next
+
+	if err := s.preflightPortsLocked(base.InboundConfigs); err != nil {
+		return 0, err
+	}
+	runtimeCfg := s.withLocalAPIInbound(base)
+	if err := s.checkXrayConfigLocked(runtimeCfg); err != nil {
+		return 0, err
+	}
+	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+		return 0, err
+	}
+
+	rawIb, err := json.Marshal(req.Inbound)
+	if err != nil {
+		return 0, err
+	}
+	applied := false
+	if s.isRunningLocked() {
+		apiErr := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			if req.OldTag != "" {
+				_ = api.DelInbound(req.OldTag)
+			}
+			if req.Inbound.Tag != req.OldTag {
+				_ = api.DelInbound(req.Inbound.Tag)
+			}
+			return api.AddInbound(rawIb)
+		})
+		applied = apiErr == nil
+	}
+	s.desiredConfig = base
+	if !applied {
+		if err := s.restartLocked(); err != nil {
+			return 0, err
+		}
+	}
+	if req.ConfigRev > 0 {
+		s.state.AppliedRev = req.ConfigRev
+		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) AddUser(req agentproto.AddUserRequest) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	email, _ := req.User["email"].(string)
+	if req.Tag == "" || email == "" {
+		return 0, errors.New("add_user: tag and email are required")
+	}
+	if err := s.mutateStoredInboundClientLocked(req.Tag, email, req.User); err != nil {
+		return 0, err
+	}
+	if s.isRunningLocked() {
+		if err := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			_ = api.RemoveUser(req.Tag, email)
+			return api.AddUser(req.Protocol, req.Tag, req.User)
+		}); err != nil {
+			if rErr := s.restartLocked(); rErr != nil {
+				return 0, err
+			}
+		}
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) RemoveUser(req agentproto.RemoveUserRequest) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if req.Tag == "" || req.Email == "" {
+		return s.state.AppliedRev, nil
+	}
+	if err := s.mutateStoredInboundClientLocked(req.Tag, req.Email, nil); err != nil {
+		return 0, err
+	}
+	if s.isRunningLocked() {
+		err := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			return api.RemoveUser(req.Tag, req.Email)
+		})
+		if err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+			_ = s.restartLocked()
+		}
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) UpdateUser(req agentproto.UpdateUserRequest) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if req.OldEmail != "" {
+		_ = s.mutateStoredInboundClientLocked(req.Tag, req.OldEmail, nil)
+	}
+	if req.Enable && req.User != nil {
+		newEmail, _ := req.User["email"].(string)
+		if newEmail != "" {
+			if err := s.mutateStoredInboundClientLocked(req.Tag, newEmail, req.User); err != nil {
+				return 0, err
+			}
+		}
+	}
+	if s.isRunningLocked() {
+		err := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			if req.OldEmail != "" {
+				if rmErr := api.RemoveUser(req.Tag, req.OldEmail); rmErr != nil && !strings.Contains(strings.ToLower(rmErr.Error()), "not found") {
+					return rmErr
+				}
+			}
+			if !req.Enable || req.User == nil {
+				return nil
+			}
+			return api.AddUser(req.Protocol, req.Tag, req.User)
+		})
+		if err != nil {
+			if rErr := s.restartLocked(); rErr != nil {
+				return 0, err
+			}
+		}
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) RestartXray() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.restartLocked(); err != nil {
+		return 0, err
+	}
+	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) mutateStoredInboundClientLocked(tag, email string, replacement map[string]any) error {
+	if s.desiredConfig == nil {
+		return nil
+	}
+	base := cloneConfig(s.desiredConfig)
+	idx := -1
+	for i := range base.InboundConfigs {
+		if base.InboundConfigs[i].Tag == tag {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil
+	}
+	ib := &base.InboundConfigs[idx]
+	var settings map[string]any
+	if err := json.Unmarshal(ib.Settings, &settings); err != nil || settings == nil {
+		settings = map[string]any{}
+	}
+	if ib.Protocol == "wireguard" {
+		peers, _ := settings["peers"].([]any)
+		filtered := make([]any, 0, len(peers)+1)
+		targetPubKey, _ := replacement["publicKey"].(string)
+		for _, p := range peers {
+			pm, ok := p.(map[string]any)
+			if !ok {
+				continue
+			}
+			pk, _ := pm["publicKey"].(string)
+			em, _ := pm["email"].(string)
+			if (email != "" && em == email) || (targetPubKey != "" && pk == targetPubKey) {
+				continue
+			}
+			filtered = append(filtered, pm)
+		}
+		if replacement != nil {
+			peer := map[string]any{
+				"publicKey":  replacement["publicKey"],
+				"allowedIPs": replacement["allowedIPs"],
+			}
+			if psk, _ := replacement["preSharedKey"].(string); psk != "" {
+				peer["preSharedKey"] = psk
+			}
+			filtered = append(filtered, peer)
+		}
+		settings["peers"] = filtered
+	} else {
+		clients, _ := settings["clients"].([]any)
+		filtered := make([]any, 0, len(clients)+1)
+		for _, raw := range clients {
+			cm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			em, _ := cm["email"].(string)
+			if em == email {
+				continue
+			}
+			filtered = append(filtered, cm)
+		}
+		if replacement != nil {
+			entry := map[string]any{"email": email}
+			for _, k := range []string{"id", "flow", "security", "password", "auth"} {
+				if v, ok := replacement[k]; ok && v != "" && v != nil {
+					entry[k] = v
+				}
+			}
+			filtered = append(filtered, entry)
+		}
+		settings["clients"] = filtered
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	ib.Settings = json_util.RawMessage(encoded)
+	runtimeCfg := s.withLocalAPIInbound(base)
+	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
+		return err
+	}
+	s.desiredConfig = base
+	return nil
+}
+
+func (s *XraySupervisor) hotApplyInboundsLocked(oldInbounds, newInbounds []xray.InboundConfig) error {
+	oldByTag := make(map[string]xray.InboundConfig, len(oldInbounds))
+	for _, ib := range oldInbounds {
+		if ib.Tag != "" && ib.Tag != "api" {
+			oldByTag[ib.Tag] = ib
+		}
+	}
+	newByTag := make(map[string]xray.InboundConfig, len(newInbounds))
+	for _, ib := range newInbounds {
+		if ib.Tag != "" && ib.Tag != "api" {
+			newByTag[ib.Tag] = ib
+		}
+	}
+	return s.withXrayAPI(func(api *xray.XrayAPI) error {
+		for tag := range oldByTag {
+			if _, keep := newByTag[tag]; !keep {
+				if err := api.DelInbound(tag); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+					return err
+				}
+			}
+		}
+		for tag, nextIb := range newByTag {
+			prevIb, existed := oldByTag[tag]
+			if existed && inboundEqual(prevIb, nextIb) {
+				continue
+			}
+			if existed {
+				if err := api.DelInbound(tag); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+					return err
+				}
+			}
+			raw, err := json.Marshal(nextIb)
+			if err != nil {
+				return err
+			}
+			if err := api.AddInbound(raw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *XraySupervisor) withXrayAPI(fn func(api *xray.XrayAPI) error) error {
+	if s.apiPort <= 0 {
+		return errors.New("xray api port not configured")
+	}
+	var api xray.XrayAPI
+	if err := api.Init(s.apiPort); err != nil {
+		return err
+	}
+	defer api.Close()
+	return fn(&api)
+}
+
+func (s *XraySupervisor) checkXrayConfigLocked(cfg *xray.Config) error {
+	checked := *cfg
+	checked.OutboundConfigs, _ = xray.ForceUserspaceWireGuardTun(cfg.OutboundConfigs)
+	raw, err := json.Marshal(&checked)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.configPath), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(s.configPath), ".xray-check-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), xrayCheckLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.xrayBin, "run", "-test", "-c", tmpName)
+	cmd.Env = s.xrayChildEnv()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("xray config test failed: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+func (s *XraySupervisor) preflightPortsLocked(desired []xray.InboundConfig) error {
+	owned := make(map[string]struct{})
+	if s.isRunningLocked() && s.desiredConfig != nil {
+		for _, ib := range s.desiredConfig.InboundConfigs {
+			if ib.Port > 0 {
+				owned[portKey(ib)] = struct{}{}
+			}
+		}
+	}
+	seenBatch := make(map[string]string, len(desired))
+	for _, ib := range desired {
+		if ib.Tag == "api" || ib.Port <= 0 {
+			continue
+		}
+		listen := unquoteListen(ib.Listen)
+		if strings.HasPrefix(listen, "/") || strings.HasPrefix(listen, "@") {
+			continue
+		}
+		key := portKey(ib)
+		if prevTag, dup := seenBatch[key]; dup {
+			return fmt.Errorf("port conflict in desired config between %q and %q on %s", prevTag, ib.Tag, key)
+		}
+		seenBatch[key] = ib.Tag
+		if _, alreadyOurs := owned[key]; alreadyOurs {
+			continue
+		}
+		if listen == "" {
+			listen = "0.0.0.0"
+		}
+		addr := net.JoinHostPort(listen, fmt.Sprintf("%d", ib.Port))
+		if isUDPOnlyInbound(ib) {
+			pc, err := (&net.ListenConfig{}).ListenPacket(context.Background(), "udp", addr)
+			if err != nil {
+				return fmt.Errorf("udp port %s unavailable for inbound %q: %w", addr, ib.Tag, err)
+			}
+			_ = pc.Close()
+		} else {
+			ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+			if err != nil {
+				return fmt.Errorf("tcp port %s unavailable for inbound %q: %w", addr, ib.Tag, err)
+			}
+			_ = ln.Close()
+		}
+	}
+	return nil
+}
+
+func portKey(ib xray.InboundConfig) string {
+	listen := unquoteListen(ib.Listen)
+	if listen == "" || listen == "::" {
+		listen = "0.0.0.0"
+	}
+	proto := "tcp"
+	if isUDPOnlyInbound(ib) {
+		proto = "udp"
+	}
+	return fmt.Sprintf("%s:%s:%d", proto, listen, ib.Port)
+}
+
+func isUDPOnlyInbound(ib xray.InboundConfig) bool {
+	if ib.Protocol == "hysteria" || ib.Protocol == "wireguard" {
+		return true
+	}
+	if len(ib.StreamSettings) > 0 {
+		var ss map[string]any
+		if json.Unmarshal(ib.StreamSettings, &ss) == nil {
+			netName, _ := ss["network"].(string)
+			if netName == "kcp" || netName == "quic" || netName == "hysteria" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func unquoteListen(raw json_util.RawMessage) string {
+	var s string
+	if len(raw) > 0 && json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	return strings.Trim(strings.TrimSpace(string(raw)), `"`)
+}
+
+func (s *XraySupervisor) isRunningLocked() bool {
+	if s.cmd == nil || s.procDone == nil {
+		return false
+	}
+	select {
+	case <-s.procDone:
+		return false
+	default:
+		return true
+	}
+}
+
+func (s *XraySupervisor) restartLocked() error {
+	_ = s.stopLocked()
+	return s.startLocked()
+}
+
+func (s *XraySupervisor) stopLocked() error {
+	if s.cmd == nil || s.procDone == nil {
+		s.xrayState = "stopped"
+		return nil
+	}
+	done := s.procDone
+	if s.cmd.Process != nil {
+		_ = s.cmd.Process.Signal(syscall.SIGTERM)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		if s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+		<-done
+	}
+	s.cmd = nil
+	s.procDone = nil
+	s.xrayState = "stopped"
+	return nil
+}
+
+func (s *XraySupervisor) startLocked() error {
+	cmd := exec.CommandContext(context.Background(), s.xrayBin, "run", "-c", s.configPath)
+	cmd.Env = s.xrayChildEnv()
+	var errTail tailBuffer
+	cmd.Stderr = &errTail
+	cmd.Stdout = &errTail
+
+	if err := cmd.Start(); err != nil {
+		s.xrayState = "error"
+		s.xrayError = err.Error()
+		return err
+	}
+
+	done := make(chan struct{})
+	s.cmd = cmd
+	s.procDone = done
+	s.xrayState = "running"
+	s.xrayError = ""
+
+	go func(proc *exec.Cmd, ch chan struct{}, tail *tailBuffer) {
+		waitErr := proc.Wait()
+		close(ch)
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.cmd != proc {
+			return
+		}
+		s.cmd = nil
+		s.procDone = nil
+		if s.stopping {
+			s.xrayState = "stopped"
+			return
+		}
+		s.xrayState = "error"
+		msg := strings.TrimSpace(tail.String())
+		if msg == "" && waitErr != nil {
+			msg = waitErr.Error()
+		}
+		s.xrayError = msg
+	}(cmd, done, &errTail)
+
+	select {
+	case <-done:
+		return fmt.Errorf("xray exited immediately: %s", s.xrayError)
+	case <-time.After(250 * time.Millisecond):
+		return nil
+	}
+}
+
+func (s *XraySupervisor) xrayChildEnv() []string {
+	base := netpolicy.ChildEnvironment(os.Environ())
+	if s.assetDir != "" {
+		base = append(base, "XRAY_LOCATION_ASSET="+s.assetDir)
+	}
+	return base
+}
+
+func (s *XraySupervisor) withLocalAPIInbound(cfg *xray.Config) *xray.Config {
+	out := cloneConfig(cfg)
+	apiIb := xray.InboundConfig{
+		Listen:   json_util.RawMessage(`"127.0.0.1"`),
+		Port:     s.apiPort,
+		Protocol: "dokodemo-door",
+		Settings: json_util.RawMessage(`{"address":"127.0.0.1"}`),
+		Tag:      "api",
+	}
+	inbounds := make([]xray.InboundConfig, 0, len(out.InboundConfigs)+1)
+	inbounds = append(inbounds, apiIb)
+	for _, ib := range out.InboundConfigs {
+		if ib.Tag == "api" {
+			continue
+		}
+		inbounds = append(inbounds, ib)
+	}
+	out.InboundConfigs = inbounds
+	if len(out.API) == 0 {
+		out.API = json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService"]}`)
+	}
+	if len(out.Stats) == 0 {
+		out.Stats = json_util.RawMessage(`{}`)
+	}
+	if len(out.Policy) == 0 {
+		out.Policy = json_util.RawMessage(`{"system":{"statsInboundDownlink":true,"statsInboundUplink":true,"statsOutboundDownlink":true,"statsOutboundUplink":true},"levels":{"0":{"statsUserUplink":true,"statsUserDownlink":true,"statsUserOnline":true}}}`)
+	}
+	if len(out.OutboundConfigs) == 0 {
+		out.OutboundConfigs = json_util.RawMessage(`[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"blocked"}]`)
+	}
+	if len(out.RouterConfig) == 0 {
+		out.RouterConfig = json_util.RawMessage(`{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"}]}`)
+	}
+	return out
+}
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	const maxKeep = 4096
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > maxKeep {
+		t.buf = append([]byte(nil), t.buf[len(t.buf)-maxKeep:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
+func defaultBootstrapXrayConfig() *xray.Config {
+	return &xray.Config{
+		LogConfig:       json_util.RawMessage(`{"loglevel":"warning"}`),
+		API:             json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService"]}`),
+		Stats:           json_util.RawMessage(`{}`),
+		Policy:          json_util.RawMessage(`{"system":{"statsInboundDownlink":true,"statsInboundUplink":true,"statsOutboundDownlink":true,"statsOutboundUplink":true},"levels":{"0":{"statsUserUplink":true,"statsUserDownlink":true,"statsUserOnline":true}}}`),
+		InboundConfigs:  []xray.InboundConfig{},
+		OutboundConfigs: json_util.RawMessage(`[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"blocked"}]`),
+		RouterConfig:    json_util.RawMessage(`{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"}]}`),
+	}
+}
+
+func stripAPIInbound(cfg *xray.Config) *xray.Config {
+	out := cloneConfig(cfg)
+	filtered := make([]xray.InboundConfig, 0, len(out.InboundConfigs))
+	for _, ib := range out.InboundConfigs {
+		if ib.Tag == "api" {
+			continue
+		}
+		filtered = append(filtered, ib)
+	}
+	out.InboundConfigs = filtered
+	return out
+}
+
+func cloneConfig(cfg *xray.Config) *xray.Config {
+	if cfg == nil {
+		return defaultBootstrapXrayConfig()
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		cp := *cfg
+		return &cp
+	}
+	var out xray.Config
+	if err := json.Unmarshal(raw, &out); err != nil {
+		cp := *cfg
+		return &cp
+	}
+	return &out
+}
+
+func configsSemanticallyEqual(a, b *xray.Config) bool {
+	return canonicalJSON(a) == canonicalJSON(b)
+}
+
+func baseConfigEqual(a, b *xray.Config) bool {
+	ca := *a
+	cb := *b
+	ca.InboundConfigs = nil
+	cb.InboundConfigs = nil
+	return canonicalJSON(&ca) == canonicalJSON(&cb)
+}
+
+func inboundEqual(a, b xray.InboundConfig) bool {
+	return canonicalJSON(a) == canonicalJSON(b)
+}
+
+func canonicalJSON(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	var generic any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		return string(raw)
+	}
+	norm, err := json.Marshal(generic)
+	if err != nil {
+		return string(raw)
+	}
+	return string(norm)
+}
+
+func readConfigFromDisk(path string) (*xray.Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var cfg xray.Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func atomicWriteJSON(path string, val any, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(val, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func pickFreeLoopbackPort() (int, error) {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok || tcpAddr.Port <= 0 {
+		return 0, errors.New("unable to inspect bound loopback port")
+	}
+	return tcpAddr.Port, nil
+}
+
+func detectXrayVersion(ctx context.Context, xrayBin string) string {
+	vCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(vCtx, xrayBin, "version").Output()
+	if err != nil {
+		return "unknown"
+	}
+	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	fields := strings.Fields(line)
+	if len(fields) >= 2 && strings.EqualFold(fields[0], "Xray") {
+		return fields[1]
+	}
+	return line
+}

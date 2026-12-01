@@ -38,10 +38,11 @@ const DOCS_URL = 'https://docs.sanaei.dev/';
 const REPO_URL = 'https://github.com/gzjacktang/xmb';
 const LOGOUT_KEY = '__logout__';
 
-type IconName = 'inbound' | 'team' | 'setting' | 'tool' | 'logout' | 'outbound' | 'routing';
+type IconName = 'inbound' | 'nodes' | 'team' | 'setting' | 'tool' | 'logout' | 'outbound' | 'routing';
 
 const iconByName: Record<IconName, ComponentType> = {
   inbound: ImportOutlined,
+  nodes: ClusterOutlined,
   team: TeamOutlined,
   setting: SettingOutlined,
   tool: ToolOutlined,
@@ -142,6 +143,7 @@ export default function AppSidebar() {
 
   const tabs = useMemo<{ key: string; icon: IconName; title: string }[]>(() => [
     { key: '/inbounds', icon: 'inbound', title: t('menu.inbounds') },
+    { key: '/nodes', icon: 'nodes', title: t('menu.nodes') },
     { key: '/clients', icon: 'team', title: t('menu.clients') },
     { key: '/outbound', icon: 'outbound', title: t('menu.outbounds') },
     { key: '/routing', icon: 'routing', title: t('menu.routing') },

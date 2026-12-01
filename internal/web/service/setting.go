@@ -77,6 +77,7 @@ var defaultValueMap = map[string]string{
 	"xrayOutboundTestUrl":         "https://www.google.com/generate_204",
 	"panelOutbound":               "",
 	"devChannelEnable":            "false",
+	"agentPath":                   "xmb-agent",
 
 	// LDAP defaults
 	"ldapEnable":             "false",
@@ -894,4 +895,16 @@ func (s *SettingService) GetDefaultSettings(_ string) (any, error) {
 	}
 
 	return result, nil
+}
+
+func (s *SettingService) GetAgentPath() (string, error) {
+	raw, err := s.getString("agentPath")
+	if err != nil {
+		return "xmb-agent", err
+	}
+	trimmed := strings.Trim(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "xmb-agent", nil
+	}
+	return trimmed, nil
 }

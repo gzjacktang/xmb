@@ -6,6 +6,14 @@ export type settingLookup = unknown;
 export type staticEgressResolver = string;
 export type transportBits = number;
 
+export interface AgentNodeProvisionResult {
+  certSha256?: string;
+  installCommand: string;
+  masterWsUrl: string;
+  node?: Node | null;
+  nodeToken?: string;
+}
+
 export interface AllSetting {
   datepicker: string;
   expireDiff: number;
@@ -283,12 +291,16 @@ export interface Msg {
 export interface Node {
   activeCount: number;
   address: string;
+  agentTokenPrefix?: string;
+  agentVersion?: string;
   allowPrivateAddress: boolean;
   apiToken: string;
+  appliedRev: number;
   basePath: string;
   clientCount: number;
   configDirty: boolean;
   configDirtyAt: number;
+  configRev: number;
   cpuPct: number;
   createdAt: number;
   depletedCount: number;
@@ -303,6 +315,7 @@ export interface Node {
   lastHeartbeat: number;
   latencyMs: number;
   memPct: number;
+  mode: string;
   name: string;
   netDown: number;
   netUp: number;
@@ -313,6 +326,7 @@ export interface Node {
   pinnedCertSha256: string;
   port: number;
   remark: string;
+  remoteIp?: string;
   scheme: string;
   status: string;
   tlsVerifyMode: string;
