@@ -15,6 +15,7 @@ on:
       - "**.sh"
       - "frontend/**"
       - "x-ui.service.*"
+      - "xmb-agent.service"
       - "x-ui.rc"
       - ".github/workflows/release.yml"
 
@@ -89,23 +90,50 @@ jobs:
           rm -r "${MTG_PKG}" "${MTG_PKG}.tar.gz"
           chmod +x xray-linux-amd64 mtg-linux-amd64
 
+      - name: Build static Linux amd64 xmb-agent
+        run: |
+          set -euo pipefail
+          AGENT_LDFLAGS="-w -s"
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+            AGENT_LDFLAGS="$AGENT_LDFLAGS -X github.com/mhsanaei/3x-ui/v3/internal/config.buildCommit=${GITHUB_SHA::8} -X github.com/mhsanaei/3x-ui/v3/internal/config.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          fi
+          mkdir -p xmb-agent/bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$AGENT_LDFLAGS" -o xmb-agent/xmb-agent ./cmd/xmb-agent
+          cp xmb-agent.service xmb-agent/
+          cp x-ui/bin/xray-linux-amd64 x-ui/bin/geoip.dat x-ui/bin/geosite.dat xmb-agent/bin/
+          chmod +x xmb-agent/xmb-agent xmb-agent/bin/xray-linux-amd64
+
       - name: Package with SHA-256
         run: |
           tar -zcf x-ui-linux-amd64.tar.gz x-ui
           sha256sum x-ui-linux-amd64.tar.gz > x-ui-linux-amd64.tar.gz.sha256
+          tar -zcf xmb-agent-linux-amd64.tar.gz xmb-agent
+          sha256sum xmb-agent-linux-amd64.tar.gz > xmb-agent-linux-amd64.tar.gz.sha256
       - uses: actions/upload-artifact@v7
         with:
-          name: x-ui-linux-amd64
+          name: xmb-linux-amd64
           path: |
             x-ui-linux-amd64.tar.gz
             x-ui-linux-amd64.tar.gz.sha256
-      - name: Upload tagged release
+            xmb-agent-linux-amd64.tar.gz
+            xmb-agent-linux-amd64.tar.gz.sha256
+      - name: Upload tagged panel release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ github.ref_name }}
           file: x-ui-linux-amd64.tar.gz*
+          file_glob: true
+          overwrite: true
+          prerelease: false
+      - name: Upload tagged agent release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ github.ref_name }}
+          file: xmb-agent-linux-amd64.tar.gz*
           file_glob: true
           overwrite: true
           prerelease: false
@@ -147,16 +175,16 @@ jobs:
             return 1
           }
           short="${COMMIT::8}"
-          notes="XMB Linux amd64 滚动构建，可在主控面板更新入口或安装脚本直接升级。
+          notes="XMB Linux amd64 双产物滚动构建（主控 x-ui-linux-amd64.tar.gz + 被控节点 xmb-agent-linux-amd64.tar.gz），可在主控面板更新入口或 install.sh / install-agent.sh 直接安装升级。
 
           commit=${COMMIT}
           built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-          内置 Xray-core 26.10.31。安装包及所有面板更新入口均来自 gzjacktang/xmb，与单机项目 gzjacktang/3x-ui 独立隔离。
+          内置 Xray-core 26.10.31。主控与 Agent 安装包均来自 gzjacktang/xmb，与单机项目 gzjacktang/3x-ui 独立隔离。
 
           已有数据库、登录凭据、路径和证书保留；升级前务必备份数据库，迁移失败会停止升级，不会自动回滚数据库。
 
-          集群架构与分阶段计划见 CLUSTER_DESIGN.md。本构建来自 main，属于滚动测试版，不等同于稳定版。"
+          集群架构见 CLUSTER_DESIGN.md。本构建来自 main，属于滚动测试版，不等同于稳定版。"
 
           # Force-move the dev-latest tag to this commit so the release tracks it.
           git tag -f dev-latest "${COMMIT}"
@@ -174,7 +202,7 @@ jobs:
           # Remove stale packages for platforms this fork no longer supports.
           gh release view dev-latest --json assets --jq '.assets[].name' | while IFS= read -r asset; do
             case "$asset" in
-              x-ui-linux-amd64.tar.gz|x-ui-linux-amd64.tar.gz.sha256) ;;
-              x-ui-linux-*|x-ui-windows-*) retry gh release delete-asset dev-latest "$asset" --yes ;;
+              x-ui-linux-amd64.tar.gz|x-ui-linux-amd64.tar.gz.sha256|xmb-agent-linux-amd64.tar.gz|xmb-agent-linux-amd64.tar.gz.sha256) ;;
+              x-ui-linux-*|x-ui-windows-*|xmb-agent-*) retry gh release delete-asset dev-latest "$asset" --yes ;;
             esac
           done

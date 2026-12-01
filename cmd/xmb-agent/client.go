@@ -306,6 +306,18 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 		}
 		rev, err := c.supervisor.DropUsers(req)
 		return agentproto.MutationResult{AppliedRev: rev}, err
+	case agentproto.MethodKickUsers:
+		var req agentproto.KickUsersRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return struct{}{}, c.supervisor.KickUsers(req)
+	case agentproto.MethodUpgradeXray:
+		var req agentproto.UpgradeXrayRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return c.supervisor.UpgradeXray(req)
 	case agentproto.MethodRestartXray:
 		rev, err := c.supervisor.RestartXray()
 		return agentproto.MutationResult{AppliedRev: rev}, err

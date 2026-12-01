@@ -98,7 +98,7 @@ func (s *ServerService) GetFail2banStatus() Fail2banStatus {
 	return Fail2banStatus{
 		Enabled:   enabled,
 		Installed: installed,
-		Usable:    enabled && installed,
+		Usable:    enabled,
 		Windows:   runtime.GOOS == "windows",
 	}
 }

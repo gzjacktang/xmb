@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
@@ -27,8 +29,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
-
-	"gorm.io/gorm"
 )
 
 type HeartbeatPatch struct {
@@ -612,6 +612,7 @@ func (s *NodeService) Delete(id int) error {
 		return err
 	}
 	clearAgentLiveTraffic(id)
+	clearAgentOnlineUsers(id)
 	(&InboundService{}).ClearNodeOnlineClients(id)
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)

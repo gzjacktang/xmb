@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ import (
 )
 
 const agentInstallScriptURL = "https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh"
+
+var nodeXrayVersionRegex = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 type agentLiveTrafficEntry struct {
 	updatedAt       time.Time
@@ -445,6 +448,7 @@ func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remote
 
 func (s *NodeService) HandleAgentOffline(nodeID int, reason string) {
 	clearAgentLiveTraffic(nodeID)
+	clearAgentOnlineUsers(nodeID)
 	(&InboundService{}).ClearNodeOnlineClients(nodeID)
 	err := database.GetDB().Model(model.Node{}).
 		Where("id = ?", nodeID).
@@ -507,23 +511,75 @@ func (s *NodeService) HandleAgentTraffic(_ context.Context, nodeID int, sample a
 		}
 	}
 
+	var nodeKey string
 	if n, err := s.GetById(nodeID); err == nil && n != nil {
 		if sample.NodeGuid != "" && n.Guid == "" {
 			n.Guid = sample.NodeGuid
 			_ = database.GetDB().Model(model.Node{}).Where("id = ?", nodeID).Update("guid", sample.NodeGuid).Error
 		}
-		key := effectiveNodeKey(n)
-		if key != "" {
+		nodeKey = effectiveNodeKey(n)
+		if nodeKey != "" {
 			if len(activeEmails) > 0 {
-				inboundSvc.SetNodeOnlineTree(nodeID, map[string][]string{key: activeEmails})
+				inboundSvc.SetNodeOnlineTree(nodeID, map[string][]string{nodeKey: activeEmails})
 			} else {
 				inboundSvc.SetNodeOnlineTree(nodeID, map[string][]string{})
 			}
 		}
 	}
 
+	recordAgentOnlineUsers(nodeID, nodeKey, sample.OnlineUsers)
 	recordAgentLiveTraffic(nodeID, sample.Traffics, sample.ClientTraffics)
 	return nil
+}
+
+func (s *NodeService) UpgradeAgentXray(ctx context.Context, nodeID int, version string) (*model.Node, error) {
+	if nodeID <= 0 {
+		return nil, common.NewError("invalid node id")
+	}
+	ver := strings.TrimSpace(version)
+	if ver != "" && !strings.HasPrefix(ver, "v") {
+		ver = "v" + ver
+	}
+	if !nodeXrayVersionRegex.MatchString(ver) {
+		return nil, common.NewError("invalid xray version:", version)
+	}
+	hub := agenthub.GetGlobal()
+	if hub == nil || !hub.IsOnline(nodeID) {
+		return nil, common.NewError("node agent is offline")
+	}
+
+	var res agentproto.UpgradeXrayResult
+	err := hub.Call(ctx, nodeID, agentproto.MethodUpgradeXray, agentproto.UpgradeXrayRequest{
+		Version: ver,
+	}, &res)
+	db := database.GetDB()
+	if err != nil {
+		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Update("last_error", err.Error()).Error
+		s.BroadcastNodesIfConnected()
+		return nil, err
+	}
+
+	updates := map[string]any{
+		"last_error": "",
+	}
+	if res.XrayVersion != "" {
+		updates["xray_version"] = res.XrayVersion
+	}
+	if res.XrayState != "" {
+		updates["xray_state"] = res.XrayState
+		updates["xray_error"] = res.XrayError
+	}
+	_ = db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error
+
+	updated, getErr := s.GetById(nodeID)
+	if getErr != nil {
+		return nil, getErr
+	}
+	if updated.InboundTags == nil {
+		updated.InboundTags = []string{}
+	}
+	s.BroadcastNodesIfConnected()
+	return updated, nil
 }
 
 func (s *NodeService) checkAndTriggerAgentConvergence(nodeID int, agentAppliedRev int64) {

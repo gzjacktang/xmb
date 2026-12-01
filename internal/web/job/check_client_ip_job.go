@@ -78,7 +78,15 @@ func NewCheckClientIpJob() *CheckClientIpJob {
 }
 
 func (j *CheckClientIpJob) Run() {
-	if !isFail2BanEnabled() || !j.onlineProvider().IsXrayRunning() {
+	if !isFail2BanEnabled() {
+		return
+	}
+
+	if j.onlineSource == nil && j.runClusterScanIfApplicable() {
+		return
+	}
+
+	if !j.onlineProvider().IsXrayRunning() {
 		return
 	}
 
@@ -96,6 +104,66 @@ func (j *CheckClientIpJob) Run() {
 	}
 
 	j.processObservedForProcess(observed, enforce, true, sampleProcess)
+}
+
+func (j *CheckClientIpJob) runClusterScanIfApplicable() bool {
+	agentSnaps := service.SnapshotAgentOnlineUsers()
+	localRunning := j.xrayService.IsXrayRunning()
+	f2bInstalled := false
+	if localRunning && len(agentSnaps) == 0 && j.hasLimitIp() {
+		f2bInstalled = j.checkFail2BanInstalled()
+		if f2bInstalled {
+			return false
+		}
+	}
+	if len(agentSnaps) == 0 && !localRunning {
+		return true
+	}
+
+	var localUsers []xray.OnlineUser
+	var sampleProc *xray.Process
+	if localRunning {
+		if sample, ok, err := j.xrayService.GetOnlineUsersSample(true); err == nil && ok {
+			localUsers = sample.Users
+			sampleProc = sample.Process
+		}
+	}
+	if len(agentSnaps) == 0 && len(localUsers) == 0 {
+		return true
+	}
+
+	f2bReady := j.checkFail2BanInstalled()
+	localKick := func(email string, bannedIPs []string) {
+		var localInbounds []*model.Inbound
+		err := database.GetDB().Model(&model.Inbound{}).
+			Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
+			Joins("JOIN clients ON clients.id = client_inbounds.client_id").
+			Where("clients.email = ? AND inbounds.enable = ? AND inbounds.node_id IS NULL", email, true).
+			Find(&localInbounds).Error
+		if err != nil {
+			return
+		}
+		if f2bReady && len(bannedIPs) > 0 && len(localInbounds) > 0 && !j.sourceCanBeForged(nil, email, localInbounds[0]) {
+			entries := make([]IPWithTimestamp, 0, len(bannedIPs))
+			now := time.Now().Unix()
+			for _, ip := range bannedIPs {
+				entries = append(entries, IPWithTimestamp{IP: ip, Timestamp: now})
+			}
+			_ = j.writePendingBanLogs([]pendingBanLog{{
+				email:   email,
+				entries: entries,
+			}})
+		}
+		for _, ib := range localInbounds {
+			clients, _ := service.ParseInboundSettingsClients(ib.Settings)
+			j.disconnectClientTemporarilyForProcess(ib, email, clients, sampleProc)
+		}
+	}
+
+	if _, err := service.EnforceClusterClientIPs(localUsers, agentSnaps, localKick); err != nil {
+		logger.Warning("[LimitIP] cluster client IP scan failed:", err)
+	}
+	return true
 }
 
 // resolveEnforce decides whether limits can actually be enforced this run.

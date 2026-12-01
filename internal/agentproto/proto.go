@@ -30,6 +30,8 @@ const (
 	MethodRemoveUser    = "remove_user"
 	MethodUpdateUser    = "update_user"
 	MethodDropUsers     = "drop_users"
+	MethodKickUsers     = "kick_users"
+	MethodUpgradeXray   = "upgrade_xray"
 	MethodRestartXray   = "restart_xray"
 	MethodListTags      = "list_tags"
 )
@@ -151,6 +153,21 @@ type DropUsersRequest struct {
 	Tag          string   `json:"tag"`
 	Emails       []string `json:"emails"`
 	DropSessions bool     `json:"dropSessions,omitempty"`
+}
+
+type KickUsersRequest struct {
+	Emails    []string `json:"emails"`
+	BannedIPs []string `json:"bannedIps,omitempty"`
+}
+
+type UpgradeXrayRequest struct {
+	Version string `json:"version"`
+}
+
+type UpgradeXrayResult struct {
+	XrayVersion string `json:"xrayVersion"`
+	XrayState   string `json:"xrayState"`
+	XrayError   string `json:"xrayError,omitempty"`
 }
 
 func HashToken(plain string) string {

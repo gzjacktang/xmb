@@ -1475,13 +1475,19 @@
       "rotateToken": "轮换密钥",
       "rotateTokenConfirmTitle": "确定轮换该节点的连接密钥？",
       "rotateTokenConfirmContent": "轮换后旧密钥立即失效并断开当前在线连接，需在对应节点服务器重新执行新的一键安装命令。",
+      "upgradeXray": "切换 Xray 版本",
+      "upgradeXrayTitle": "切换节点 Xray 版本：{name}",
+      "upgradeXrayDesc": "远程下载官方发行包、校验 SHA-256 指纹、预检当前配置兼容性并原子替换重启该节点的 Xray-core。",
+      "upgradeXrayConfirmDesc": "确定在节点 {name} 上安装 Xray {version}？Agent 将自动完成配置自检并平滑重启 Xray。",
+      "upgradeXrayOfflineHint": "该节点当前离线或已停用，请待节点在线后再执行远程版本切换。",
       "toasts": {
         "created": "节点已创建",
         "updated": "节点已更新",
         "deleted": "节点已删除",
         "tokenRotated": "节点密钥已轮换",
         "synced": "节点配置同步成功",
-        "syncQueuedOffline": "节点当前离线，已标记待同步，重连后将自动收敛"
+        "syncQueuedOffline": "节点当前离线，已标记待同步，重连后将自动收敛",
+        "xrayUpgraded": "节点 Xray 版本已切换"
       }
     }
   },

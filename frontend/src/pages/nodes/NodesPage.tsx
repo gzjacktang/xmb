@@ -24,6 +24,7 @@ import {
 } from 'antd';
 import {
   CheckCircleOutlined,
+  CloudDownloadOutlined,
   ClusterOutlined,
   CodeOutlined,
   DeleteOutlined,
@@ -52,6 +53,7 @@ import { parseMsg } from '@/utils/zodValidate';
 
 import NodeFormModal from './NodeFormModal';
 import NodeInstallModal from './NodeInstallModal';
+import NodeXrayModal from './NodeXrayModal';
 import './NodesPage.css';
 
 function formatUptime(secs: number): string {
@@ -86,6 +88,12 @@ export default function NodesPage() {
   const [installNodeId, setInstallNodeId] = useState<number | null>(null);
   const [provisionInfo, setProvisionInfo] = useState<AgentNodeProvisionResult | null>(null);
   const [syncingId, setSyncingId] = useState<number | null>(null);
+  const [xrayNodeId, setXrayNodeId] = useState<number | null>(null);
+
+  const xrayNode = useMemo(
+    () => (xrayNodeId == null ? null : nodes.find((n) => n.id === xrayNodeId) ?? null),
+    [nodes, xrayNodeId],
+  );
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: keys.nodes.root() });
@@ -291,45 +299,57 @@ export default function NodesPage() {
     {
       title: t('pages.inbounds.operate'),
       key: 'actions',
-      width: 160,
+      width: 190,
       align: 'center',
-      render: (_, record) => (
-        <Space size={4}>
-          <Tooltip title={t('pages.nodes.installScript')}>
-            <Button
-              size="small"
-              icon={<CodeOutlined />}
-              aria-label={t('pages.nodes.installScript')}
-              onClick={() => { void openInstallModal(record); }}
-            />
-          </Tooltip>
-          <Tooltip title={t('pages.nodes.syncNow')}>
-            <Button
-              size="small"
-              icon={<SyncOutlined spin={syncingId === record.id} />}
-              aria-label={t('pages.nodes.syncNow')}
-              onClick={() => { void handleSync(record); }}
-            />
-          </Tooltip>
-          <Tooltip title={t('edit')}>
-            <Button
-              size="small"
-              icon={<EditOutlined />}
-              aria-label={t('edit')}
-              onClick={() => openEdit(record)}
-            />
-          </Tooltip>
-          <Tooltip title={t('delete')}>
-            <Button
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              aria-label={t('delete')}
-              onClick={() => handleDelete(record)}
-            />
-          </Tooltip>
-        </Space>
-      ),
+      render: (_, record) => {
+        const isOnline = record.enable && record.status === 'online';
+        return (
+          <Space size={4}>
+            <Tooltip title={t('pages.nodes.installScript')}>
+              <Button
+                size="small"
+                icon={<CodeOutlined />}
+                aria-label={t('pages.nodes.installScript')}
+                onClick={() => { void openInstallModal(record); }}
+              />
+            </Tooltip>
+            <Tooltip title={t('pages.nodes.syncNow')}>
+              <Button
+                size="small"
+                icon={<SyncOutlined spin={syncingId === record.id} />}
+                aria-label={t('pages.nodes.syncNow')}
+                onClick={() => { void handleSync(record); }}
+              />
+            </Tooltip>
+            <Tooltip title={isOnline ? t('pages.nodes.upgradeXray') : t('pages.nodes.upgradeXrayOfflineHint')}>
+              <Button
+                size="small"
+                icon={<CloudDownloadOutlined />}
+                aria-label={t('pages.nodes.upgradeXray')}
+                disabled={!isOnline}
+                onClick={() => setXrayNodeId(record.id)}
+              />
+            </Tooltip>
+            <Tooltip title={t('edit')}>
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                aria-label={t('edit')}
+                onClick={() => openEdit(record)}
+              />
+            </Tooltip>
+            <Tooltip title={t('delete')}>
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={t('delete')}
+                onClick={() => handleDelete(record)}
+              />
+            </Tooltip>
+          </Space>
+        );
+      },
     },
   ], [handleDelete, handleSync, handleToggleEnable, openEdit, openInstallModal, syncingId, t]);
 
@@ -416,7 +436,7 @@ export default function NodesPage() {
                         size="small"
                         columns={columns}
                         dataSource={filteredNodes}
-                        scroll={{ x: 1180 }}
+                        scroll={{ x: 1210 }}
                         pagination={{ pageSize: 25, hideOnSinglePage: true }}
                       />
                     </Card>
@@ -451,6 +471,13 @@ export default function NodesPage() {
             setProvisionInfo(next);
             refresh();
           }}
+        />
+
+        <NodeXrayModal
+          open={xrayNodeId !== null}
+          node={xrayNode}
+          onClose={() => setXrayNodeId(null)}
+          onUpgraded={refresh}
         />
       </Layout>
     </ConfigProvider>

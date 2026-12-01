@@ -16,6 +16,7 @@ import (
 type NodeController struct {
 	BaseController
 	nodeService    service.NodeService
+	serverService  service.ServerService
 	settingService service.SettingService
 }
 
@@ -29,6 +30,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.GET("/list", a.listNodes)
 	g.GET("/installCommand/:id", a.getInstallCommand)
 	g.GET("/webCert/:id", a.getWebCert)
+	g.GET("/xrayVersions", a.getXrayVersions)
 
 	g.POST("/add", a.addNode)
 	g.POST("/update/:id", a.updateNode)
@@ -36,6 +38,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/setEnable/:id", a.setNodeEnable)
 	g.POST("/rotateToken/:id", a.rotateToken)
 	g.POST("/sync/:id", a.syncNode)
+	g.POST("/installXray/:id", a.installNodeXray)
 }
 
 type agentNodeFormRequest struct {
@@ -223,4 +226,36 @@ func (a *NodeController) getWebCert(c *gin.Context) {
 		return
 	}
 	jsonObj(c, certs, nil)
+}
+
+func (a *NodeController) getXrayVersions(c *gin.Context) {
+	versions, err := a.serverService.GetXrayVersionsCached()
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonObj(c, versions, nil)
+}
+
+func (a *NodeController) installNodeXray(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	var req struct {
+		Version string `json:"version" form:"version"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
+	defer cancel()
+	updated, err := a.nodeService.UpgradeAgentXray(ctx, id, req.Version)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsgObj(c, I18nWeb(c, "pages.nodes.toasts.xrayUpgraded"), updated, nil)
 }

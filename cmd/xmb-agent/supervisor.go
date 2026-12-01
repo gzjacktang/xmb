@@ -1,15 +1,22 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -22,7 +29,13 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
-const xrayCheckLimit = 30 * time.Second
+const (
+	xrayCheckLimit       = 30 * time.Second
+	maxAgentXrayZipBytes = 200 << 20
+	maxAgentDigestBytes  = 64 << 10
+)
+
+var xraySemverTagRegex = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 type PersistedState struct {
 	NodeGuid   string `json:"nodeGuid"`
@@ -568,6 +581,339 @@ func (s *XraySupervisor) CollectTrafficSample() ([]*xray.Traffic, []*xray.Client
 	return traffics, clients, online, guid, true, nil
 }
 
+type kickTargetEntry struct {
+	tag      string
+	port     int
+	protocol string
+	email    string
+	user     map[string]any
+}
+
+func (s *XraySupervisor) KickUsers(req agentproto.KickUsersRequest) error {
+	if len(req.Emails) == 0 {
+		return nil
+	}
+	wanted := make(map[string]struct{}, len(req.Emails))
+	for _, em := range req.Emails {
+		if em != "" {
+			wanted[em] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	s.mu.Lock()
+	if !s.isRunningLocked() || s.desiredConfig == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	targets := collectKickTargetsLocked(s.desiredConfig, wanted)
+	s.mu.Unlock()
+
+	if len(targets) == 0 {
+		return nil
+	}
+
+	_ = s.withXrayAPI(func(api *xray.XrayAPI) error {
+		for _, t := range targets {
+			_ = api.RemoveUser(t.tag, t.email)
+		}
+		return nil
+	})
+
+	if runtime.GOOS == "linux" && len(req.BannedIPs) > 0 {
+		portSet := make(map[int]struct{}, len(targets))
+		for _, t := range targets {
+			if t.port > 0 {
+				portSet[t.port] = struct{}{}
+			}
+		}
+		for _, rawIP := range req.BannedIPs {
+			parsed := net.ParseIP(strings.TrimSpace(rawIP))
+			if parsed == nil {
+				continue
+			}
+			ipStr := parsed.String()
+			for port := range portSet {
+				kCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = exec.CommandContext(kCtx, "ss", "-K", fmt.Sprintf("sport = :%d", port), "dst", ipStr).Run()
+				cancel()
+			}
+		}
+	}
+
+	time.Sleep(150 * time.Millisecond)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.isRunningLocked() || s.desiredConfig == nil {
+		return nil
+	}
+	stillActive := collectKickTargetsLocked(s.desiredConfig, wanted)
+	if len(stillActive) == 0 {
+		return nil
+	}
+	return s.withXrayAPI(func(api *xray.XrayAPI) error {
+		for _, t := range stillActive {
+			_ = api.AddUser(t.protocol, t.tag, t.user)
+		}
+		return nil
+	})
+}
+
+func collectKickTargetsLocked(cfg *xray.Config, wanted map[string]struct{}) []kickTargetEntry {
+	if cfg == nil {
+		return nil
+	}
+	var out []kickTargetEntry
+	for _, ib := range cfg.InboundConfigs {
+		if ib.Tag == "" || ib.Tag == "api" {
+			continue
+		}
+		switch ib.Protocol {
+		case "vless", "vmess", "trojan", "shadowsocks", "hysteria":
+		default:
+			continue
+		}
+		var settings map[string]any
+		if json.Unmarshal(ib.Settings, &settings) != nil || settings == nil {
+			continue
+		}
+		cipher, _ := settings["method"].(string)
+		clients, _ := settings["clients"].([]any)
+		for _, raw := range clients {
+			cm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			em, _ := cm["email"].(string)
+			if _, hit := wanted[em]; !hit {
+				continue
+			}
+			userCopy := make(map[string]any, len(cm)+1)
+			for k, v := range cm {
+				userCopy[k] = v
+			}
+			if ib.Protocol == "shadowsocks" && cipher != "" {
+				userCopy["cipher"] = cipher
+			}
+			out = append(out, kickTargetEntry{
+				tag:      ib.Tag,
+				port:     ib.Port,
+				protocol: ib.Protocol,
+				email:    em,
+				user:     userCopy,
+			})
+		}
+	}
+	return out
+}
+
+func (s *XraySupervisor) UpgradeXray(req agentproto.UpgradeXrayRequest) (*agentproto.UpgradeXrayResult, error) {
+	ver := strings.TrimSpace(req.Version)
+	if ver != "" && !strings.HasPrefix(ver, "v") {
+		ver = "v" + ver
+	}
+	if !xraySemverTagRegex.MatchString(ver) {
+		return nil, fmt.Errorf("invalid xray version tag: %q", req.Version)
+	}
+
+	zipPath, err := downloadVerifiedXrayZip(ver)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(zipPath)
+
+	stagedBin, err := stageXrayBinaryFromZip(zipPath, s.xrayBin)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(stagedBin)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	runtimeCfg := s.withLocalAPIInbound(cloneConfig(s.desiredConfig))
+	if err := s.checkXrayConfigWithBinLocked(stagedBin, runtimeCfg); err != nil {
+		return nil, fmt.Errorf("xray %s failed config test: %w", ver, err)
+	}
+	if err := os.Rename(stagedBin, s.xrayBin); err != nil {
+		return nil, err
+	}
+	s.xrayVersion = detectXrayVersion(context.Background(), s.xrayBin)
+	if err := s.restartLocked(); err != nil {
+		return nil, err
+	}
+	return &agentproto.UpgradeXrayResult{
+		XrayVersion: s.xrayVersion,
+		XrayState:   s.xrayState,
+		XrayError:   s.xrayError,
+	}, nil
+}
+
+func downloadVerifiedXrayZip(version string) (string, error) {
+	osName := runtime.GOOS
+	switch osName {
+	case "darwin":
+		osName = "macos"
+	}
+	arch := runtime.GOARCH
+	switch arch {
+	case "amd64":
+		arch = "64"
+	case "arm64":
+		arch = "arm64-v8a"
+	case "386":
+		arch = "32"
+	}
+	archiveURL := fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/%s/Xray-%s-%s.zip", version, osName, arch)
+	httpClient := &http.Client{Timeout: 90 * time.Second}
+
+	dgstReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, archiveURL+".dgst", nil)
+	if err != nil {
+		return "", err
+	}
+	dgstResp, err := httpClient.Do(dgstReq)
+	if err != nil {
+		return "", fmt.Errorf("download xray digest: %w", err)
+	}
+	dgstBytes, dgstReadErr := io.ReadAll(io.LimitReader(dgstResp.Body, maxAgentDigestBytes))
+	_ = dgstResp.Body.Close()
+	if dgstReadErr != nil {
+		return "", dgstReadErr
+	}
+	if dgstResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download xray digest: HTTP %d", dgstResp.StatusCode)
+	}
+	expectedHex, err := extractSHA256FromDgst(dgstBytes)
+	if err != nil {
+		return "", err
+	}
+
+	zipReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, archiveURL, nil)
+	if err != nil {
+		return "", err
+	}
+	zipResp, err := httpClient.Do(zipReq)
+	if err != nil {
+		return "", fmt.Errorf("download xray archive: %w", err)
+	}
+	defer zipResp.Body.Close()
+	if zipResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download xray archive: HTTP %d", zipResp.StatusCode)
+	}
+
+	tmpZip, err := os.CreateTemp("", "xmb-xray-*.zip")
+	if err != nil {
+		return "", err
+	}
+	zipName := tmpZip.Name()
+	keep := false
+	defer func() {
+		_ = tmpZip.Close()
+		if !keep {
+			_ = os.Remove(zipName)
+		}
+	}()
+
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tmpZip, hasher), io.LimitReader(zipResp.Body, maxAgentXrayZipBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if written > maxAgentXrayZipBytes {
+		return "", errors.New("downloaded xray archive exceeds size limit")
+	}
+	actualHex := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(actualHex, expectedHex) {
+		return "", fmt.Errorf("xray archive sha256 mismatch: expected %s, got %s", expectedHex, actualHex)
+	}
+	if err := tmpZip.Close(); err != nil {
+		return "", err
+	}
+	keep = true
+	return zipName, nil
+}
+
+func extractSHA256FromDgst(raw []byte) (string, error) {
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "SHA2-256=")
+		if !ok {
+			continue
+		}
+		sum := strings.ToLower(strings.TrimSpace(rest))
+		if len(sum) != 64 {
+			return "", errors.New("malformed SHA2-256 digest in .dgst")
+		}
+		return sum, nil
+	}
+	return "", errors.New("SHA2-256 entry missing in .dgst")
+}
+
+func stageXrayBinaryFromZip(zipPath string, targetBin string) (string, error) {
+	zf, err := os.Open(zipPath)
+	if err != nil {
+		return "", err
+	}
+	defer zf.Close()
+
+	st, err := zf.Stat()
+	if err != nil {
+		return "", err
+	}
+	zr, err := zip.NewReader(zf, st.Size())
+	if err != nil {
+		return "", err
+	}
+
+	entryName := "xray"
+	if runtime.GOOS == "windows" {
+		entryName = "xray.exe"
+	}
+	rc, err := zr.Open(entryName)
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+
+	targetDir := filepath.Dir(targetBin)
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return "", err
+	}
+	tmpBin, err := os.CreateTemp(targetDir, ".xray-upgrade-*"+filepath.Ext(targetBin))
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpBin.Name()
+	keep := false
+	defer func() {
+		_ = tmpBin.Close()
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	written, err := io.Copy(tmpBin, io.LimitReader(rc, maxAgentXrayZipBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if written > maxAgentXrayZipBytes {
+		return "", errors.New("extracted xray binary exceeds size limit")
+	}
+	if err := tmpBin.Chmod(0o755); err != nil {
+		return "", err
+	}
+	if err := tmpBin.Sync(); err != nil {
+		return "", err
+	}
+	if err := tmpBin.Close(); err != nil {
+		return "", err
+	}
+	keep = true
+	return tmpPath, nil
+}
+
 func (s *XraySupervisor) mutateStoredInboundClientLocked(tag, email string, replacement map[string]any) error {
 	if s.desiredConfig == nil {
 		return nil
@@ -709,6 +1055,10 @@ func (s *XraySupervisor) withXrayAPI(fn func(api *xray.XrayAPI) error) error {
 }
 
 func (s *XraySupervisor) checkXrayConfigLocked(cfg *xray.Config) error {
+	return s.checkXrayConfigWithBinLocked(s.xrayBin, cfg)
+}
+
+func (s *XraySupervisor) checkXrayConfigWithBinLocked(xrayBin string, cfg *xray.Config) error {
 	checked := *cfg
 	checked.OutboundConfigs, _ = xray.ForceUserspaceWireGuardTun(cfg.OutboundConfigs)
 	raw, err := json.Marshal(&checked)
@@ -734,7 +1084,7 @@ func (s *XraySupervisor) checkXrayConfigLocked(cfg *xray.Config) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), xrayCheckLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.xrayBin, "run", "-test", "-c", tmpName)
+	cmd := exec.CommandContext(ctx, xrayBin, "run", "-test", "-c", tmpName)
 	cmd.Env = s.xrayChildEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {

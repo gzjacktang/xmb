@@ -1475,13 +1475,19 @@
       "rotateToken": "Rotate Token",
       "rotateTokenConfirmTitle": "Rotate token for this node?",
       "rotateTokenConfirmContent": "Rotating the token immediately invalidates the old token and disconnects the current agent until you re-run the new install command on the node.",
+      "upgradeXray": "Switch Xray Version",
+      "upgradeXrayTitle": "Switch Xray Version: {name}",
+      "upgradeXrayDesc": "Remotely download, SHA-256 verify, config-test, and atomically switch Xray-core on this node.",
+      "upgradeXrayConfirmDesc": "Install Xray {version} on node {name}? The node's Xray service will verify the current config and restart automatically.",
+      "upgradeXrayOfflineHint": "This node is currently offline or disabled. Bring it online before switching Xray versions.",
       "toasts": {
         "created": "Node created",
         "updated": "Node updated",
         "deleted": "Node deleted",
         "tokenRotated": "Node token rotated",
         "synced": "Node configuration synced",
-        "syncQueuedOffline": "Node is offline; changes are marked dirty and will auto-sync on reconnect"
+        "syncQueuedOffline": "Node is offline; changes are marked dirty and will auto-sync on reconnect",
+        "xrayUpgraded": "Node Xray version updated"
       }
     }
   },
