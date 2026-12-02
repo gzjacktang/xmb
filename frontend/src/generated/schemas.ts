@@ -1159,8 +1159,7 @@ export const SCHEMAS: Record<string, unknown> = {
         "enum": [
           "verify",
           "skip",
-          "pin",
-          "mtls"
+          "pin"
         ],
         "type": "string"
       },
@@ -1292,62 +1291,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "finishedAt",
       "runId",
       "state"
-    ],
-    "type": "object"
-  },
-  "ProbeResultUI": {
-    "properties": {
-      "cpuPct": {
-        "example": 12.5,
-        "type": "number"
-      },
-      "error": {
-        "type": "string"
-      },
-      "latencyMs": {
-        "example": 42,
-        "type": "integer"
-      },
-      "memPct": {
-        "example": 45.2,
-        "type": "number"
-      },
-      "panelVersion": {
-        "example": "v3.x.x",
-        "type": "string"
-      },
-      "status": {
-        "example": "online",
-        "type": "string"
-      },
-      "uptimeSecs": {
-        "example": 86400,
-        "format": "int64",
-        "type": "integer"
-      },
-      "xrayError": {
-        "type": "string"
-      },
-      "xrayState": {
-        "description": "XrayState/XrayError are populated on successful probes even when the node's\nXray core is not healthy. The UI uses them for a distinct \"panel ok, xray failed\" indicator.",
-        "type": "string"
-      },
-      "xrayVersion": {
-        "example": "25.10.31",
-        "type": "string"
-      }
-    },
-    "required": [
-      "cpuPct",
-      "error",
-      "latencyMs",
-      "memPct",
-      "panelVersion",
-      "status",
-      "uptimeSecs",
-      "xrayError",
-      "xrayState",
-      "xrayVersion"
     ],
     "type": "object"
   },

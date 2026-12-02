@@ -12,9 +12,6 @@ export type addrFamily = z.infer<typeof addrFamilySchema>;
 export const settingLookupSchema = z.unknown();
 export type settingLookup = z.infer<typeof settingLookupSchema>;
 
-export const staticEgressResolverSchema = z.string();
-export type staticEgressResolver = z.infer<typeof staticEgressResolverSchema>;
-
 export const transportBitsSchema = z.number().int();
 export type transportBits = z.infer<typeof transportBitsSchema>;
 
@@ -310,7 +307,7 @@ export const NodeSchema = z.object({
   remoteIp: z.string().optional(),
   scheme: z.enum(['http', 'https']),
   status: z.string(),
-  tlsVerifyMode: z.enum(['verify', 'skip', 'pin', 'mtls']),
+  tlsVerifyMode: z.enum(['verify', 'skip', 'pin']),
   transitive: z.boolean().optional(),
   updatedAt: z.number().int(),
   uptimeSecs: z.number().int(),
@@ -336,20 +333,6 @@ export const PanelUpdateStatusSchema = z.object({
   state: z.string(),
 });
 export type PanelUpdateStatus = z.infer<typeof PanelUpdateStatusSchema>;
-
-export const ProbeResultUISchema = z.object({
-  cpuPct: z.number(),
-  error: z.string(),
-  latencyMs: z.number().int(),
-  memPct: z.number(),
-  panelVersion: z.string(),
-  status: z.string(),
-  uptimeSecs: z.number().int(),
-  xrayError: z.string(),
-  xrayState: z.string(),
-  xrayVersion: z.string(),
-});
-export type ProbeResultUI = z.infer<typeof ProbeResultUISchema>;
 
 export const RealityScanResultSchema = z.object({
   alpn: z.string(),

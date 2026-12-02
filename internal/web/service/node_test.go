@@ -3,8 +3,8 @@ package service
 import (
 	"testing"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 )
 
 func TestNormalizeBasePath(t *testing.T) {
@@ -29,43 +29,6 @@ func TestNormalizeBasePath(t *testing.T) {
 				t.Fatalf("normalizeBasePath(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
-	}
-}
-
-func TestHeartbeatPatch_ToUI_OnlineCopiesFields(t *testing.T) {
-	p := HeartbeatPatch{
-		Status:       "ignored-source",
-		LatencyMs:    42,
-		XrayVersion:  "1.8.4",
-		PanelVersion: "3.0.0",
-		CpuPct:       12.5,
-		MemPct:       33.3,
-		UptimeSecs:   12345,
-		LastError:    "",
-	}
-	ui := p.ToUI(true)
-	if ui.Status != "online" {
-		t.Fatalf("Status = %q, want online", ui.Status)
-	}
-	if ui.LatencyMs != 42 || ui.XrayVersion != "1.8.4" || ui.PanelVersion != "3.0.0" {
-		t.Fatalf("scalar copy mismatch: %+v", ui)
-	}
-	if ui.CpuPct != 12.5 || ui.MemPct != 33.3 || ui.UptimeSecs != 12345 {
-		t.Fatalf("metric copy mismatch: %+v", ui)
-	}
-	if ui.Error != "" {
-		t.Fatalf("Error = %q, want empty", ui.Error)
-	}
-}
-
-func TestHeartbeatPatch_ToUI_OfflinePreservesError(t *testing.T) {
-	p := HeartbeatPatch{LastError: "connection refused"}
-	ui := p.ToUI(false)
-	if ui.Status != "offline" {
-		t.Fatalf("Status = %q, want offline", ui.Status)
-	}
-	if ui.Error != "connection refused" {
-		t.Fatalf("Error = %q, want %q", ui.Error, "connection refused")
 	}
 }
 
@@ -164,56 +127,55 @@ func TestNodeService_NormalizeInboundSelection(t *testing.T) {
 	}
 }
 
-func TestFilterNodeSnapshot(t *testing.T) {
-	snapshot := func() *runtime.TrafficSnapshot {
-		return &runtime.TrafficSnapshot{Inbounds: []*model.Inbound{
-			{Tag: "alpha"},
-			{Tag: "beta"},
-			{Tag: "gamma"},
-		}}
+func TestEnsureInboundTagAllowed(t *testing.T) {
+	setupConflictDB(t)
+	db := database.GetDB()
+	svc := NodeService{}
+
+	selected := &model.Node{
+		Name: "ensure-sel", Address: "127.0.0.1", Port: 2096, ApiToken: "tok",
+		InboundSyncMode: "selected", InboundTags: []string{"a"},
+	}
+	if err := db.Create(selected).Error; err != nil {
+		t.Fatalf("create node: %v", err)
 	}
 
-	all := snapshot()
-	FilterNodeSnapshot(&model.Node{InboundSyncMode: "all"}, all)
-	if len(all.Inbounds) != 3 {
-		t.Fatalf("all mode kept %d inbounds, want 3", len(all.Inbounds))
+	if err := svc.EnsureInboundTagAllowed(selected.Id, "b"); err != nil {
+		t.Fatalf("EnsureInboundTagAllowed add: %v", err)
+	}
+	var got model.Node
+	if err := db.First(&got, selected.Id).Error; err != nil {
+		t.Fatalf("reload node: %v", err)
+	}
+	if len(got.InboundTags) != 2 || got.InboundTags[0] != "a" || got.InboundTags[1] != "b" {
+		t.Fatalf("InboundTags = %#v, want [a b]", got.InboundTags)
 	}
 
-	selected := snapshot()
-	FilterNodeSnapshot(&model.Node{
-		InboundSyncMode: "selected",
-		InboundTags:     []string{"beta"},
-	}, selected)
-	if len(selected.Inbounds) != 1 || selected.Inbounds[0].Tag != "beta" {
-		t.Fatalf("selected mode produced %#v, want only beta", selected.Inbounds)
+	if err := svc.EnsureInboundTagAllowed(selected.Id, "a"); err != nil {
+		t.Fatalf("EnsureInboundTagAllowed existing: %v", err)
+	}
+	if err := db.First(&got, selected.Id).Error; err != nil {
+		t.Fatalf("reload node: %v", err)
+	}
+	if len(got.InboundTags) != 2 {
+		t.Fatalf("existing tag must not duplicate, got %#v", got.InboundTags)
 	}
 
-	none := snapshot()
-	FilterNodeSnapshot(&model.Node{InboundSyncMode: "selected"}, none)
-	if len(none.Inbounds) != 0 {
-		t.Fatalf("empty selection kept %d inbounds, want 0", len(none.Inbounds))
+	all := &model.Node{
+		Name: "ensure-all", Address: "127.0.0.1", Port: 2097, ApiToken: "tok",
+		InboundSyncMode: "all",
 	}
-}
-
-func TestFilterNodeSnapshotMatchesPrefixedSelectedTag(t *testing.T) {
-	snap := &runtime.TrafficSnapshot{Inbounds: []*model.Inbound{
-		{Tag: "in-100-tcp"},
-		{Tag: "in-443-tcp"},
-	}}
-	FilterNodeSnapshot(&model.Node{
-		Id:              5,
-		InboundSyncMode: "selected",
-		InboundTags:     []string{"in-100-tcp", "n5-in-443-tcp"},
-	}, snap)
-
-	kept := make(map[string]bool, len(snap.Inbounds))
-	for _, ib := range snap.Inbounds {
-		kept[ib.Tag] = true
+	if err := db.Create(all).Error; err != nil {
+		t.Fatalf("create node: %v", err)
 	}
-	if !kept["in-443-tcp"] {
-		t.Fatalf("node-side tag in-443-tcp filtered out despite the prefixed central tag being selected; kept=%v", kept)
+	if err := svc.EnsureInboundTagAllowed(all.Id, "x"); err != nil {
+		t.Fatalf("EnsureInboundTagAllowed all-mode: %v", err)
 	}
-	if !kept["in-100-tcp"] {
-		t.Fatalf("bare selected tag in-100-tcp was dropped; kept=%v", kept)
+	var gotAll model.Node
+	if err := db.First(&gotAll, all.Id).Error; err != nil {
+		t.Fatalf("reload node: %v", err)
+	}
+	if len(gotAll.InboundTags) != 0 {
+		t.Fatalf("all-mode node must stay without tags, got %#v", gotAll.InboundTags)
 	}
 }

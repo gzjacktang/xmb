@@ -206,26 +206,16 @@ func (a *NodeController) getWebCert(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	node, err := a.nodeService.GetById(id)
-	if err != nil {
+	if _, err := a.nodeService.GetById(id); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	if node.IsAgent() {
-		certFile, _ := a.settingService.GetCertFile()
-		keyFile, _ := a.settingService.GetKeyFile()
-		jsonObj(c, &runtime.WebCertFiles{
-			WebCertFile: certFile,
-			WebKeyFile:  keyFile,
-		}, nil)
-		return
-	}
-	certs, err := a.nodeService.GetWebCertFiles(id)
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	jsonObj(c, certs, nil)
+	certFile, _ := a.settingService.GetCertFile()
+	keyFile, _ := a.settingService.GetKeyFile()
+	jsonObj(c, &runtime.WebCertFiles{
+		WebCertFile: certFile,
+		WebKeyFile:  keyFile,
+	}, nil)
 }
 
 func (a *NodeController) getXrayVersions(c *gin.Context) {

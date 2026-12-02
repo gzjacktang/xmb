@@ -64,3 +64,18 @@ func TestDecodeCertPinFormats(t *testing.T) {
 		})
 	}
 }
+
+func FuzzDecodeCertPin(f *testing.F) {
+	seed := sha256.Sum256([]byte("seed"))
+	f.Add(hex.EncodeToString(seed[:]))
+	f.Add(base64.StdEncoding.EncodeToString(seed[:]))
+	f.Add("sha256/" + base64.StdEncoding.EncodeToString(seed[:]))
+	f.Add("")
+	f.Add("not-a-pin")
+	f.Fuzz(func(t *testing.T, s string) {
+		got, err := DecodeCertPin(s)
+		if err != nil && got != ([32]byte{}) {
+			t.Fatalf("DecodeCertPin(%q): error %v but returned non-zero bytes %x", s, err, got)
+		}
+	})
+}

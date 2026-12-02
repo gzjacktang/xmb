@@ -140,7 +140,7 @@ jobs:
       - name: Fuzz critical parsers (smoke)
         run: |
           go test -run '^$' -fuzz 'FuzzParseLink$' -fuzztime=30s ./internal/util/link/
-          go test -run '^$' -fuzz 'FuzzDecodeCertPin$' -fuzztime=30s ./internal/web/runtime/
+          go test -run '^$' -fuzz 'FuzzDecodeCertPin$' -fuzztime=30s ./internal/agentproto/
 
   golangci:
     runs-on: ubuntu-latest

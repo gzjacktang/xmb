@@ -298,18 +298,6 @@ export const EXAMPLES: Record<string, unknown> = {
     "runId": "1735689600123456789",
     "state": "success"
   },
-  "ProbeResultUI": {
-    "cpuPct": 12.5,
-    "error": "",
-    "latencyMs": 42,
-    "memPct": 45.2,
-    "panelVersion": "v3.x.x",
-    "status": "online",
-    "uptimeSecs": 86400,
-    "xrayError": "",
-    "xrayState": "",
-    "xrayVersion": "25.10.31"
-  },
   "RealityScanResult": {
     "alpn": "h2",
     "certIssuer": "Google Trust Services",

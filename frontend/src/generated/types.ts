@@ -3,7 +3,6 @@ export type OnlineAPISupport = number;
 export type Protocol = string;
 export type addrFamily = number;
 export type settingLookup = unknown;
-export type staticEgressResolver = string;
 export type transportBits = number;
 
 export interface AgentNodeProvisionResult {
@@ -303,19 +302,6 @@ export interface PanelUpdateStatus {
   finishedAt: number;
   runId: string;
   state: string;
-}
-
-export interface ProbeResultUI {
-  cpuPct: number;
-  error: string;
-  latencyMs: number;
-  memPct: number;
-  panelVersion: string;
-  status: string;
-  uptimeSecs: number;
-  xrayError: string;
-  xrayState: string;
-  xrayVersion: string;
 }
 
 export interface RealityScanResult {

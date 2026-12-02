@@ -79,7 +79,6 @@ func run(root, outDir string) error {
 			StructAllow: setOf(
 				"AgentNodeProvisionResult",
 				"InboundOption",
-				"ProbeResultUI",
 				"RealityScanResult",
 			),
 		},

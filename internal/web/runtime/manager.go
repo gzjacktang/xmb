@@ -8,27 +8,20 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
-type NodeEgressResolver interface {
-	NodeEgressProxyURL(nodeID int) string
-}
-
 type Manager struct {
 	local Runtime
 
 	mu              sync.RWMutex
-	remotes         map[int]*Remote
 	agents          map[int]*AgentRuntime
 	overrides       map[int]Runtime
 	localOverride   Runtime
-	egressResolver  NodeEgressResolver
 	agentDispatcher AgentDispatcher
 }
 
 func NewManager(localDeps LocalDeps) *Manager {
 	return &Manager{
-		local:   NewLocal(localDeps),
-		remotes: make(map[int]*Remote),
-		agents:  make(map[int]*AgentRuntime),
+		local:  NewLocal(localDeps),
+		agents: make(map[int]*AgentRuntime),
 	}
 }
 
@@ -39,9 +32,6 @@ func (m *Manager) SetAgentDispatcher(d AgentDispatcher) {
 	clear(m.agents)
 }
 
-// SetRuntimeOverride makes RuntimeFor(nodeID) return rt instead of building a
-// real Remote. Test seam for exercising node-dispatch paths without a network
-// node; pass nil rt to clear.
 func (m *Manager) SetRuntimeOverride(nodeID int, rt Runtime) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -61,31 +51,18 @@ func (m *Manager) SetLocalRuntimeOverride(rt Runtime) {
 	m.localOverride = rt
 }
 
-func (m *Manager) SetNodeEgressResolver(r NodeEgressResolver) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.egressResolver = r
-}
-
-func (m *Manager) NodeEgressProxyURL(nodeID int) string {
+func (m *Manager) localRuntime() Runtime {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.egressResolver == nil {
-		return ""
+	if m.localOverride != nil {
+		return m.localOverride
 	}
-	return m.egressResolver.NodeEgressProxyURL(nodeID)
+	return m.local
 }
 
 func (m *Manager) RuntimeFor(nodeID *int) (Runtime, error) {
 	if nodeID == nil {
-		m.mu.RLock()
-		if m.localOverride != nil {
-			rt := m.localOverride
-			m.mu.RUnlock()
-			return rt, nil
-		}
-		m.mu.RUnlock()
-		return m.local, nil
+		return m.localRuntime(), nil
 	}
 	m.mu.RLock()
 	if rt, ok := m.overrides[*nodeID]; ok {
@@ -96,101 +73,34 @@ func (m *Manager) RuntimeFor(nodeID *int) (Runtime, error) {
 		m.mu.RUnlock()
 		return rt, nil
 	}
-	if rt, ok := m.remotes[*nodeID]; ok {
-		m.mu.RUnlock()
-		return rt, nil
-	}
 	m.mu.RUnlock()
+
+	n, err := loadNode(*nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if n.Mode == "local" {
+		return m.localRuntime(), nil
+	}
+	if !n.Enable {
+		return nil, errors.New("node " + n.Name + " is disabled")
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if rt, ok := m.agents[*nodeID]; ok {
 		return rt, nil
 	}
-	if rt, ok := m.remotes[*nodeID]; ok {
-		return rt, nil
-	}
-	n, err := loadNode(*nodeID)
-	if err != nil {
-		return nil, err
-	}
-	if !n.Enable {
-		return nil, errors.New("node " + n.Name + " is disabled")
-	}
-	if n.IsAgent() {
-		rt := NewAgentRuntime(n, m.agentDispatcher)
-		m.agents[*nodeID] = rt
-		return rt, nil
-	}
-	rt := NewRemote(n, m.egressResolver)
-	m.remotes[*nodeID] = rt
+	rt := NewAgentRuntime(n, m.agentDispatcher)
+	m.agents[*nodeID] = rt
 	return rt, nil
 }
 
 func (m *Manager) Local() Runtime { return m.local }
 
-func (m *Manager) RemoteFor(node *model.Node) (*Remote, error) {
-	if node == nil {
-		return nil, errors.New("node is nil")
-	}
-	m.mu.RLock()
-	if rt, ok := m.remotes[node.Id]; ok {
-		if sameRemoteIdentity(rt.node, node) {
-			m.mu.RUnlock()
-			return rt, nil
-		}
-		m.mu.RUnlock()
-	} else {
-		m.mu.RUnlock()
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if rt, ok := m.remotes[node.Id]; ok {
-		if sameRemoteIdentity(rt.node, node) {
-			return rt, nil
-		}
-	} else {
-		rt := NewRemote(cloneRemoteNode(node), m.egressResolver)
-		m.remotes[node.Id] = rt
-		return rt, nil
-	}
-	rt := NewRemote(cloneRemoteNode(node), m.egressResolver)
-	m.remotes[node.Id] = rt
-	return rt, nil
-}
-
-func cloneRemoteNode(n *model.Node) *model.Node {
-	if n == nil {
-		return nil
-	}
-	clone := *n
-	if n.InboundTags != nil {
-		clone.InboundTags = append([]string(nil), n.InboundTags...)
-	}
-	return &clone
-}
-
-func sameRemoteIdentity(a, b *model.Node) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Id == b.Id &&
-		a.Scheme == b.Scheme &&
-		a.Address == b.Address &&
-		a.Port == b.Port &&
-		a.BasePath == b.BasePath &&
-		a.ApiToken == b.ApiToken &&
-		a.AllowPrivateAddress == b.AllowPrivateAddress &&
-		a.TlsVerifyMode == b.TlsVerifyMode &&
-		a.PinnedCertSha256 == b.PinnedCertSha256 &&
-		a.OutboundTag == b.OutboundTag
-}
-
 func (m *Manager) InvalidateNode(nodeID int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.remotes, nodeID)
 	delete(m.agents, nodeID)
 }
 
