@@ -36,7 +36,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh
 **安装 / 升级到指定版本：**
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh) v3.6.6
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh) v1.0.0
 ```
 
 **安装 / 升级滚动开发版（`dev-latest`，逐提交测试构建，不推荐日常使用）：**
@@ -106,7 +106,14 @@ XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjac
 
 升级包含一次旧会话密钥轮换，已有账号和密码不变，但需要重新登录。Freedom、DNS、WireGuard/WARP、XDNS 旧配置会按当前内核语义迁移。数据库迁移失败时更新会中止并保持服务停止，不会自动回滚数据库；请保留升级前备份。
 
-### 近期更新与选择性升级（至 `v3.6.6`）
+### XMB `v1.0.0` 集群能力
+
+- **单主控 + 轻量 `xmb-agent` 反向隧道**：被控节点仅部署静态单二进制 `xmb-agent`（独立目录 `/usr/local/xmb-agent`、`/etc/xmb-agent` 与 `xmb-agent.service`），通过主控现有 HTTPS 端口发起反向 WSS 长连接（支持可选主控证书 SHA-256 指纹固定），被控端零监听管理端口，断网期间本地 Xray 自治运行。
+- **跨机共享客户端与两阶段流量收据**：同一客户端可同时挂载到主控与任意多台远程节点的入站；Agent 按 `(nodeGuid, sampleUuid)` 两阶段幂等上报流量确认，跨节点合并计算配额与到期时间，超额/到期时并发摘除在线会话并对离线节点标记重连自动收敛。
+- **跨节点全局 `limitIp` 执法与远程内核升级**：主控聚合全集群实时在线 IP，超出客户端 `limitIp` 时精准向对应节点下发应用层踢下线与活跃 TCP 连接切断（无需节点安装 `fail2ban`）；节点管理页支持远程一键校验并切换节点 Xray-core 版本。
+- **极简 Base64 订阅**：复用主控 HTTPS 端口挂载只读 `GET /<subPath>/:subId`（默认 `/s/:subId`），输出跨节点 Base64 URI 列表并附带 `Subscription-Userinfo` 流量/到期响应头。
+
+### 基线更新记录（源自 `3x-ui-lite` `v3.6.6`）
 
 - 选择性同步上游 `v3.12.0` 核心修复：Xray 启动与面板监听端口冲突预检、热更新中断自动回退重启、域名大小写与尾点归一化、不可信 Proxy Protocol 来源防误封与 Fail2Ban `3x-ipl` jail 自检回退、流量采样收据幂等防丢数与大入站保存加速、移除/到期客户端残留会话清理、WireGuard 密钥保留、mKCP 低 MTU（`>=21`）及 XHTTP 独立下载端点（`downloadSettings`）。
 - 升级脚本在依赖齐全时跳过软件源刷新，fail2ban 配置未变时不再重启，降低升级时的 CPU 冲高。
@@ -119,7 +126,7 @@ XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjac
 - 发布仅保留 Linux amd64，安装与升级严格核对 `.sha256`；支持自动保留手动切换/替换的 Xray 内核（含 `XUI_KEEP_XRAY=1` / `XUI_FORCE_BUNDLED_XRAY=1` 开关），所有面板更新入口继续使用本仓库。
 - 新增 UFW 防火墙管控页：实时放行/删除端口、启停防火墙，并保护 SSH 与面板端口。
 
-未恢复系统监控、节点、主机、分组、订阅、通知服务或额外语言。普通 `geoip.dat` / `geosite.dat` 继续随构建更新，不下载 IR/RU 数据库。
+界面仅保留中英双语，未恢复臃肿的独立订阅端口/模板引擎、主机/分组管理或通知服务。普通 `geoip.dat` / `geosite.dat` 继续随构建更新，不下载 IR/RU 数据库。
 
 详细范围、验证记录和升级注意事项见 [升级记录](UPGRADE_PROGRESS.md)。
 
