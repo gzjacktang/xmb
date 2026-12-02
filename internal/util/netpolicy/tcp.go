@@ -15,9 +15,6 @@ func ListenTCP(ctx context.Context, address string) (net.Listener, error) {
 	return lc.Listen(ctx, "tcp", address)
 }
 
-// ChildEnvironment disables implicit MPTCP in separately built Go children
-// (Xray and mtg). Keep unrelated GODEBUG options and all other environment entries.
-// An explicit SetMultipathTCP(true) in a child still overrides this default.
 func ChildEnvironment(env []string) []string {
 	result := make([]string, 0, len(env)+1)
 	var options []string

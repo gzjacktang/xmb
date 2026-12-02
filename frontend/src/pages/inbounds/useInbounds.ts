@@ -49,7 +49,6 @@ const TRACKED_PROTOCOLS: readonly string[] = [
   Protocols.SHADOWSOCKS,
   Protocols.HYSTERIA,
   Protocols.WIREGUARD,
-  Protocols.MTPROTO,
 ];
 
 async function fetchSlimInbounds(): Promise<unknown[]> {

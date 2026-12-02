@@ -266,7 +266,6 @@ export interface InboundOption {
   enable: boolean;
   id: number;
   listen?: string;
-  mtprotoDomain?: string;
   nodeAddress?: string;
   nodeId?: number | null;
   port: number;

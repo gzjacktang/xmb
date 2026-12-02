@@ -54,7 +54,6 @@ export const InboundOptionSchema = z.object({
   wgPublicKey: z.string().optional(),
   wgMtu: z.number().optional(),
   wgDns: z.string().optional(),
-  mtprotoDomain: z.string().optional(),
   nodeId: z.number().nullable().optional(),
   nodeAddress: z.string().optional(),
   listen: z.string().optional(),

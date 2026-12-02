@@ -35,9 +35,6 @@ type wgCoreReAddProbe struct {
 }
 
 func (p *wgCoreReAddProbe) AddUser(_ context.Context, ib *model.Inbound, user map[string]any) error {
-	if ib.Protocol == model.MTProto {
-		return nil
-	}
 	var core command.HandlerServiceClient = wgAcceptingHandler{}
 	err := (&xray.XrayAPI{HandlerServiceClient: &core}).AddUser(string(ib.Protocol), ib.Tag, user)
 	p.mu.Lock()

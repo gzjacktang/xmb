@@ -262,7 +262,6 @@ export const EXAMPLES: Record<string, unknown> = {
     "enable": true,
     "id": 1,
     "listen": "",
-    "mtprotoDomain": "",
     "nodeAddress": "",
     "nodeId": null,
     "port": 443,

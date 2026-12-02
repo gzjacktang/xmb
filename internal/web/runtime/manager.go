@@ -55,9 +55,6 @@ func (m *Manager) SetRuntimeOverride(nodeID int, rt Runtime) {
 	m.overrides[nodeID] = rt
 }
 
-// SetLocalRuntimeOverride makes RuntimeFor(nil) return rt instead of the real
-// local runtime. Test seam for exercising the local dispatch path (MTProto
-// sidecar, local Xray) without a running child process; pass nil rt to clear.
 func (m *Manager) SetLocalRuntimeOverride(rt Runtime) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

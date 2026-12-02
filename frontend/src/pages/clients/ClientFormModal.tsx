@@ -25,7 +25,6 @@ import { FormProvider, useForm, useWatch, useFieldArray } from 'react-hook-form'
 
 import { HttpUtil, RandomUtil, Wireguard } from '@/utils';
 import { formatInboundLabel } from '@/lib/inbounds/label';
-import { generateMtprotoSecret } from '@/lib/xray/inbound-defaults';
 import { normalizeClientIps, type ClientIpInfo } from '@/lib/clients/ip-log';
 import { DateTimePicker, SelectAllClearButtons } from '@/components/form';
 import { FormField } from '@/components/form/rhf';
@@ -38,7 +37,7 @@ const FLOW_OPTIONS = Object.values(TLS_FLOW_CONTROL);
 const VMESS_SECURITY_OPTIONS = ['auto', 'aes-128-gcm', 'chacha20-poly1305'] as const;
 
 const MULTI_CLIENT_PROTOCOLS = new Set([
-  'shadowsocks', 'vless', 'vmess', 'trojan', 'hysteria', 'wireguard', 'mtproto',
+  'shadowsocks', 'vless', 'vmess', 'trojan', 'hysteria', 'wireguard',
 ]);
 
 const CLIENT_FORM_MODAL_Z_INDEX = 1000;
@@ -175,7 +174,6 @@ export default function ClientFormModal({
   const enable = useWatch({ control: methods.control, name: 'enable' });
   const flow = useWatch({ control: methods.control, name: 'flow' });
   const reverseTag = useWatch({ control: methods.control, name: 'reverseTag' });
-  const secret = useWatch({ control: methods.control, name: 'secret' });
   const email = useWatch({ control: methods.control, name: 'email' });
   const subId = useWatch({ control: methods.control, name: 'subId' });
   const uuid = useWatch({ control: methods.control, name: 'uuid' });
@@ -295,22 +293,6 @@ export default function ClientFormModal({
     return ids;
   }, [inbounds]);
 
-  const mtprotoIds = useMemo(() => {
-    const ids = new Set<number>();
-    for (const row of inbounds || []) {
-      if (row && row.protocol === 'mtproto') ids.add(row.id);
-    }
-    return ids;
-  }, [inbounds]);
-
-  const mtprotoDomain = useMemo(() => {
-    for (const id of inboundIds || []) {
-      const ib = (inbounds || []).find((row) => row.id === id);
-      if (ib?.protocol === 'mtproto' && ib.mtprotoDomain) return ib.mtprotoDomain;
-    }
-    return 'www.cloudflare.com';
-  }, [inboundIds, inbounds]);
-
   const ss2022Method = useMemo(() => {
     for (const id of inboundIds || []) {
       const ib = (inbounds || []).find((row) => row.id === id);
@@ -346,19 +328,10 @@ export default function ClientFormModal({
     [inboundIds, wireguardIds],
   );
 
-  const showMtproto = useMemo(
-    () => (inboundIds || []).some((id) => mtprotoIds.has(id)),
-    [inboundIds, mtprotoIds],
-  );
-
   function regenerateWireguardKeys() {
     const kp = Wireguard.generateKeypair();
     methods.setValue('wgPrivateKey', kp.privateKey);
     methods.setValue('wgPublicKey', kp.publicKey);
-  }
-
-  function regenerateMtprotoSecret() {
-    methods.setValue('secret', generateMtprotoSecret(mtprotoDomain));
   }
 
   useEffect(() => {
@@ -380,12 +353,6 @@ export default function ClientFormModal({
       methods.setValue('password', RandomUtil.randomShadowsocksPassword(ss2022Method));
     }
   }, [ss2022Method, methods]);
-
-  useEffect(() => {
-    if (showMtproto && !secret) {
-      methods.setValue('secret', generateMtprotoSecret(mtprotoDomain));
-    }
-  }, [showMtproto, secret, mtprotoDomain, methods]);
 
   const inboundOptions = useMemo(
     () => (inbounds || [])
@@ -517,16 +484,6 @@ export default function ClientFormModal({
       if (allowedIPs.length > 0) {
         clientPayload.allowedIPs = allowedIPs;
       }
-    }
-
-    if (showMtproto) {
-      const adTag = values.adTag.trim();
-      if (adTag !== '' && !/^[0-9a-fA-F]{32}$/.test(adTag)) {
-        messageApi.error(t('pages.inbounds.form.mtgAdTagInvalid'));
-        return;
-      }
-      clientPayload.secret = values.secret;
-      clientPayload.adTag = adTag;
     }
 
     const externalLinks: ExternalLinkInput[] = values.externalLinks
@@ -832,26 +789,6 @@ export default function ClientFormModal({
                             extra={t('pages.clients.wireguardAllowedIPsHint')}
                           >
                             <Input placeholder="10.0.0.2/32" />
-                          </FormField>
-                        </>
-                      )}
-                      {showMtproto && (
-                        <>
-                          <Form.Item label={t('pages.clients.mtprotoSecret')} extra={t('pages.clients.mtprotoSecretHint')}>
-                            <Space.Compact style={{ display: 'flex' }}>
-                              <Input value={secret} style={{ flex: 1 }} onChange={(e) => methods.setValue('secret', e.target.value)} />
-                              <Button aria-label={t('regenerate')} icon={<ReloadOutlined />} onClick={regenerateMtprotoSecret} />
-                            </Space.Compact>
-                          </Form.Item>
-                          <FormField
-                            name="adTag"
-                            label={t('pages.clients.mtprotoAdTag')}
-                            extra={t('pages.clients.mtprotoAdTagHint')}
-                          >
-                            <Input
-                              allowClear
-                              placeholder="0123456789abcdef0123456789abcdef"
-                            />
                           </FormField>
                         </>
                       )}

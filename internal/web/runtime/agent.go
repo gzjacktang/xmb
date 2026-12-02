@@ -133,9 +133,6 @@ func buildAgentUserMap(c model.Client) map[string]any {
 }
 
 func (a *AgentRuntime) AddInbound(ctx context.Context, ib *model.Inbound) error {
-	if ib.Protocol == model.MTProto {
-		return errors.New("mtproto is not supported on xmb-agent nodes")
-	}
 	req := agentproto.InboundMutationRequest{
 		Inbound: buildAgentInboundConfig(ib),
 	}
@@ -147,9 +144,6 @@ func (a *AgentRuntime) DelInbound(ctx context.Context, ib *model.Inbound) error 
 }
 
 func (a *AgentRuntime) UpdateInbound(ctx context.Context, oldIb, newIb *model.Inbound) error {
-	if newIb.Protocol == model.MTProto {
-		return errors.New("mtproto is not supported on xmb-agent nodes")
-	}
 	req := agentproto.UpdateInboundRequest{
 		OldTag: oldIb.Tag,
 		Enable: newIb.Enable,

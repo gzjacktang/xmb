@@ -704,9 +704,6 @@ func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
 	builtInbounds := make([]xray.InboundConfig, 0, len(inbounds))
 
 	for _, inbound := range inbounds {
-		if inbound.Protocol == model.MTProto {
-			continue
-		}
 		clone := *inbound
 		if err := normalizeVlessFallbacks(&clone); err != nil {
 			return nil, err

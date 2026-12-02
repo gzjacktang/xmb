@@ -18,7 +18,6 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
-	"github.com/mhsanaei/3x-ui/v3/internal/mtproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netpolicy"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/sys"
@@ -307,7 +306,6 @@ const (
 	cadenceAgentSync    = "@every 3s"
 	cadenceXrayRestart  = "@every 30s"
 	cadenceXrayTraffic  = "@every 5s"
-	cadenceMtproto      = "@every 10s"
 	cadenceClientIPScan = "@every 10s"
 	cadenceXrayLogPrune = "@every 10m"
 )
@@ -337,12 +335,6 @@ func (s *Server) startTask(restartXray bool) {
 		_, _ = s.cron.AddJob(cadenceXrayTraffic, xrayTrafficJob)
 	}()
 
-	// Reconcile mtproto (mtg) sidecars and scrape their traffic
-	mtJob := job.NewMtprotoJob()
-	_, _ = s.cron.AddJob(cadenceMtproto, mtJob)
-	go mtJob.Run()
-
-	// check client ips from log file every 10 sec
 	_, _ = s.cron.AddJob(cadenceClientIPScan, job.NewCheckClientIpJob())
 
 	// check client ips from log file every day
@@ -536,7 +528,6 @@ func (s *Server) stop(stopXray bool) error {
 	s.cancel()
 	if stopXray {
 		_ = s.xrayService.StopXray()
-		mtproto.GetManager().StopAll()
 	}
 	if s.cron != nil {
 		s.cron.Stop()

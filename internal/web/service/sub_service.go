@@ -349,8 +349,6 @@ func buildSingleProtocolSubLink(
 		return buildShadowsocksSubLink(settings, stream, client, address, port, forceTLS, remark, ep)
 	case model.Hysteria:
 		return buildHysteriaSubLink(settings, stream, client, address, port, remark, ep)
-	case model.MTProto:
-		return buildMtprotoSubLink(client, address, port)
 	default:
 		return ""
 	}
@@ -787,17 +785,6 @@ func buildWireguardSubLink(settings map[string]any, client model.Client, address
 		params.Set("mtu", strconv.Itoa(mtu))
 	}
 	return buildProxyURI("wireguard", url.PathEscape(client.PrivateKey), address, port, params, remark)
-}
-
-func buildMtprotoSubLink(client model.Client, address string, port int) string {
-	if client.Secret == "" {
-		return ""
-	}
-	q := url.Values{}
-	q.Set("server", address)
-	q.Set("port", strconv.Itoa(port))
-	q.Set("secret", client.Secret)
-	return "tg://proxy?" + q.Encode()
 }
 
 func buildProxyURI(scheme, userinfo, address string, port int, params url.Values, remark string) string {

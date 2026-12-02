@@ -45,6 +45,15 @@ func seedQuotaInbound(t *testing.T, tag string, port int, total, up int64, expir
 	return ib
 }
 
+func loadInboundByTag(t *testing.T, tag string) *model.Inbound {
+	t.Helper()
+	var ib model.Inbound
+	if err := database.GetDB().Where("tag = ?", tag).First(&ib).Error; err != nil {
+		t.Fatalf("load inbound %s: %v", tag, err)
+	}
+	return &ib
+}
+
 // A cap switches an inbound off and out of the core; zeroing the counters lifts
 // the cap, so the inbound must come back or every client on it stays down.
 func TestResetAllTrafficsRestoresQuotaDisabledInbound(t *testing.T) {

@@ -60,7 +60,6 @@ import {
   HttpFields,
   HysteriaFields,
   MixedFields,
-  MtprotoFields,
   ShadowsocksFields,
   TunFields,
   TunnelFields,
@@ -685,8 +684,6 @@ export default function InboundFormModal({
       {protocol === Protocols.HTTP && <HttpFields />}
       {protocol === Protocols.MIXED && <MixedFields mixedUdpOn={mixedUdpOn} />}
 
-      {protocol === Protocols.MTPROTO && <MtprotoFields />}
-
       {protocol === Protocols.SHADOWSOCKS && <ShadowsocksFields isSSWith2022={isSSWith2022} />}
 
       {(isFallbackHost || fallbacks.length > 0) && fallbacksCard}
@@ -990,7 +987,6 @@ export default function InboundFormModal({
                 Protocols.TUNNEL,
                 Protocols.TUN,
                 Protocols.WIREGUARD,
-                Protocols.MTPROTO,
               ] as string[]).includes(protocol) || isFallbackHost || fallbacks.length > 0
                 ? [{ key: 'protocol', label: t('pages.inbounds.protocol'), children: protocolTab, forceRender: true }]
                 : []),

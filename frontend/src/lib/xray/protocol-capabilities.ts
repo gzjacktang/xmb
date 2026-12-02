@@ -68,10 +68,8 @@ export function canEnableStream(values: { protocol: string }): boolean {
   return STREAM_PROTOCOLS.includes(values.protocol);
 }
 
-// mtproto is served by an external mtg process, not Xray, so the Xray sniffing
-// block does not apply to it. Every other inbound supports sniffing.
-export function canEnableSniffing(values: { protocol: string }): boolean {
-  return values.protocol !== 'mtproto';
+export function canEnableSniffing(_values: { protocol: string }): boolean {
+  return true;
 }
 
 // Vision seed applies only when XTLS Vision (TCP/TLS) flow is selected

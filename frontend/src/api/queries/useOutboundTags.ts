@@ -17,8 +17,6 @@ export function useOutboundTags(opts?: { excludeBlackhole?: boolean }) {
         if (excludeBlackhole && ob.protocol === 'blackhole') continue;
         tags.add(ob.tag);
       }
-      // Balancers are valid routing targets too — injectMtprotoEgress emits a
-      // balancerTag rule when the chosen tag names a balancer.
       const balancers = (data?.xraySetting?.routing as { balancers?: Array<{ tag?: string }> } | undefined)?.balancers;
       for (const b of balancers ?? []) {
         if (b?.tag) tags.add(b.tag);

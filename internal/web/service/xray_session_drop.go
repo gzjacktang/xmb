@@ -14,7 +14,7 @@ func removalLeavesXraySessions(inbound *model.Inbound) bool {
 		return false
 	}
 	switch inbound.Protocol {
-	case model.WireGuard, model.MTProto:
+	case model.WireGuard:
 		return false
 	default:
 		return true
