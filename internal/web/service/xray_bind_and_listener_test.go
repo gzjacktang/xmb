@@ -134,7 +134,7 @@ func TestUnbindableSockets(t *testing.T) {
 		{name: "same socket already served by running core", running: vlessOnTCP, wanted: vlessOnTCP},
 		{name: "tcp inbound on port held only for udp", wanted: inbound("tcp-beside-udp", "0.0.0.0", udpPort, "vless", rawTCPStream)},
 		{
-			name: "udp inbound on held udp port", wanted: inbound("held-udp", "0.0.0.0", udpPort, "wireguard", `{}`),
+			name: "udp inbound on held udp port", wanted: inbound("held-udp", "0.0.0.0", udpPort, "hysteria", `{}`),
 			want: `inbound "held-udp" cannot bind *:` + strconv.Itoa(udpPort) + ` (udp): another process holds it`,
 		},
 		{name: "IPv6-only inbound beside IPv4 holder", wanted: inbound("v6-only", "::", tcp4Port, "vless", `{"network":"tcp","sockopt":{"v6only":true}}`)},

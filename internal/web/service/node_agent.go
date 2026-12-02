@@ -725,7 +725,6 @@ func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
 		}
 
 		var finalClients []any
-		var wgPeers []any
 		for i := range dbClients {
 			c := dbClients[i]
 			if en, exists := enableMap[c.Email]; exists && !en {
@@ -772,27 +771,14 @@ func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
 				if c.Auth != "" {
 					entry["auth"] = c.Auth
 				}
-			case model.WireGuard:
-				wgPeers = append(wgPeers, model.WireguardPeerFromClient(c))
-				continue
 			}
 			finalClients = append(finalClients, entry)
 		}
 
-		mutated := false
-		if clone.Protocol == model.WireGuard {
-			delete(settings, "clients")
-			if wgPeers == nil {
-				wgPeers = []any{}
-			}
-			settings["peers"] = wgPeers
-			mutated = true
-		} else {
-			_, hadClients := settings["clients"]
-			mutated = hadClients || len(finalClients) > 0
-			if mutated {
-				settings["clients"] = finalClients
-			}
+		_, hadClients := settings["clients"]
+		mutated := hadClients || len(finalClients) > 0
+		if mutated {
+			settings["clients"] = finalClients
 		}
 
 		if clone.Protocol == model.Shadowsocks && xray.LockShadowsocks2022(settings) {

@@ -176,7 +176,6 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		}
 
 		var finalClients []any
-		var wgPeers []any
 		excludedBefore := excludedClients
 		for i := range dbClients {
 			c := dbClients[i]
@@ -225,9 +224,6 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 				if c.Auth != "" {
 					entry["auth"] = c.Auth
 				}
-			case model.WireGuard:
-				wgPeers = append(wgPeers, model.WireguardPeerFromClient(c))
-				continue
 			}
 			finalClients = append(finalClients, entry)
 		}
@@ -235,20 +231,10 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 			excludedInbounds++
 		}
 
-		var mutated bool
-		if inbound.Protocol == model.WireGuard {
-			delete(settings, "clients")
-			if wgPeers == nil {
-				wgPeers = []any{}
-			}
-			settings["peers"] = wgPeers
-			mutated = true
-		} else {
-			_, hadClients := settings["clients"]
-			mutated = hadClients || len(finalClients) > 0
-			if mutated {
-				settings["clients"] = finalClients
-			}
+		_, hadClients := settings["clients"]
+		mutated := hadClients || len(finalClients) > 0
+		if mutated {
+			settings["clients"] = finalClients
 		}
 
 		if inbound.Protocol == model.Shadowsocks && xray.LockShadowsocks2022(settings) {

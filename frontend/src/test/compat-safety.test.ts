@@ -1,30 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { genWireguardConfig, wireguardConfigFromLink } from '@/lib/xray/inbound-link';
-import { buildWireguardClientConfig } from '@/pages/clients/wireguardConfig';
-import { WireguardInboundSettingsSchema } from '@/schemas/protocols/inbound/wireguard';
 import { upgradeLegacyXdnsSettings } from '@/lib/xray/xdns-mask';
 import { formValuesToWirePayload, rawOutboundToFormValues } from '@/lib/xray/outbound-form-adapter';
-import type { ClientRecord, InboundOption } from '@/hooks/useClients';
 
 const secretKey = 'yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=';
 const publicKey = 'xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=';
-
-describe('WireGuard config line safety', () => {
-  it.each(['\nPostUp = unsafe', '\rPostDown = unsafe', '\u0000', '\u007f'])(
-    'refuses a control character in every export path: %s', (injected) => {
-      const settings = WireguardInboundSettingsSchema.parse({ secretKey, dns: `1.1.1.1${injected}`,
-        peers: [{ publicKey, privateKey: secretKey, allowedIPs: ['10.0.0.2/32'] }] });
-      expect(genWireguardConfig({ settings, address: 'vpn.example.com', port: 51820, peerIndex: 0 })).toBe('');
-      const client = { email: 'peer', privateKey: secretKey, allowedIPs: '10.0.0.2/32', comment: injected } as ClientRecord;
-      const inbound = { id: 1, port: 51820, protocol: 'wireguard', wgPublicKey: publicKey } as InboundOption;
-      expect(buildWireguardClientConfig(client, inbound, 'vpn.example.com')).toBe('');
-      const link = new URL(`wireguard://${encodeURIComponent(secretKey)}@vpn.example.com:51820`);
-      link.searchParams.set('publickey', publicKey);
-      link.searchParams.set('address', `10.0.0.2/32${injected}`);
-      expect(wireguardConfigFromLink(link.toString())).toBe('');
-    },
-  );
-});
 
 describe('XDNS core compatibility', () => {
   it('upgrades old strings to current names/addrs lists and retains the old EDNS0 size', () => {

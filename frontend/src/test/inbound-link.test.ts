@@ -9,14 +9,11 @@ import {
   applyVlessRoute,
   genVlessLink,
   genVmessLink,
-  genWireguardConfig,
-  genWireguardLink,
   preferPublicHost,
   resolveAddr,
 } from '@/lib/xray/inbound-link';
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
 import { InboundSchema } from '@/schemas/api/inbound';
-import type { WireguardInboundSettings } from '@/schemas/protocols/inbound/wireguard';
 
 // Snapshot baseline for the share-link generators. Snapshots were locked
 // at the close of the legacy class migration — at that point each
@@ -300,38 +297,6 @@ describe('genHysteriaLink', () => {
   });
 });
 
-describe('genWireguardLink + genWireguardConfig', () => {
-  const fixtures = fixturesForProtocol('wireguard');
-  expect(fixtures.length, 'need at least one wireguard full-inbound fixture').toBeGreaterThan(0);
-
-  for (const [name, raw] of fixtures) {
-    it(`${name}: byte-stable`, () => {
-      const typed = InboundSchema.parse(raw);
-      if (typed.protocol !== 'wireguard') throw new Error('not a wireguard fixture');
-      // InboundSchema is an intersection of two DUs, so TS can't auto-narrow
-      // `settings` from `protocol`. The runtime guard above is the real
-      // check; this cast just helps the type checker.
-      const settings = typed.settings as WireguardInboundSettings;
-
-      const link = genWireguardLink({
-        settings,
-        address: 'wg.example.test',
-        port: typed.port,
-        remark: 'wg-peer-1',
-        peerIndex: 0,
-      });
-      const config = genWireguardConfig({
-        settings,
-        address: 'wg.example.test',
-        port: typed.port,
-        remark: 'wg-peer-1',
-        peerIndex: 0,
-      });
-      expect({ link, config }).toMatchSnapshot();
-    });
-  }
-});
-
 describe('resolveAddr precedence', () => {
   const baseInbound = {
     listen: '',
@@ -564,21 +529,6 @@ describe('IPv6 bracket wrapping in share-link authority', () => {
       address: '2001:db8::1',
       port: 443,
       clientAuth,
-    });
-    expect(new URL(link).host).toBe('[2001:db8::1]:443');
-  });
-
-  it('genWireguardLink brackets a bare IPv6 address', () => {
-    const [, raw] = fixturesForProtocol('wireguard')[0];
-    const typed = InboundSchema.parse(raw);
-    if (typed.protocol !== 'wireguard') throw new Error('not a wireguard fixture');
-    const settings = typed.settings as WireguardInboundSettings;
-
-    const link = genWireguardLink({
-      settings,
-      address: '2001:db8::1',
-      port: 443,
-      peerIndex: 0,
     });
     expect(new URL(link).host).toBe('[2001:db8::1]:443');
   });

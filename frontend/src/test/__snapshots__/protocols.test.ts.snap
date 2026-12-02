@@ -177,24 +177,3 @@ exports[`InboundSettingsSchema fixtures > parses vmess-basic byte-stably 1`] = `
 }
 `;
 
-exports[`InboundSettingsSchema fixtures > parses wireguard-basic byte-stably 1`] = `
-{
-  "protocol": "wireguard",
-  "settings": {
-    "clients": [],
-    "mtu": 1420,
-    "noKernelTun": false,
-    "peers": [
-      {
-        "allowedIPs": [
-          "10.0.0.2/32",
-        ],
-        "keepAlive": 25,
-        "privateKey": "iJ2cBkrSGqRwIfYIDIxk7hr5RXfdR93MfJUL7yqkkH8=",
-        "publicKey": "DGSYIcEKAUkA7HhzGSjxLZuV67BR3LeyU0BMLJzNVHQ=",
-      },
-    ],
-    "secretKey": "QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0=",
-  },
-}
-`;

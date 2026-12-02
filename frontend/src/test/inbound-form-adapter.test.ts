@@ -120,23 +120,7 @@ describe('rawInboundToFormValues', () => {
   });
 });
 
-// Regression: wireguard (UDP-only) and tunnel (dokodemo-door) have no
-// user-selectable transport, so the modal submits streamSettings WITHOUT a
-// `network` key — just `security`, plus `sockopt` for tunnel's TProxy. The
-// network schema must accept that transportless shape; before the transportless
-// union branch landed it failed with "Invalid discriminator value. Expected
-// 'tcp' | ..." and blocked every wireguard/tunnel save.
-describe('transportless streamSettings (wireguard / tunnel)', () => {
-  it('accepts wireguard with a network-less streamSettings', () => {
-    const result = InboundFormSchema.safeParse({
-      port: 51820,
-      protocol: 'wireguard',
-      settings: { secretKey: 'cE9mYWtlLXNlY3JldC1rZXktZm9yLXVuaXQtdGVzdA==', peers: [] },
-      streamSettings: { security: 'none' },
-    });
-    expect(result.success).toBe(true);
-  });
-
+describe('transportless streamSettings (tunnel)', () => {
   it('accepts tunnel with sockopt.tproxy and no network', () => {
     const result = InboundFormSchema.safeParse({
       port: 12345,

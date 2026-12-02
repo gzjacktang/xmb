@@ -1,12 +1,8 @@
-import { Base64, Wireguard } from '@/utils';
+import { Base64 } from '@/utils';
 
 import type { Inbound } from '@/schemas/api/inbound';
 import type { VlessClient } from '@/schemas/protocols/inbound/vless';
 import type { VmessSecurity } from '@/schemas/protocols/shared/vmess';
-import type {
-  WireguardInboundPeer,
-  WireguardInboundSettings,
-} from '@/schemas/protocols/inbound/wireguard';
 import type { ExternalProxyEntry } from '@/schemas/protocols/stream/external-proxy';
 import type { FinalMaskStreamSettings } from '@/schemas/protocols/stream/finalmask';
 import type { XHttpStreamSettings } from '@/schemas/protocols/stream/xhttp';
@@ -784,138 +780,6 @@ export function genHysteriaLink(input: GenHysteriaLinkInput): string {
   return url.toString();
 }
 
-export interface GenWireguardLinkInput {
-  settings: WireguardInboundSettings;
-  address: string;
-  port: number;
-  remark?: string;
-  peerIndex: number;
-}
-
-// Wireguard share link: wireguard://<peerPrivKey>@<host>:<port>
-//   ?publickey=<serverPub>&address=<peerAllowedIP>&mtu=<mtu>#<remark>
-// pubKey is derived from the server's secretKey via Wireguard.generateKeypair
-// at call time (Zod's schema stores secretKey only — pubKey isn't on the
-// wire). Returns '' when the peer index is out of bounds.
-export function genWireguardLink(input: GenWireguardLinkInput): string {
-  const { settings, address, port, remark = '', peerIndex } = input;
-  const peer = settings.peers[peerIndex];
-  if (!peer) return '';
-
-  const url = new URL(`wireguard://${formatUrlHost(address)}:${port}`);
-  url.username = peer.privateKey ?? '';
-
-  const pubKey = settings.secretKey.length > 0
-    ? Wireguard.generateKeypair(settings.secretKey).publicKey
-    : '';
-  if (pubKey.length > 0) url.searchParams.set('publickey', pubKey);
-  if (peer.allowedIPs.length > 0 && peer.allowedIPs[0]) {
-    url.searchParams.set('address', peer.allowedIPs[0]);
-  }
-  if (typeof settings.mtu === 'number' && settings.mtu > 0) {
-    url.searchParams.set('mtu', String(settings.mtu));
-  }
-
-  url.hash = encodeURIComponent(remark);
-  return url.toString();
-}
-
-// Plain-text WireGuard client config (.conf format). Mirrors the legacy
-// getWireguardTxt — same DNS defaults (1.1.1.1, 1.0.0.1), MTU optional,
-// presharedKey + keepAlive only emitted when present on the peer. The
-// final newline structure follows the legacy: no newline after Endpoint,
-// optional preSharedKey appended with leading \n, keepAlive appended
-// with leading \n AND trailing \n.
-export function genWireguardConfig(input: GenWireguardLinkInput): string {
-  const { settings, address, port, remark = '', peerIndex } = input;
-  const peer = settings.peers[peerIndex];
-  if (!peer) return '';
-
-  const pubKey =
-    settings.secretKey.length > 0 ? Wireguard.generateKeypair(settings.secretKey).publicKey : '';
-
-  const lines = [
-    '[Interface]',
-    `PrivateKey = ${peer.privateKey ?? ''}`,
-    `Address = ${peer.allowedIPs.join(', ')}`,
-    `DNS = ${settings.dns || '1.1.1.1, 1.0.0.1'}`,
-  ];
-  if (typeof settings.mtu === 'number' && settings.mtu > 0) {
-    lines.push(`MTU = ${settings.mtu}`);
-  }
-  lines.push('', `# ${remark}`, '[Peer]', `PublicKey = ${pubKey}`, 'AllowedIPs = 0.0.0.0/0, ::/0');
-  lines.push(`Endpoint = ${formatUrlHost(address)}:${port}`);
-  if (peer.preSharedKey && peer.preSharedKey.length > 0) {
-    lines.push(`PresharedKey = ${peer.preSharedKey}`);
-  }
-  if (typeof peer.keepAlive === 'number' && peer.keepAlive > 0) {
-    lines.push(`PersistentKeepalive = ${peer.keepAlive}`, '');
-  }
-  return joinConfLines(lines);
-}
-
-export function wireguardConfigFromLink(link: string, fallbackRemark = ''): string {
-  let url: URL;
-  try {
-    url = new URL(link);
-  } catch {
-    return '';
-  }
-  const scheme = url.protocol.replace(/:$/, '');
-  if (scheme !== 'wireguard' && scheme !== 'wg') return '';
-
-  const params = url.searchParams;
-  const pick = (...keys: string[]): string => {
-    for (const k of keys) {
-      const v = params.get(k);
-      if (v) return v;
-    }
-    return '';
-  };
-
-  let privateKey: string;
-  try {
-    privateKey = decodeURIComponent(url.username);
-  } catch {
-    privateKey = url.username;
-  }
-  const host = url.hostname;
-  const endpoint = host ? (url.port ? `${host}:${url.port}` : host) : '';
-  const address = pick('address', 'ip') || '10.0.0.2/32';
-  const publicKey = pick('publickey', 'publicKey', 'public_key', 'peerPublicKey');
-  const dns = pick('dns') || '1.1.1.1, 1.0.0.1';
-  const mtu = pick('mtu');
-  const psk = pick('presharedkey', 'preshared_key', 'pre-shared-key', 'psk');
-  const keepAlive = pick('keepalive', 'persistentkeepalive', 'persistent_keepalive');
-  const allowedIPs = pick('allowedips', 'allowed_ips') || '0.0.0.0/0, ::/0';
-
-  let remark = fallbackRemark;
-  try {
-    const decoded = decodeURIComponent(url.hash.replace(/^#/, ''));
-    if (decoded) remark = decoded;
-  } catch {
-    const raw = url.hash.replace(/^#/, '');
-    if (raw) remark = raw;
-  }
-
-  const lines = [
-    '[Interface]',
-    `PrivateKey = ${privateKey}`,
-    `Address = ${address}`,
-    `DNS = ${dns}`,
-  ];
-  if (mtu && Number(mtu) > 0) lines.push(`MTU = ${mtu}`);
-  lines.push('');
-  if (remark) lines.push(`# ${remark}`);
-  lines.push('[Peer]', `PublicKey = ${publicKey}`);
-  if (psk) lines.push(`PresharedKey = ${psk}`);
-  lines.push(`AllowedIPs = ${allowedIPs}`, `Endpoint = ${endpoint}`);
-  if (keepAlive && Number(keepAlive) > 0) lines.push(`PersistentKeepalive = ${keepAlive}`);
-  return joinConfLines(lines);
-}
-
-export type { WireguardInboundPeer };
-
 function isUnixSocketListen(listen: string): boolean {
   return listen.startsWith('/') || listen.startsWith('@');
 }
@@ -1204,78 +1068,7 @@ export function genInboundLinks(input: GenInboundLinksInput): string {
   if (inbound.protocol === 'shadowsocks') {
     return genShadowsocksLink({ inbound, address: addr, port: inbound.port, forceTls: 'same', remark });
   }
-  if (inbound.protocol === 'wireguard') {
-    return genWireguardConfigs({ inbound, remark, hostOverride, fallbackHostname });
-  }
   return '';
-}
-
-// Per-peer wireguard fanout. Each peer gets its own link (or .conf
-// block) with an index-suffixed remark, joined by \r\n. Matches the
-// legacy genWireguardLinks / genWireguardConfigs exactly.
-export interface GenWireguardFanoutInput {
-  inbound: Inbound;
-  remark?: string;
-  hostOverride?: string;
-  fallbackHostname: string;
-}
-
-// WireGuard is multi-client: each client is one accepted peer. The canonical
-// store is settings.clients; legacy single-config inbounds (pre-migration) are
-// still rendered from settings.peers. Both carry the privateKey/allowedIPs/
-// preSharedKey/keepAlive the link and .conf need, so they project to the same
-// peer shape and reuse genWireguardLink/genWireguardConfig unchanged.
-function wgRenderPeers(settings: WireguardInboundSettings): WireguardInboundPeer[] {
-  const clients = settings.clients ?? [];
-  if (clients.length > 0) {
-    return clients.map((c) => ({ ...c, publicKey: c.publicKey ?? '' }));
-  }
-  return settings.peers;
-}
-
-export function genWireguardLinks(input: GenWireguardFanoutInput): string {
-  const { inbound, remark = '', hostOverride = '', fallbackHostname } = input;
-  if (inbound.protocol !== 'wireguard') return '';
-  const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
-  const sep = '-';
-  const baseSettings = inbound.settings as WireguardInboundSettings;
-  const peers = wgRenderPeers(baseSettings);
-  const settings: WireguardInboundSettings = { ...baseSettings, peers };
-  return peers
-    .map((p, i) => genWireguardLink({
-      settings,
-      address: addr,
-      port: inbound.port,
-      remark: `${remark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
-      peerIndex: i,
-    }))
-    .join('\r\n');
-}
-
-export function genWireguardConfigs(input: GenWireguardFanoutInput): string {
-  const { inbound, remark = '', hostOverride = '', fallbackHostname } = input;
-  if (inbound.protocol !== 'wireguard') return '';
-  const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
-  const sep = '-';
-  const baseSettings = inbound.settings as WireguardInboundSettings;
-  const peers = wgRenderPeers(baseSettings);
-  const settings: WireguardInboundSettings = { ...baseSettings, peers };
-  return peers
-    .map((p, i) => genWireguardConfig({
-      settings,
-      address: addr,
-      port: inbound.port,
-      remark: `${remark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
-      peerIndex: i,
-    }))
-    .join('\r\n');
-}
-
-// Peer comments (#5168) are panel-side annotations; when present they ride
-// along in the share remark so the device is identifiable in client apps.
-function wgPeerCommentSuffix(peer: unknown): string {
-  const comment = (peer as { comment?: unknown })?.comment;
-  return typeof comment === 'string' && comment.trim() !== '' ? ` (${comment.trim()})` : '';
 }
 
 export function isPostQuantumLink(link: string): boolean {
@@ -1284,4 +1077,3 @@ export function isPostQuantumLink(link: string): boolean {
   if (link.includes('ML-KEM-768')) return true;
   return false;
 }
-import { joinConfLines } from './conf-lines';

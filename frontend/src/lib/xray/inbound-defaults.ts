@@ -1,4 +1,4 @@
-import { RandomUtil, Wireguard } from '@/utils';
+import { RandomUtil } from '@/utils';
 
 import type { HttpInboundSettings } from '@/schemas/protocols/inbound/http';
 import type { HysteriaClient, HysteriaInboundSettings } from '@/schemas/protocols/inbound/hysteria';
@@ -9,7 +9,6 @@ import type { TunInboundSettings } from '@/schemas/protocols/inbound/tun';
 import type { TunnelInboundSettings } from '@/schemas/protocols/inbound/tunnel';
 import type { VlessClient, VlessInboundSettings } from '@/schemas/protocols/inbound/vless';
 import type { VmessClient, VmessInboundSettings } from '@/schemas/protocols/inbound/vmess';
-import type { WireguardInboundSettings } from '@/schemas/protocols/inbound/wireguard';
 
 // Plain-object factories for protocol clients. Each returns a Zod-parsable
 // object matching the wire shape. Random fields (id, password, auth,
@@ -221,33 +220,6 @@ export function createDefaultTunInboundSettings(): TunInboundSettings {
   };
 }
 
-export interface WireguardInboundSeed {
-  mtu?: number;
-  secretKey?: string;
-  noKernelTun?: boolean;
-}
-
-// WireGuard is multi-client now: a new inbound holds only the server identity
-// (secretKey/mtu) and starts with no clients. Clients (peers) are added later
-// through the client modal, which generates each one's keypair and a unique
-// tunnel address. peers stays empty for backward-compatible parsing.
-export function createDefaultWireguardInboundSettings(
-  seed: WireguardInboundSeed = {},
-): WireguardInboundSettings {
-  return {
-    mtu: seed.mtu ?? 1420,
-    secretKey: seed.secretKey ?? Wireguard.generateKeypair().privateKey,
-    peers: [],
-    clients: [],
-    noKernelTun: seed.noKernelTun ?? false,
-  };
-}
-
-// Protocol-aware dispatch over every inbound-settings factory. Mirrors
-// the legacy `Inbound.Settings.getSettings(protocol)` dispatcher, but
-// returns a plain Zod-parsable object instead of a class instance.
-// Callers swapping off the class hierarchy use this in place of
-// `getSettings(p)` + `.toJson()`.
 export type AnyInboundSettings =
   | VlessInboundSettings
   | VmessInboundSettings
@@ -257,8 +229,7 @@ export type AnyInboundSettings =
   | HttpInboundSettings
   | MixedInboundSettings
   | TunInboundSettings
-  | TunnelInboundSettings
-  | WireguardInboundSettings;
+  | TunnelInboundSettings;
 
 export function createDefaultInboundSettings(protocol: string): AnyInboundSettings | null {
   switch (protocol) {
@@ -271,7 +242,6 @@ export function createDefaultInboundSettings(protocol: string): AnyInboundSettin
     case 'mixed':       return createDefaultMixedInboundSettings();
     case 'tunnel':      return createDefaultTunnelInboundSettings();
     case 'tun':         return createDefaultTunInboundSettings();
-    case 'wireguard':   return createDefaultWireguardInboundSettings();
     default:            return null;
   }
 }

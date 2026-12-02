@@ -17,7 +17,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netsafe"
-	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
 	"gorm.io/gorm"
@@ -291,24 +290,15 @@ func (s *InboundService) annotateFallbackParents(db *gorm.DB, inbounds []*model.
 }
 
 type InboundOption struct {
-	Id             int    `json:"id" example:"1"`
-	Remark         string `json:"remark" example:"VLESS-443"`
-	Tag            string `json:"tag" example:"in-443-tcp"`
-	Protocol       string `json:"protocol" example:"vless"`
-	Port           int    `json:"port" example:"443"`
-	Enable         bool   `json:"enable" example:"true"`
-	TlsFlowCapable bool   `json:"tlsFlowCapable" example:"true"`
-	SsMethod       string `json:"ssMethod"`
-	WgPublicKey    string `json:"wgPublicKey,omitempty"`
-	WgMtu          int    `json:"wgMtu,omitempty"`
-	WgDns          string `json:"wgDns,omitempty"`
-	NodeId         *int   `json:"nodeId,omitempty"`
-	// Share-host resolution inputs, mirroring the subscription's
-	// resolveInboundAddress so the clients page renders a node-managed WireGuard
-	// Endpoint that points at the node, not the master panel. NodeAddress is the
-	// hosting node's externally reachable address (empty for this panel's own
-	// inbounds); Listen and ShareAddrStrategy/ShareAddr feed the same
-	// node→listen→custom fallback the share/QR links already use.
+	Id                int    `json:"id" example:"1"`
+	Remark            string `json:"remark" example:"VLESS-443"`
+	Tag               string `json:"tag" example:"in-443-tcp"`
+	Protocol          string `json:"protocol" example:"vless"`
+	Port              int    `json:"port" example:"443"`
+	Enable            bool   `json:"enable" example:"true"`
+	TlsFlowCapable    bool   `json:"tlsFlowCapable" example:"true"`
+	SsMethod          string `json:"ssMethod"`
+	NodeId            *int   `json:"nodeId,omitempty"`
 	NodeAddress       string `json:"nodeAddress,omitempty"`
 	Listen            string `json:"listen,omitempty"`
 	ShareAddr         string `json:"shareAddr,omitempty"`
@@ -343,7 +333,6 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 	}
 	out := make([]InboundOption, 0, len(rows))
 	for _, r := range rows {
-		wgPublicKey, wgMtu, wgDns := inboundWireguardHints(r.Protocol, r.Settings)
 		shareAddrStrategy := r.ShareAddrStrategy
 		if shareAddrStrategy == "node" {
 			shareAddrStrategy = ""
@@ -357,9 +346,6 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 			Enable:            r.Enable,
 			TlsFlowCapable:    inboundCanEnableTlsFlow(r.Protocol, r.StreamSettings, r.Settings),
 			SsMethod:          inboundShadowsocksMethod(r.Protocol, r.Settings),
-			WgPublicKey:       wgPublicKey,
-			WgMtu:             wgMtu,
-			WgDns:             wgDns,
 			NodeId:            r.NodeId,
 			NodeAddress:       r.NodeAddress,
 			Listen:            r.Listen,
@@ -368,32 +354,6 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 		})
 	}
 	return out, nil
-}
-
-func inboundWireguardHints(protocol string, settings string) (string, int, string) {
-	if protocol != string(model.WireGuard) || strings.TrimSpace(settings) == "" {
-		return "", 0, ""
-	}
-	var parsed struct {
-		PublicKey string `json:"publicKey"`
-		PubKey    string `json:"pubKey"`
-		SecretKey string `json:"secretKey"`
-		MTU       int    `json:"mtu"`
-		DNS       string `json:"dns"`
-	}
-	if err := json.Unmarshal([]byte(settings), &parsed); err != nil {
-		return "", 0, ""
-	}
-	publicKey := parsed.PublicKey
-	if publicKey == "" {
-		publicKey = parsed.PubKey
-	}
-	if publicKey == "" && parsed.SecretKey != "" {
-		if derived, err := wgutil.PublicKeyFromPrivate(parsed.SecretKey); err == nil {
-			publicKey = derived
-		}
-	}
-	return publicKey, parsed.MTU, parsed.DNS
 }
 
 func (s *InboundService) GetAllInbounds() ([]*model.Inbound, error) {
@@ -477,13 +437,6 @@ func (s *InboundService) getAllEmailSubIDs() (map[string]string, error) {
 	return result, nil
 }
 
-// normalizeStreamSettings clears StreamSettings for protocols that don't use it.
-// Only vmess, vless, trojan, shadowsocks, hysteria, wireguard, and tunnel
-// protocols use streamSettings (wireguard for finalmask UDP masks and sockopt on
-// its listener; tunnel for sockopt, notably sockopt.tproxy for its TProxy/redirect
-// mode). Streams keyed on "method" — xray-core v26.7.11's preferred alias for
-// "network" — are canonicalized to "network", which every panel reader (link
-// generation, port-conflict detection, flow eligibility) keys on.
 func (s *InboundService) normalizeStreamSettings(inbound *model.Inbound) {
 	protocolsWithStream := map[model.Protocol]bool{
 		model.VMESS:       true,
@@ -491,7 +444,6 @@ func (s *InboundService) normalizeStreamSettings(inbound *model.Inbound) {
 		model.Trojan:      true,
 		model.Shadowsocks: true,
 		model.Hysteria:    true,
-		model.WireGuard:   true,
 		model.Tunnel:      true,
 	}
 
@@ -665,10 +617,6 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		case "hysteria":
 			if client.Auth == "" {
 				return inbound, false, common.NewError("empty client ID")
-			}
-		case "wireguard":
-			if client.PublicKey == "" {
-				return inbound, false, common.NewError("wireguard client requires a key")
 			}
 		default:
 			if client.ID == "" {

@@ -271,10 +271,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "shareAddrStrategy": "",
     "ssMethod": "",
     "tag": "in-443-tcp",
-    "tlsFlowCapable": true,
-    "wgDns": "",
-    "wgMtu": 0,
-    "wgPublicKey": ""
+    "tlsFlowCapable": true
   },
   "Msg": {
     "msg": "",

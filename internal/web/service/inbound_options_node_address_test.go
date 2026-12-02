@@ -7,10 +7,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
-// TestGetInboundOptions_NodeAddress verifies that a node-managed inbound carries
-// its hosting node's externally reachable address, while this panel's own
-// inbounds report an empty NodeAddress. The clients page uses it as the
-// WireGuard endpoint host so a copied config points at the node, not the master.
 func TestGetInboundOptions_NodeAddress(t *testing.T) {
 	setupConflictDB(t)
 
@@ -20,14 +16,15 @@ func TestGetInboundOptions_NodeAddress(t *testing.T) {
 	}
 
 	nodeInbound := &model.Inbound{
-		UserId:   1,
-		Tag:      "in-51820-udp",
-		Enable:   true,
-		Listen:   "0.0.0.0",
-		Port:     51820,
-		Protocol: model.WireGuard,
-		Settings: `{"clients":[],"secretKey":"QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0="}`,
-		NodeID:   &node.Id,
+		UserId:         1,
+		Tag:            "in-8443-tcp",
+		Enable:         true,
+		Listen:         "0.0.0.0",
+		Port:           8443,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"tcp"}`,
+		Settings:       `{"clients":[]}`,
+		NodeID:         &node.Id,
 	}
 	localInbound := &model.Inbound{
 		UserId:            1,

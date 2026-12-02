@@ -76,7 +76,6 @@ func TestInboundTransports(t *testing.T) {
 		{"trojan grpc is tcp", model.Trojan, `{"network":"grpc"}`, ``, transportTCP},
 
 		{"hysteria forced udp", model.Hysteria, `{"network":"tcp"}`, ``, transportUDP},
-		{"wireguard forced udp", model.WireGuard, ``, ``, transportUDP},
 
 		{"shadowsocks tcp,udp", model.Shadowsocks, ``, `{"network":"tcp,udp"}`, transportTCP | transportUDP},
 		{"shadowsocks udp only", model.Shadowsocks, ``, `{"network":"udp"}`, transportUDP},
@@ -163,20 +162,18 @@ func TestCheckPortConflict_TCPCollidesWithTCP(t *testing.T) {
 	}
 }
 
-// two udp inbounds (e.g. hysteria2 vs wireguard) on the same port also
-// conflict, since they fight for the same socket.
 func TestCheckPortConflict_UDPCollidesWithUDP(t *testing.T) {
 	setupConflictDB(t)
 	seedInboundConflict(t, "hyst2-443", "0.0.0.0", 443, model.Hysteria, ``, ``)
 
 	svc := &InboundService{}
-	wg := &model.Inbound{
-		Tag:      "wg-443",
+	other := &model.Inbound{
+		Tag:      "hyst2-443-b",
 		Listen:   "0.0.0.0",
 		Port:     443,
-		Protocol: model.WireGuard,
+		Protocol: model.Hysteria,
 	}
-	exist, err := svc.checkPortConflict(wg, 0)
+	exist, err := svc.checkPortConflict(other, 0)
 	if err != nil {
 		t.Fatalf("checkPortConflict: %v", err)
 	}

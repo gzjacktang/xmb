@@ -358,18 +358,14 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 
 func coreUserFromClient(c *model.Client, cipher string) map[string]any {
 	return map[string]any{
-		"email":        c.Email,
-		"id":           c.ID,
-		"auth":         c.Auth,
-		"security":     c.Security,
-		"flow":         c.Flow,
-		"password":     c.Password,
-		"cipher":       cipher,
-		"publicKey":    c.PublicKey,
-		"allowedIPs":   c.AllowedIPs,
-		"preSharedKey": c.PreSharedKey,
-		"keepAlive":    keepAliveStr(c.KeepAlive),
-		"reverse":      c.Reverse,
+		"email":    c.Email,
+		"id":       c.ID,
+		"auth":     c.Auth,
+		"security": c.Security,
+		"flow":     c.Flow,
+		"password": c.Password,
+		"cipher":   cipher,
+		"reverse":  c.Reverse,
 	}
 }
 
@@ -377,12 +373,6 @@ func apiUserFromClient(client map[string]any, cipher string) map[string]any {
 	user := maps.Clone(client)
 	if cipher != "" {
 		user["cipher"] = cipher
-	}
-	switch seconds := user["keepAlive"].(type) {
-	case float64:
-		user["keepAlive"] = keepAliveStr(int(seconds))
-	case int:
-		user["keepAlive"] = keepAliveStr(seconds)
 	}
 	return user
 }

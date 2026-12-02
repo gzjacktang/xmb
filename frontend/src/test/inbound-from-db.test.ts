@@ -4,8 +4,6 @@ import { inboundFromDb } from '@/lib/xray/inbound-from-db';
 import {
   genAllLinks,
   genInboundLinks,
-  genWireguardConfigs,
-  genWireguardLinks,
   getInboundClients,
 } from '@/lib/xray/inbound-link';
 import {
@@ -95,33 +93,6 @@ describe('inboundFromDb', () => {
     });
     expect(links).toContain('vless://');
     expect(links).toContain('encryption=none');
-  });
-
-  it('feeds genWireguardConfigs + genWireguardLinks for wireguard peers', () => {
-    const raw = {
-      ...BASE_DB_FIELDS,
-      protocol: 'wireguard',
-      settings: {
-        mtu: 1420,
-        secretKey: 'QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0=',
-        peers: [
-          {
-            privateKey: 'iJ2cBkrSGqRwIfYIDIxk7hr5RXfdR93MfJUL7yqkkH8=',
-            publicKey: 'DGSYIcEKAUkA7HhzGSjxLZuV67BR3LeyU0BMLJzNVHQ=',
-            allowedIPs: ['10.0.0.2/32'],
-            keepAlive: 25,
-          },
-        ],
-        noKernelTun: false,
-      },
-      streamSettings: '',
-    };
-    const inbound = inboundFromDb(raw);
-    const configs = genWireguardConfigs({ inbound, remark: 'wg', fallbackHostname: FALLBACK_HOST });
-    expect(configs).toContain('[Interface]');
-    expect(configs).toContain('[Peer]');
-    const links = genWireguardLinks({ inbound, remark: 'wg', fallbackHostname: FALLBACK_HOST });
-    expect(links).toMatch(/^wireguard:\/\//);
   });
 
   it('feeds genAllLinks per client', () => {

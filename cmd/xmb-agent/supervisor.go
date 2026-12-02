@@ -456,7 +456,7 @@ func (s *XraySupervisor) DropUsers(req agentproto.DropUsersRequest) (int64, erro
 	}
 
 	if s.isRunningLocked() {
-		if req.DropSessions && updatedIb != nil && updatedIb.Protocol != "wireguard" {
+		if req.DropSessions && updatedIb != nil {
 			rawIb, mErr := json.Marshal(updatedIb)
 			if mErr == nil {
 				recycleErr := s.withXrayAPI(func(api *xray.XrayAPI) error {
@@ -505,37 +505,20 @@ func (s *XraySupervisor) removeStoredInboundClientsLocked(tag string, emails map
 	if err := json.Unmarshal(ib.Settings, &settings); err != nil || settings == nil {
 		settings = map[string]any{}
 	}
-	if ib.Protocol == "wireguard" {
-		peers, _ := settings["peers"].([]any)
-		filtered := make([]any, 0, len(peers))
-		for _, p := range peers {
-			pm, ok := p.(map[string]any)
-			if !ok {
-				continue
-			}
-			em, _ := pm["email"].(string)
-			if _, drop := emails[em]; drop {
-				continue
-			}
-			filtered = append(filtered, pm)
+	clients, _ := settings["clients"].([]any)
+	filtered := make([]any, 0, len(clients))
+	for _, raw := range clients {
+		cm, ok := raw.(map[string]any)
+		if !ok {
+			continue
 		}
-		settings["peers"] = filtered
-	} else {
-		clients, _ := settings["clients"].([]any)
-		filtered := make([]any, 0, len(clients))
-		for _, raw := range clients {
-			cm, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			em, _ := cm["email"].(string)
-			if _, drop := emails[em]; drop {
-				continue
-			}
-			filtered = append(filtered, cm)
+		em, _ := cm["email"].(string)
+		if _, drop := emails[em]; drop {
+			continue
 		}
-		settings["clients"] = filtered
+		filtered = append(filtered, cm)
 	}
+	settings["clients"] = filtered
 	encoded, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err
@@ -934,58 +917,29 @@ func (s *XraySupervisor) mutateStoredInboundClientLocked(tag, email string, repl
 	if err := json.Unmarshal(ib.Settings, &settings); err != nil || settings == nil {
 		settings = map[string]any{}
 	}
-	if ib.Protocol == "wireguard" {
-		peers, _ := settings["peers"].([]any)
-		filtered := make([]any, 0, len(peers)+1)
-		targetPubKey, _ := replacement["publicKey"].(string)
-		for _, p := range peers {
-			pm, ok := p.(map[string]any)
-			if !ok {
-				continue
-			}
-			pk, _ := pm["publicKey"].(string)
-			em, _ := pm["email"].(string)
-			if (email != "" && em == email) || (targetPubKey != "" && pk == targetPubKey) {
-				continue
-			}
-			filtered = append(filtered, pm)
+	clients, _ := settings["clients"].([]any)
+	filtered := make([]any, 0, len(clients)+1)
+	for _, raw := range clients {
+		cm, ok := raw.(map[string]any)
+		if !ok {
+			continue
 		}
-		if replacement != nil {
-			peer := map[string]any{
-				"publicKey":  replacement["publicKey"],
-				"allowedIPs": replacement["allowedIPs"],
-			}
-			if psk, _ := replacement["preSharedKey"].(string); psk != "" {
-				peer["preSharedKey"] = psk
-			}
-			filtered = append(filtered, peer)
+		em, _ := cm["email"].(string)
+		if em == email {
+			continue
 		}
-		settings["peers"] = filtered
-	} else {
-		clients, _ := settings["clients"].([]any)
-		filtered := make([]any, 0, len(clients)+1)
-		for _, raw := range clients {
-			cm, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			em, _ := cm["email"].(string)
-			if em == email {
-				continue
-			}
-			filtered = append(filtered, cm)
-		}
-		if replacement != nil {
-			entry := map[string]any{"email": email}
-			for _, k := range []string{"id", "flow", "security", "password", "auth"} {
-				if v, ok := replacement[k]; ok && v != "" && v != nil {
-					entry[k] = v
-				}
-			}
-			filtered = append(filtered, entry)
-		}
-		settings["clients"] = filtered
+		filtered = append(filtered, cm)
 	}
+	if replacement != nil {
+		entry := map[string]any{"email": email}
+		for _, k := range []string{"id", "flow", "security", "password", "auth"} {
+			if v, ok := replacement[k]; ok && v != "" && v != nil {
+				entry[k] = v
+			}
+		}
+		filtered = append(filtered, entry)
+	}
+	settings["clients"] = filtered
 	encoded, err := json.Marshal(settings)
 	if err != nil {
 		return err
@@ -1153,7 +1107,7 @@ func portKey(ib xray.InboundConfig) string {
 }
 
 func isUDPOnlyInbound(ib xray.InboundConfig) bool {
-	if ib.Protocol == "hysteria" || ib.Protocol == "wireguard" {
+	if ib.Protocol == "hysteria" {
 		return true
 	}
 	if len(ib.StreamSettings) > 0 {

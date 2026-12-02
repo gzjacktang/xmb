@@ -119,16 +119,12 @@ func buildAgentUserMap(c model.Client) map[string]any {
 		flow = "xtls-rprx-vision"
 	}
 	return map[string]any{
-		"email":        c.Email,
-		"id":           c.ID,
-		"security":     c.Security,
-		"flow":         flow,
-		"auth":         c.Auth,
-		"password":     c.Password,
-		"publicKey":    c.PublicKey,
-		"allowedIPs":   c.AllowedIPs,
-		"preSharedKey": c.PreSharedKey,
-		"keepAlive":    wgKeepAlive(c.KeepAlive),
+		"email":    c.Email,
+		"id":       c.ID,
+		"security": c.Security,
+		"flow":     flow,
+		"auth":     c.Auth,
+		"password": c.Password,
 	}
 }
 

@@ -29,7 +29,7 @@ type InboundController struct {
 
 func isNodeEligibleInboundProtocol(p model.Protocol) bool {
 	switch p {
-	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.Hysteria, model.WireGuard:
+	case model.VLESS, model.VMESS, model.Trojan, model.Shadowsocks, model.Hysteria:
 		return true
 	default:
 		return false

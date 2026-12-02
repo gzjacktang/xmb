@@ -13,12 +13,7 @@ func removalLeavesXraySessions(inbound *model.Inbound) bool {
 	if inbound == nil || !inbound.Enable || inbound.NodeID != nil {
 		return false
 	}
-	switch inbound.Protocol {
-	case model.WireGuard:
-		return false
-	default:
-		return true
-	}
+	return true
 }
 
 func endDroppedClientSessions(inbound *model.Inbound) bool {

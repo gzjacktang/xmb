@@ -18,7 +18,6 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -270,13 +269,6 @@ func buildSubLinksForInbound(ib *model.Inbound, client model.Client, remark, hos
 	_ = json.Unmarshal([]byte(ib.StreamSettings), &stream)
 	if stream == nil {
 		stream = map[string]any{}
-	}
-
-	if ib.Protocol == model.WireGuard {
-		if link := buildWireguardSubLink(settings, client, addr, ib.Port, remark); link != "" {
-			return []string{link}
-		}
-		return nil
 	}
 
 	externals := parseSubExternalProxies(stream["externalProxy"])
@@ -766,25 +758,6 @@ func buildHysteriaSubLink(
 	}
 
 	return buildProxyURI(scheme, url.PathEscape(client.Auth), address, port, params, remark)
-}
-
-func buildWireguardSubLink(settings map[string]any, client model.Client, address string, port int, remark string) string {
-	if client.PrivateKey == "" {
-		return ""
-	}
-	params := url.Values{}
-	if serverSecret := subString(settings, "secretKey", ""); serverSecret != "" {
-		if pub, err := wgutil.PublicKeyFromPrivate(serverSecret); err == nil && pub != "" {
-			params.Set("publickey", pub)
-		}
-	}
-	if len(client.AllowedIPs) > 0 && client.AllowedIPs[0] != "" {
-		params.Set("address", client.AllowedIPs[0])
-	}
-	if mtu, ok := subInt(settings["mtu"]); ok && mtu > 0 {
-		params.Set("mtu", strconv.Itoa(mtu))
-	}
-	return buildProxyURI("wireguard", url.PathEscape(client.PrivateKey), address, port, params, remark)
 }
 
 func buildProxyURI(scheme, userinfo, address string, port int, params url.Values, remark string) string {

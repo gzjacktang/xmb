@@ -14,7 +14,6 @@ import {
   createDefaultVlessInboundSettings,
   createDefaultVmessClient,
   createDefaultVmessInboundSettings,
-  createDefaultWireguardInboundSettings,
 } from '@/lib/xray/inbound-defaults';
 import { createHysteriaTlsSettingsWithDefaultCert } from '@/lib/xray/inbound-tls-defaults';
 import { HttpInboundSettingsSchema } from '@/schemas/protocols/inbound/http';
@@ -25,7 +24,6 @@ import { TrojanClientSchema, TrojanInboundSettingsSchema } from '@/schemas/proto
 import { TunnelInboundSettingsSchema } from '@/schemas/protocols/inbound/tunnel';
 import { VlessClientSchema, VlessInboundSettingsSchema } from '@/schemas/protocols/inbound/vless';
 import { VmessClientSchema, VmessInboundSettingsSchema } from '@/schemas/protocols/inbound/vmess';
-import { WireguardInboundSettingsSchema } from '@/schemas/protocols/inbound/wireguard';
 
 // Tests pass explicit seeds for every random field so the assertions don't
 // depend on window.crypto (the node test env has no crypto.randomUUID).
@@ -137,16 +135,6 @@ describe('createDefault*InboundSettings factories', () => {
     const s = createDefaultTunnelInboundSettings();
     expect(s).toMatchSnapshot();
     expect(TunnelInboundSettingsSchema.parse(s)).toEqual(s);
-  });
-
-  it('wireguard', () => {
-    const s = createDefaultWireguardInboundSettings({
-      secretKey: 'QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0=',
-    });
-    expect(s).toMatchSnapshot();
-    expect(WireguardInboundSettingsSchema.parse(s)).toEqual(s);
-    expect(s.peers).toEqual([]);
-    expect(s.clients).toEqual([]);
   });
 });
 

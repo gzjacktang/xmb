@@ -250,3 +250,12 @@ func TestBulkAttachDetach_Trojan(t *testing.T) {
 		t.Fatalf("trojan clients should be gone from ib2, got %v", sortedEmails(list))
 	}
 }
+
+func lookupClientRecord(t *testing.T, email string) model.ClientRecord {
+	t.Helper()
+	var rec model.ClientRecord
+	if err := database.GetDB().Where("email = ?", email).First(&rec).Error; err != nil {
+		t.Fatalf("lookup client %q: %v", email, err)
+	}
+	return rec
+}
