@@ -26,14 +26,9 @@ type updateUserForm struct {
 	TwoFactorCode string `json:"twoFactorCode" form:"twoFactorCode"`
 }
 
-// updateSettingForm carries the persisted settings plus request-scoped fields
-// that must never land in the settings table: the 2FA confirmation code and
-// the explicit clear flags for redacted secrets (a blank secret alone means
-// "unchanged", so clearing needs its own signal — see #5724).
 type updateSettingForm struct {
 	entity.AllSetting
-	TwoFactorCode     string `json:"twoFactorCode" form:"twoFactorCode"`
-	ClearLdapPassword bool   `json:"clearLdapPassword" form:"clearLdapPassword"`
+	TwoFactorCode string `json:"twoFactorCode" form:"twoFactorCode"`
 }
 
 type validateRegexForm struct {
@@ -122,9 +117,7 @@ func (a *SettingController) updateSetting(c *gin.Context) {
 			return
 		}
 	}
-	err := a.settingService.UpdateAllSetting(allSetting, service.SecretClears{
-		LdapPassword: form.ClearLdapPassword,
-	})
+	err := a.settingService.UpdateAllSetting(allSetting)
 	if err == nil && twoFactorErr == nil && !oldTwoFactor && allSetting.TwoFactorEnable {
 		if bumpErr := a.userService.BumpLoginEpoch(); bumpErr != nil {
 			err = bumpErr
