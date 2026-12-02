@@ -99,26 +99,15 @@ ensure_deps() {
     if [[ -r /etc/os-release ]]; then
         . /etc/os-release
         case "${ID:-}" in
-            ubuntu | debian | armbian)
+            ubuntu | debian)
                 apt-get update && apt-get install -y -q curl tar unzip ca-certificates
                 ;;
-            fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol | centos)
-                if command -v dnf > /dev/null 2>&1; then
-                    dnf install -y -q curl tar unzip ca-certificates
-                else
-                    yum install -y curl tar unzip ca-certificates
-                fi
-                ;;
-            arch | manjaro | parch)
-                pacman -Sy --noconfirm curl tar unzip ca-certificates
-                ;;
-            alpine)
-                apk add --no-cache curl tar unzip ca-certificates
-                ;;
             *)
-                fail "Missing required tools (curl/tar/unzip) and unsupported package manager."
+                fail "Only Debian and Ubuntu (Linux amd64) are supported."
                 ;;
         esac
+    else
+        fail "Cannot detect OS (/etc/os-release missing)."
     fi
 }
 

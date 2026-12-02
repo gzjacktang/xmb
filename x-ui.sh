@@ -246,17 +246,7 @@ delete_script() {
 }
 
 xui_env_file_path() {
-    case "${release}" in
-        ubuntu | debian | armbian)
-            echo "/etc/default/x-ui"
-            ;;
-        arch | manjaro | parch | alpine)
-            echo "/etc/conf.d/x-ui"
-            ;;
-        *)
-            echo "/etc/sysconfig/x-ui"
-            ;;
-    esac
+    echo "/etc/default/x-ui"
 }
 
 uninstall() {
@@ -268,17 +258,11 @@ uninstall() {
         return 0
     fi
 
-    if [[ $release == "alpine" ]]; then
-        rc-service x-ui stop
-        rc-update del x-ui
-        rm /etc/init.d/x-ui -f
-    else
-        systemctl stop x-ui
-        systemctl disable x-ui
-        rm ${xui_service}/x-ui.service -f
-        systemctl daemon-reload
-        systemctl reset-failed
-    fi
+    systemctl stop x-ui
+    systemctl disable x-ui
+    rm ${xui_service}/x-ui.service -f
+    systemctl daemon-reload
+    systemctl reset-failed
 
     local panel_used_postgres="false"
     local db_env_file
@@ -498,11 +482,7 @@ start() {
         echo ""
         LOGI "Panel is running, No need to start again, If you need to restart, please select restart"
     else
-        if [[ $release == "alpine" ]]; then
-            rc-service x-ui start
-        else
-            systemctl start x-ui
-        fi
+        systemctl start x-ui
         sleep 2
         check_status
         if [[ $? == 0 ]]; then
@@ -523,11 +503,7 @@ stop() {
         echo ""
         LOGI "Panel stopped, No need to stop again!"
     else
-        if [[ $release == "alpine" ]]; then
-            rc-service x-ui stop
-        else
-            systemctl stop x-ui
-        fi
+        systemctl stop x-ui
         sleep 2
         check_status
         if [[ $? == 1 ]]; then
@@ -543,11 +519,7 @@ stop() {
 }
 
 restart() {
-    if [[ $release == "alpine" ]]; then
-        rc-service x-ui restart
-    else
-        systemctl restart x-ui
-    fi
+    systemctl restart x-ui
     sleep 2
     check_status
     if [[ $? == 0 ]]; then
@@ -561,11 +533,7 @@ restart() {
 }
 
 restart_xray() {
-    if [[ $release == "alpine" ]]; then
-        rc-service x-ui reload
-    else
-        systemctl reload x-ui
-    fi
+    systemctl reload x-ui
     LOGI "xray-core Restart signal sent successfully, Please check the log information to confirm whether xray restarted successfully"
     sleep 2
     show_xray_status
@@ -575,22 +543,14 @@ restart_xray() {
 }
 
 status() {
-    if [[ $release == "alpine" ]]; then
-        rc-service x-ui status
-    else
-        systemctl status x-ui -l
-    fi
+    systemctl status x-ui -l
     if [[ $# == 0 ]]; then
         before_show_menu
     fi
 }
 
 enable() {
-    if [[ $release == "alpine" ]]; then
-        rc-update add x-ui default
-    else
-        systemctl enable x-ui
-    fi
+    systemctl enable x-ui
     if [[ $? == 0 ]]; then
         LOGI "x-ui Set to boot automatically on startup successfully"
     else
@@ -603,11 +563,7 @@ enable() {
 }
 
 disable() {
-    if [[ $release == "alpine" ]]; then
-        rc-update del x-ui
-    else
-        systemctl disable x-ui
-    fi
+    systemctl disable x-ui
     if [[ $? == 0 ]]; then
         LOGI "x-ui Autostart Cancelled successfully"
     else
@@ -620,54 +576,32 @@ disable() {
 }
 
 show_log() {
-    if [[ $release == "alpine" ]]; then
-        echo -e "${green}\t1.${plain} Debug Log"
-        echo -e "${green}\t0.${plain} Back to Main Menu"
-        read -rp "Choose an option: " choice
+    echo -e "${green}\t1.${plain} Debug Log"
+    echo -e "${green}\t2.${plain} Clear All logs"
+    echo -e "${green}\t0.${plain} Back to Main Menu"
+    read -rp "Choose an option: " choice
 
-        case "$choice" in
-            0)
-                show_menu
-                ;;
-            1)
-                grep -F 'x-ui[' /var/log/messages
-                if [[ $# == 0 ]]; then
-                    before_show_menu
-                fi
-                ;;
-            *)
-                echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
-                show_log
-                ;;
-        esac
-    else
-        echo -e "${green}\t1.${plain} Debug Log"
-        echo -e "${green}\t2.${plain} Clear All logs"
-        echo -e "${green}\t0.${plain} Back to Main Menu"
-        read -rp "Choose an option: " choice
-
-        case "$choice" in
-            0)
-                show_menu
-                ;;
-            1)
-                journalctl -u x-ui -e --no-pager -f -p debug
-                if [[ $# == 0 ]]; then
-                    before_show_menu
-                fi
-                ;;
-            2)
-                sudo journalctl --rotate
-                sudo journalctl --vacuum-time=1s
-                echo "All Logs cleared."
-                restart
-                ;;
-            *)
-                echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
-                show_log
-                ;;
-        esac
-    fi
+    case "$choice" in
+        0)
+            show_menu
+            ;;
+        1)
+            journalctl -u x-ui -e --no-pager -f -p debug
+            if [[ $# == 0 ]]; then
+                before_show_menu
+            fi
+            ;;
+        2)
+            sudo journalctl --rotate
+            sudo journalctl --vacuum-time=1s
+            echo "All Logs cleared."
+            restart
+            ;;
+        *)
+            echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
+            show_log
+            ;;
+    esac
 }
 
 bbr_menu() {
@@ -778,42 +712,23 @@ update_shell() {
 
 # 0: running, 1: not running, 2: not installed
 check_status() {
-    if [[ $release == "alpine" ]]; then
-        if [[ ! -f /etc/init.d/x-ui ]]; then
-            return 2
-        fi
-        if [[ $(rc-service x-ui status | grep -F 'status: started' -c) == 1 ]]; then
-            return 0
-        else
-            return 1
-        fi
+    if [[ ! -f ${xui_service}/x-ui.service ]]; then
+        return 2
+    fi
+    temp=$(systemctl status x-ui | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+    if [[ "${temp}" == "running" ]]; then
+        return 0
     else
-        if [[ ! -f ${xui_service}/x-ui.service ]]; then
-            return 2
-        fi
-        temp=$(systemctl status x-ui | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-        if [[ "${temp}" == "running" ]]; then
-            return 0
-        else
-            return 1
-        fi
+        return 1
     fi
 }
 
 check_enabled() {
-    if [[ $release == "alpine" ]]; then
-        if [[ $(rc-update show | grep -F 'x-ui' | grep default -c) == 1 ]]; then
-            return 0
-        else
-            return 1
-        fi
+    temp=$(systemctl is-enabled x-ui)
+    if [[ "${temp}" == "enabled" ]]; then
+        return 0
     else
-        temp=$(systemctl is-enabled x-ui)
-        if [[ "${temp}" == "enabled" ]]; then
-            return 0
-        else
-            return 1
-        fi
+        return 1
     fi
 }
 
@@ -1426,33 +1341,7 @@ ssl_cert_issue_for_ip() {
     fi
 
     # install socat
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update > /dev/null 2>&1 && apt-get install socat -y > /dev/null 2>&1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y > /dev/null 2>&1 && yum -y install socat > /dev/null 2>&1
-            else
-                dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm socat > /dev/null 2>&1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y socat > /dev/null 2>&1
-            ;;
-        alpine)
-            apk add socat curl openssl > /dev/null 2>&1
-            ;;
-        *)
-            LOGW "Unsupported OS for automatic socat installation"
-            ;;
-    esac
+    apt-get update > /dev/null 2>&1 && apt-get install socat -y > /dev/null 2>&1
 
     # Create certificate directory
     certPath="/root/cert/ip"
@@ -1592,33 +1481,7 @@ ssl_cert_issue() {
     fi
 
     # install socat
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update > /dev/null 2>&1 && apt-get install socat -y > /dev/null 2>&1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y > /dev/null 2>&1 && yum -y install socat > /dev/null 2>&1
-            else
-                dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm socat > /dev/null 2>&1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y socat > /dev/null 2>&1
-            ;;
-        alpine)
-            apk add socat curl openssl > /dev/null 2>&1
-            ;;
-        *)
-            LOGW "Unsupported OS for automatic socat installation"
-            ;;
-    esac
+    apt-get update > /dev/null 2>&1 && apt-get install socat -y > /dev/null 2>&1
     if [ $? -ne 0 ]; then
         LOGE "install socat failed, please check logs"
         exit 1
@@ -2080,11 +1943,7 @@ iplimit_main() {
             iplimit_main
             ;;
         9)
-            if [[ $release == "alpine" ]]; then
-                rc-service fail2ban restart
-            else
-                systemctl restart fail2ban
-            fi
+            systemctl restart fail2ban
             iplimit_main
             ;;
         10)
@@ -2204,33 +2063,8 @@ setup_fail2ban_iplimit() {
                 fi
                 apt-get install -y fail2ban nftables
                 ;;
-            armbian)
-                apt-get update && apt-get install fail2ban nftables -y
-                ;;
-            fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-                if [[ "${release}" != "fedora" ]] && ! dnf repolist enabled 2> /dev/null | grep -qiw epel; then
-                    dnf install -y epel-release \
-                        || dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm" \
-                        || echo -e "${yellow}Could not enable the EPEL repository; fail2ban is only available from EPEL on this distro.${plain}"
-                fi
-                dnf makecache -y && dnf -y install fail2ban nftables
-                ;;
-            centos)
-                if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                    yum makecache -y && yum install epel-release -y
-                    yum -y install fail2ban nftables
-                else
-                    dnf makecache -y && dnf -y install fail2ban nftables
-                fi
-                ;;
-            arch | manjaro | parch)
-                pacman -Sy --noconfirm fail2ban nftables
-                ;;
-            alpine)
-                apk add fail2ban nftables
-                ;;
             *)
-                echo -e "${red}Unsupported operating system. Please check the script and install the necessary packages manually.${plain}\n"
+                echo -e "${red}Unsupported operating system. Only Debian and Ubuntu are supported.${plain}\n"
                 return 1
                 ;;
         esac
@@ -2319,11 +2153,7 @@ start_iplimit_jail() {
         fi
     else
         configure_default_sshd_backend /etc/fail2ban /var/log/auth.log || return 1
-        if [[ $release == "alpine" ]]; then
-            rc-service fail2ban start && rc-update add fail2ban || return 1
-        else
-            systemctl start fail2ban && systemctl enable fail2ban || return 1
-        fi
+        systemctl start fail2ban && systemctl enable fail2ban || return 1
     fi
     fail2ban-client status 3x-ipl > /dev/null 2>&1
 }
@@ -2406,16 +2236,7 @@ remove_iplimit() {
                 return 1
             fi
             if [[ "$uninstall_package" == "true" ]]; then
-                case "${release}" in
-                    ubuntu | debian | armbian) apt-get remove -y fail2ban ;;
-                    fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol) dnf remove -y fail2ban ;;
-                    centos)
-                        if [[ "${VERSION_ID}" =~ ^7 ]]; then yum remove -y fail2ban; else dnf remove -y fail2ban; fi
-                        ;;
-                    arch | manjaro | parch) pacman -R --noconfirm fail2ban ;;
-                    alpine) apk del fail2ban ;;
-                    *) false ;;
-                esac || LOGE "Could not uninstall Fail2ban."
+                apt-get remove -y fail2ban || LOGE "Could not uninstall Fail2ban."
             elif [[ "$num" == "2" ]]; then
                 echo "Keeping Fail2ban because other jails are present or its configuration could not be verified."
             fi
@@ -2438,16 +2259,9 @@ show_banlog() {
 
     echo -e "${green}Checking ban logs...${plain}\n"
 
-    if [[ $release == "alpine" ]]; then
-        if [[ $(rc-service fail2ban status | grep -F 'status: started' -c) == 0 ]]; then
-            echo -e "${red}Fail2ban service is not running!${plain}\n"
-            return 1
-        fi
-    else
-        if ! systemctl is-active --quiet fail2ban; then
-            echo -e "${red}Fail2ban service is not running!${plain}\n"
-            return 1
-        fi
+    if ! systemctl is-active --quiet fail2ban; then
+        echo -e "${red}Fail2ban service is not running!${plain}\n"
+        return 1
     fi
 
     if [[ -f "$system_log" ]]; then
@@ -2479,15 +2293,7 @@ iplimit_ban_tools_present() {
 # install with fail2ban; without them a ban is listed by fail2ban and never applied.
 ensure_iplimit_ban_tools() {
     iplimit_ban_tools_present && return 0
-    case "${release}" in
-        ubuntu | debian | armbian) apt-get update && apt-get install -y iptables ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol) dnf -y install iptables ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then yum -y install iptables; else dnf -y install iptables; fi
-            ;;
-        arch | manjaro | parch) pacman -Sy --noconfirm iptables ;;
-        alpine) apk add iptables ;;
-    esac
+    apt-get update && apt-get install -y iptables
     if ! iplimit_ban_tools_present; then
         LOGE "IP Limit bans need iptables and ip6tables, which could not be installed."
         return 1
@@ -2755,43 +2561,27 @@ postgresql_status() {
 
 postgresql_start() {
     pg_require_installed || return 1
-    if [[ $release == "alpine" ]]; then
-        rc-service postgresql start
-    else
-        systemctl start "$(pg_systemd_unit)"
-    fi
+    systemctl start "$(pg_systemd_unit)"
     sleep 1
     postgresql_status
 }
 
 postgresql_stop() {
     pg_require_installed || return 1
-    if [[ $release == "alpine" ]]; then
-        rc-service postgresql stop
-    else
-        systemctl stop "$(pg_systemd_unit)"
-    fi
+    systemctl stop "$(pg_systemd_unit)"
     LOGI "PostgreSQL stop signal sent."
 }
 
 postgresql_restart() {
     pg_require_installed || return 1
-    if [[ $release == "alpine" ]]; then
-        rc-service postgresql restart
-    else
-        systemctl restart "$(pg_systemd_unit)"
-    fi
+    systemctl restart "$(pg_systemd_unit)"
     sleep 1
     postgresql_status
 }
 
 postgresql_enable() {
     pg_require_installed || return 1
-    if [[ $release == "alpine" ]]; then
-        rc-update add postgresql default
-    else
-        systemctl enable "$(pg_systemd_unit)"
-    fi
+    systemctl enable "$(pg_systemd_unit)"
     if [[ $? == 0 ]]; then
         LOGI "PostgreSQL set to start automatically on boot."
     else
@@ -2839,43 +2629,10 @@ purge_postgresql() {
         return 0
     fi
 
-    if [[ $release == "alpine" ]]; then
-        rc-service postgresql stop 2> /dev/null
-        rc-update del postgresql 2> /dev/null
-    else
-        systemctl stop "$(pg_systemd_unit)" 2> /dev/null
-        systemctl disable "$(pg_systemd_unit)" 2> /dev/null
-    fi
-
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get -y --purge remove 'postgresql*'
-            apt-get -y autoremove --purge
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf remove -y postgresql postgresql-server postgresql-contrib
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum remove -y postgresql postgresql-server postgresql-contrib
-            else
-                dnf remove -y postgresql postgresql-server postgresql-contrib
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Rns --noconfirm postgresql
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper -q remove -y postgresql postgresql-server postgresql-contrib
-            ;;
-        alpine)
-            apk del postgresql postgresql-contrib postgresql-client
-            ;;
-        *)
-            LOGE "Unsupported distro for automatic PostgreSQL purge: ${release}. Remove it manually."
-            return 1
-            ;;
-    esac
+    systemctl stop "$(pg_systemd_unit)" 2> /dev/null
+    systemctl disable "$(pg_systemd_unit)" 2> /dev/null
+    apt-get -y --purge remove 'postgresql*'
+    apt-get -y autoremove --purge
 
     rm -rf /var/lib/postgresql /var/lib/pgsql /var/lib/postgres /etc/postgresql
     LOGI "PostgreSQL has been purged."
@@ -2923,52 +2680,8 @@ pg_install_local() {
     pg_host="127.0.0.1"
     pg_port="5432"
 
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update >&2 && apt-get install -y -q postgresql >&2 || return 1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf install -y -q postgresql-server postgresql-contrib >&2 || return 1
-            [[ -d /var/lib/pgsql/data && -f /var/lib/pgsql/data/PG_VERSION ]] || postgresql-setup --initdb >&2 || return 1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum install -y postgresql-server postgresql-contrib >&2 || return 1
-            else
-                dnf install -y -q postgresql-server postgresql-contrib >&2 || return 1
-            fi
-            [[ -d /var/lib/pgsql/data && -f /var/lib/pgsql/data/PG_VERSION ]] || postgresql-setup --initdb >&2 || return 1
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm postgresql >&2 || return 1
-            if [[ ! -f /var/lib/postgres/data/PG_VERSION ]]; then
-                sudo -u postgres initdb -D /var/lib/postgres/data >&2 || return 1
-            fi
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper -q install -y postgresql-server postgresql-contrib >&2 || return 1
-            if [[ ! -f /var/lib/pgsql/data/PG_VERSION ]]; then
-                install -d -o postgres -g postgres -m 700 /var/lib/pgsql/data >&2 || return 1
-                su - postgres -c "initdb -D /var/lib/pgsql/data" >&2 || return 1
-            fi
-            ;;
-        alpine)
-            apk add --no-cache postgresql postgresql-contrib >&2 || return 1
-            if [[ ! -f /var/lib/postgresql/data/PG_VERSION ]]; then
-                /etc/init.d/postgresql setup >&2 || return 1
-            fi
-            rc-update add postgresql default >&2 2> /dev/null || true
-            rc-service postgresql start >&2 || return 1
-            ;;
-        *)
-            echo -e "${red}Unsupported distro for automatic PostgreSQL install: ${release}${plain}" >&2
-            return 1
-            ;;
-    esac
-
-    if [[ "${release}" != "alpine" ]]; then
-        systemctl enable --now postgresql >&2 || return 1
-    fi
+    apt-get update >&2 && apt-get install -y -q postgresql >&2 || return 1
+    systemctl enable --now postgresql >&2 || return 1
 
     local i
     for i in 1 2 3 4 5; do
@@ -3012,33 +2725,7 @@ pg_ensure_client() {
         return 0
     fi
     echo -e "${yellow}Installing PostgreSQL client tools (pg_dump/pg_restore)...${plain}" >&2
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update >&2 && apt-get install -y -q postgresql-client >&2 || return 1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf install -y -q postgresql >&2 || return 1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum install -y postgresql >&2 || return 1
-            else
-                dnf install -y -q postgresql >&2 || return 1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm postgresql >&2 || return 1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper -q install -y postgresql >&2 || return 1
-            ;;
-        alpine)
-            apk add --no-cache postgresql-client >&2 || return 1
-            ;;
-        *)
-            return 1
-            ;;
-    esac
+    apt-get update >&2 && apt-get install -y -q postgresql-client >&2 || return 1
     command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
 }
 
@@ -3067,56 +2754,15 @@ pg_upgrade_client() {
         fi
         LOGI "Installed PostgreSQL client tools are version ${have}; version ${want} or newer is required."
     fi
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update >&2 || return 1
-            if [[ -z "$want" ]]; then
-                apt-get install -y -q postgresql-client >&2 || return 1
-            elif ! apt-get install -y -q "postgresql-client-${want}" >&2; then
-                LOGI "postgresql-client-${want} is not in the distribution repositories; adding the official PostgreSQL apt repository..."
-                apt-get install -y -q postgresql-common ca-certificates >&2 || return 1
-                /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >&2 || return 1
-                apt-get install -y -q "postgresql-client-${want}" >&2 || return 1
-            fi
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol | centos)
-            local pkg_mgr="dnf"
-            command -v dnf > /dev/null 2>&1 || pkg_mgr="yum"
-            if [[ -z "$want" ]]; then
-                "$pkg_mgr" install -y -q postgresql >&2 || return 1
-            elif ! "$pkg_mgr" install -y -q "postgresql${want}" >&2; then
-                local elver
-                elver=$(rpm -E %rhel 2> /dev/null)
-                if [[ ! "$elver" =~ ^[0-9]+$ ]]; then
-                    LOGE "Could not determine the Enterprise Linux release; install the PostgreSQL ${want} client tools manually."
-                    return 1
-                fi
-                LOGI "postgresql${want} is not in the enabled repositories; adding the official PostgreSQL yum repository..."
-                "$pkg_mgr" install -y "https://download.postgresql.org/pub/repos/yum/reporpms/EL-${elver}-$(uname -m)/pgdg-redhat-repo-latest.noarch.rpm" >&2 || return 1
-                if [[ "$pkg_mgr" == "dnf" ]]; then
-                    dnf -qy module disable postgresql >&2 || true
-                fi
-                "$pkg_mgr" install -y -q "postgresql${want}" >&2 || return 1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm postgresql >&2 || return 1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            if [[ -z "$want" ]] || ! zypper -q install -y "postgresql${want}" >&2; then
-                zypper -q install -y postgresql >&2 || return 1
-            fi
-            ;;
-        alpine)
-            if [[ -z "$want" ]] || ! apk add --no-cache "postgresql${want}-client" >&2; then
-                apk add --no-cache postgresql-client >&2 || return 1
-            fi
-            ;;
-        *)
-            LOGE "Unsupported OS '${release}'; install the PostgreSQL client tools manually."
-            return 1
-            ;;
-    esac
+    apt-get update >&2 || return 1
+    if [[ -z "$want" ]]; then
+        apt-get install -y -q postgresql-client >&2 || return 1
+    elif ! apt-get install -y -q "postgresql-client-${want}" >&2; then
+        LOGI "postgresql-client-${want} is not in the distribution repositories; adding the official PostgreSQL apt repository..."
+        apt-get install -y -q postgresql-common ca-certificates >&2 || return 1
+        /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >&2 || return 1
+        apt-get install -y -q "postgresql-client-${want}" >&2 || return 1
+    fi
     hash -r 2> /dev/null
     have=$(pg_client_major)
     if [[ -n "$want" && ( -z "$have" || "$have" -lt "$want" ) && -x "/usr/pgsql-${want}/bin/pg_restore" ]]; then

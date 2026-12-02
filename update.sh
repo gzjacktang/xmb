@@ -67,6 +67,10 @@ else
     _fail "Cannot identify the operating system."
 fi
 release=$ID
+case "${release}" in
+    ubuntu | debian) ;;
+    *) _fail "Only Debian and Ubuntu (Linux amd64) are supported." ;;
+esac
 command -v curl > /dev/null 2>&1 || _fail "curl is required."
 echo "The OS release is: $release (amd64)"
 
@@ -114,17 +118,7 @@ gen_random_string() {
 }
 
 xui_env_file_path() {
-    case "${release}" in
-        ubuntu | debian | armbian)
-            echo "/etc/default/x-ui"
-            ;;
-        arch | manjaro | parch | alpine)
-            echo "/etc/conf.d/x-ui"
-            ;;
-        *)
-            echo "/etc/sysconfig/x-ui"
-            ;;
-    esac
+    echo "/etc/default/x-ui"
 }
 
 load_xui_env() {
@@ -154,33 +148,7 @@ install_base() {
         return 0
     fi
     echo -e "${green}Updating and install dependency packages...${plain}"
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update > /dev/null 2>&1 && apt-get install -y -q cron curl tar tzdata socat openssl > /dev/null 2>&1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y > /dev/null 2>&1 && dnf install -y -q cronie curl tar tzdata socat openssl > /dev/null 2>&1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y > /dev/null 2>&1 && yum install -y -q cronie curl tar tzdata socat openssl > /dev/null 2>&1
-            else
-                dnf makecache -y > /dev/null 2>&1 && dnf install -y -q cronie curl tar tzdata socat openssl > /dev/null 2>&1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm cronie curl tar tzdata socat openssl > /dev/null 2>&1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y cron curl tar timezone socat openssl > /dev/null 2>&1
-            ;;
-        alpine)
-            apk update > /dev/null 2>&1 && apk add dcron curl tar tzdata socat openssl > /dev/null 2>&1
-            ;;
-        *)
-            apt-get update > /dev/null 2>&1 && apt install -y -q cron curl tar tzdata socat openssl > /dev/null 2>&1
-            ;;
-    esac
+    apt-get update > /dev/null 2>&1 && apt-get install -y -q cron curl tar tzdata socat openssl > /dev/null 2>&1
 }
 
 # Delegate only to releases that can honor and persist the administrator's choice.
@@ -347,21 +315,7 @@ update_x-ui() {
     for name in x-ui x-ui.sh bin/xray-linux-amd64; do
         [[ -s "$candidate/$name" && ! -L "$candidate/$name" ]] || _fail "The archive is missing $name."
     done
-    if [[ "$release" == "alpine" ]]; then
-        unit_name=x-ui.rc
-        if [[ ! -s "$candidate/$unit_name" ]]; then
-            script_ref="$tag_version"
-            [[ "$script_ref" != "dev-latest" ]] || script_ref=main
-            download_release -fLsS -o "$candidate/$unit_name" "$xui_raw/$script_ref/$unit_name" ||
-                _fail "Cannot download the Alpine service script."
-        fi
-    else
-        case "$release" in
-            ubuntu|debian|armbian) unit_name=x-ui.service.debian ;;
-            arch|manjaro|parch) unit_name=x-ui.service.arch ;;
-            *) unit_name=x-ui.service.rhel ;;
-        esac
-    fi
+    unit_name=x-ui.service.debian
     [[ -s "$candidate/$unit_name" ]] || _fail "The archive is missing $unit_name."
     chmod +x "$candidate/x-ui" "$candidate/x-ui.sh" "$candidate/bin/xray-linux-amd64"
     [[ ! -e "$candidate/bin/config.json" ]] || _fail "The archive must not contain a runtime config.json."
@@ -385,11 +339,7 @@ update_x-ui() {
     chown -R root:root "$candidate" && chmod -R go-w "$candidate" || _fail "Cannot secure staged program files."
 
     echo "All update resources are verified; stopping x-ui."
-    if [[ "$release" == "alpine" ]]; then
-        rc-service x-ui stop || _fail "Cannot stop x-ui; the installation was not changed."
-    else
-        systemctl stop x-ui || _fail "Cannot stop x-ui; the installation was not changed."
-    fi
+    systemctl stop x-ui || _fail "Cannot stop x-ui; the installation was not changed."
     # Copy the new program/resources without removing custom bin files, database
     # stores or certificate paths. The archive does not contain runtime config.json.
     cp -a "$candidate/." "$xui_folder/" || _fail "Cannot install the new program files."
@@ -409,16 +359,9 @@ update_x-ui() {
     "$xui_folder/x-ui" migrate || _fail "Database migration failed; x-ui remains stopped."
     config_after_update || _fail "Cannot finish panel settings; x-ui remains stopped."
     setup_fail2ban
-    if [[ "$release" == "alpine" ]]; then
-        cp "$candidate/$unit_name" /etc/init.d/x-ui && chmod 755 /etc/init.d/x-ui ||
-            _fail "Cannot install the Alpine service script."
-        rc-update add x-ui || _fail "Cannot enable x-ui."
-        rc-service x-ui start || _fail "Cannot start x-ui."
-    else
-        _install_xui_service_unit "$candidate/$unit_name" false || _fail "Cannot install the service unit."
-        systemctl daemon-reload && systemctl enable x-ui && systemctl start x-ui ||
-            _fail "Cannot start x-ui."
-    fi
+    _install_xui_service_unit "$candidate/$unit_name" false || _fail "Cannot install the service unit."
+    systemctl daemon-reload && systemctl enable x-ui && systemctl start x-ui ||
+        _fail "Cannot start x-ui."
     echo "x-ui $tag_version update finished."
 }
 

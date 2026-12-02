@@ -31,6 +31,10 @@ else
     exit 1
 fi
 echo "The OS release is: $release"
+case "${release}" in
+    ubuntu | debian) ;;
+    *) echo "Only Debian and Ubuntu (Linux amd64) are supported." >&2; exit 1 ;;
+esac
 
 arch() {
     case "$(uname -m)" in
@@ -98,33 +102,7 @@ is_port_in_use() {
 }
 
 install_base() {
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y && yum install -y cronie curl tar tzdata socat ca-certificates openssl
-            else
-                dnf makecache -y && dnf install -y -q cronie curl tar tzdata socat ca-certificates openssl
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm cronie curl tar tzdata socat ca-certificates openssl
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper refresh && zypper -q install -y cron curl tar timezone socat ca-certificates openssl
-            ;;
-        alpine)
-            apk update && apk add dcron curl tar tzdata socat ca-certificates openssl
-            ;;
-        *)
-            apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl
-            ;;
-    esac
+    apt-get update && apt-get install -y -q cron curl tar tzdata socat ca-certificates openssl
 }
 
 gen_random_string() {
@@ -219,52 +197,8 @@ install_postgres_local() {
     local pg_host="127.0.0.1"
     local pg_port="5432"
 
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update >&2 && apt-get install -y -q postgresql >&2 || return 1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf install -y -q postgresql-server postgresql-contrib >&2 || return 1
-            [[ -d /var/lib/pgsql/data && -f /var/lib/pgsql/data/PG_VERSION ]] || postgresql-setup --initdb >&2 || return 1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum install -y postgresql-server postgresql-contrib >&2 || return 1
-            else
-                dnf install -y -q postgresql-server postgresql-contrib >&2 || return 1
-            fi
-            [[ -d /var/lib/pgsql/data && -f /var/lib/pgsql/data/PG_VERSION ]] || postgresql-setup --initdb >&2 || return 1
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm postgresql >&2 || return 1
-            if [[ ! -f /var/lib/postgres/data/PG_VERSION ]]; then
-                sudo -u postgres initdb -D /var/lib/postgres/data >&2 || return 1
-            fi
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper -q install -y postgresql-server postgresql-contrib >&2 || return 1
-            if [[ ! -f /var/lib/pgsql/data/PG_VERSION ]]; then
-                install -d -o postgres -g postgres -m 700 /var/lib/pgsql/data >&2 || return 1
-                su - postgres -c "initdb -D /var/lib/pgsql/data" >&2 || return 1
-            fi
-            ;;
-        alpine)
-            apk add --no-cache postgresql postgresql-contrib >&2 || return 1
-            if [[ ! -f /var/lib/postgresql/data/PG_VERSION ]]; then
-                /etc/init.d/postgresql setup >&2 || return 1
-            fi
-            rc-update add postgresql default >&2 2> /dev/null || true
-            rc-service postgresql start >&2 || return 1
-            ;;
-        *)
-            echo -e "${red}Unsupported distro for automatic PostgreSQL install: ${release}${plain}" >&2
-            return 1
-            ;;
-    esac
-
-    if [[ "${release}" != "alpine" ]]; then
-        systemctl enable --now postgresql >&2 || return 1
-    fi
+    apt-get update >&2 && apt-get install -y -q postgresql >&2 || return 1
+    systemctl enable --now postgresql >&2 || return 1
 
     # Wait briefly for the server to accept connections.
     local i
@@ -328,33 +262,7 @@ ensure_pg_client() {
         return 0
     fi
     echo -e "${yellow}Installing PostgreSQL client tools (pg_dump/pg_restore) for in-panel backup...${plain}" >&2
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update >&2 && apt-get install -y -q postgresql-client >&2 || return 1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf install -y -q postgresql >&2 || return 1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum install -y postgresql >&2 || return 1
-            else
-                dnf install -y -q postgresql >&2 || return 1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm postgresql >&2 || return 1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper -q install -y postgresql >&2 || return 1
-            ;;
-        alpine)
-            apk add --no-cache postgresql-client >&2 || return 1
-            ;;
-        *)
-            return 1
-            ;;
-    esac
+    apt-get update >&2 && apt-get install -y -q postgresql-client >&2 || return 1
     command -v pg_dump > /dev/null 2>&1 && command -v pg_restore > /dev/null 2>&1
 }
 
@@ -899,11 +807,7 @@ prompt_and_setup_ssl() {
             ipv6_addr="${ipv6_addr// /}" # Trim whitespace
 
             # Stop panel if running (port 80 needed)
-            if [[ $release == "alpine" ]]; then
-                rc-service x-ui stop > /dev/null 2>&1
-            else
-                systemctl stop x-ui > /dev/null 2>&1
-            fi
+            systemctl stop x-ui > /dev/null 2>&1
 
             setup_ip_certificate "${server_ip}" "${ipv6_addr}"
             if [ $? -eq 0 ]; then
@@ -1360,11 +1264,7 @@ EOF
 }
 
 xui_env_file_path() {
-    case "$release" in
-        ubuntu | debian | armbian) printf '/etc/default/x-ui\n' ;;
-        arch | manjaro | parch | alpine) printf '/etc/conf.d/x-ui\n' ;;
-        *) printf '/etc/sysconfig/x-ui\n' ;;
-    esac
+    printf '/etc/default/x-ui\n'
 }
 
 load_xui_env() {
@@ -1534,11 +1434,7 @@ install_x-ui() {
 
     # Stop x-ui service and remove old resources
     if [[ -e ${xui_folder}/ ]]; then
-        if [[ $release == "alpine" ]]; then
-            rc-service x-ui stop
-        else
-            systemctl stop x-ui
-        fi
+        systemctl stop x-ui
         rm ${xui_folder}/ -rf
     fi
 
@@ -1592,102 +1488,42 @@ install_x-ui() {
         fi
     fi
 
-    if [[ $release == "alpine" ]]; then
-        xui_rc_temp="/etc/init.d/x-ui.tmp.$$"
-        rm -f "${xui_rc_temp}"
-        cp x-ui.rc "${xui_rc_temp}"
-        if [[ $? -ne 0 ]]; then
-            rm -f "${xui_rc_temp}"
-            echo -e "${red}Failed to download x-ui.rc${plain}"
-            exit 1
-        fi
-        if [[ ! -s "${xui_rc_temp}" ]]; then
-            rm -f "${xui_rc_temp}"
-            echo -e "${red}Downloaded x-ui.rc is empty${plain}"
-            exit 1
-        fi
-        mv -f "${xui_rc_temp}" /etc/init.d/x-ui
-        if [[ $? -ne 0 ]]; then
-            rm -f "${xui_rc_temp}"
-            echo -e "${red}Failed to install x-ui.rc${plain}"
-            exit 1
-        fi
-        chmod +x /etc/init.d/x-ui
-        rc-update add x-ui
-        rc-service x-ui restart
-    else
-        # Install systemd service file
-        service_installed=false
+    service_installed=false
 
-        if [ -f "x-ui.service" ]; then
-            echo -e "${green}Found x-ui.service in extracted files, installing...${plain}"
-            if _install_xui_service_unit "x-ui.service" "false"; then
-                service_installed=true
-            fi
-        fi
-
-        if [ "$service_installed" = false ]; then
-            case "${release}" in
-                ubuntu | debian | armbian)
-                    if [ -f "x-ui.service.debian" ]; then
-                        echo -e "${green}Found x-ui.service.debian in extracted files, installing...${plain}"
-                        if _install_xui_service_unit "x-ui.service.debian" "false"; then
-                            service_installed=true
-                        fi
-                    fi
-                    ;;
-                arch | manjaro | parch)
-                    if [ -f "x-ui.service.arch" ]; then
-                        echo -e "${green}Found x-ui.service.arch in extracted files, installing...${plain}"
-                        if _install_xui_service_unit "x-ui.service.arch" "false"; then
-                            service_installed=true
-                        fi
-                    fi
-                    ;;
-                *)
-                    if [ -f "x-ui.service.rhel" ]; then
-                        echo -e "${green}Found x-ui.service.rhel in extracted files, installing...${plain}"
-                        if _install_xui_service_unit "x-ui.service.rhel" "false"; then
-                            service_installed=true
-                        fi
-                    fi
-                    ;;
-            esac
-        fi
-
-        # If service file not found in tar.gz, download from GitHub
-        if [ "$service_installed" = false ]; then
-            echo -e "${yellow}Service files not found in tar.gz, downloading from GitHub...${plain}"
-            case "${release}" in
-                ubuntu | debian | armbian)
-                    service_unit_url="${xui_raw}/main/x-ui.service.debian"
-                    ;;
-                arch | manjaro | parch)
-                    service_unit_url="${xui_raw}/main/x-ui.service.arch"
-                    ;;
-                *)
-                    service_unit_url="${xui_raw}/main/x-ui.service.rhel"
-                    ;;
-            esac
-
-            if ! _install_xui_service_unit "$service_unit_url" "true"; then
-                echo -e "${red}Failed to install x-ui.service from GitHub${plain}"
-                exit 1
-            fi
+    if [ -f "x-ui.service" ]; then
+        echo -e "${green}Found x-ui.service in extracted files, installing...${plain}"
+        if _install_xui_service_unit "x-ui.service" "false"; then
             service_installed=true
         fi
+    fi
 
-        if [ "$service_installed" = true ]; then
-            echo -e "${green}Setting up systemd unit...${plain}"
-            chown root:root ${xui_service}/x-ui.service > /dev/null 2>&1
-            chmod 644 ${xui_service}/x-ui.service > /dev/null 2>&1
-            systemctl daemon-reload
-            systemctl enable x-ui
-            systemctl restart x-ui
-        else
-            echo -e "${red}Failed to install x-ui.service file${plain}"
+    if [ "$service_installed" = false ] && [ -f "x-ui.service.debian" ]; then
+        echo -e "${green}Found x-ui.service.debian in extracted files, installing...${plain}"
+        if _install_xui_service_unit "x-ui.service.debian" "false"; then
+            service_installed=true
+        fi
+    fi
+
+    if [ "$service_installed" = false ]; then
+        echo -e "${yellow}Service files not found in tar.gz, downloading from GitHub...${plain}"
+        service_unit_url="${xui_raw}/main/x-ui.service.debian"
+        if ! _install_xui_service_unit "$service_unit_url" "true"; then
+            echo -e "${red}Failed to install x-ui.service from GitHub${plain}"
             exit 1
         fi
+        service_installed=true
+    fi
+
+    if [ "$service_installed" = true ]; then
+        echo -e "${green}Setting up systemd unit...${plain}"
+        chown root:root ${xui_service}/x-ui.service > /dev/null 2>&1
+        chmod 644 ${xui_service}/x-ui.service > /dev/null 2>&1
+        systemctl daemon-reload
+        systemctl enable x-ui
+        systemctl restart x-ui
+    else
+        echo -e "${red}Failed to install x-ui.service file${plain}"
+        exit 1
     fi
 
     echo -e "${green}x-ui ${tag_version}${plain} installation finished, it is running now..."
