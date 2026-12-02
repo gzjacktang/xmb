@@ -1,5 +1,8 @@
 # XMB（单主控 + 轻量 Agent 集群版）设计方案
 
+> [!NOTE]
+> 本文是 **v1** 的集群设计，仍然是 Agent 架构的基础说明。v2 重构见 [design/v2/PLAN.md](./design/v2/PLAN.md) 和 [design/v2/P0.md](./design/v2/P0.md)，两者冲突时以 v2 文档为准。
+
 基线：从 `3x-ui-lite` `v3.6.6`（`ff200d44b`）独立分支初始化，仓库地址 `https://github.com/gzjacktang/xmb`，本地目录 `/Users/wl/Desktop/ai修图/xmb`。与原有单机项目 `3x-ui-lite`（`gzjacktang/3x-ui`）完全隔离，互不覆盖。
 
 ## 一、已确认需求边界
