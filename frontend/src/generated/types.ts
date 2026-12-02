@@ -44,7 +44,6 @@ export interface AllSettingView {
   externalTrafficInformEnable: boolean;
   externalTrafficInformURI: string;
   hasApiToken: boolean;
-  hasNordSecret: boolean;
   hasTwoFactorToken: boolean;
   hasWarpSecret: boolean;
   pageSize: number;

@@ -40,6 +40,7 @@ func TestLiteAPIRouteSurface(t *testing.T) {
 		"/panel/api/server/descendants",
 		"/panel/api/setting/testSmtp",
 		"/panel/api/setting/testTgBot",
+		"/panel/api/xray/nord",
 		"/panel/api/xray/outbound-subs",
 		"/panel/api/openapi.json",
 	}
