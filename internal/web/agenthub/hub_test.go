@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,6 +84,12 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial failed: %v", err)
 	}
+	var agentWriteMu sync.Mutex
+	writeAgent := func(data []byte) error {
+		agentWriteMu.Lock()
+		defer agentWriteMu.Unlock()
+		return agentConn.WriteMessage(websocket.TextMessage, data)
+	}
 
 	helloWire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", agentproto.HelloPayload{
 		NodeGuid:     "guid-hk-1",
@@ -94,7 +101,7 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := agentConn.WriteMessage(websocket.TextMessage, helloWire); err != nil {
+	if err := writeAgent(helloWire); err != nil {
 		t.Fatal(err)
 	}
 
@@ -116,7 +123,7 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 					Tags:       []string{"n7-in-443-tcp"},
 					AppliedRev: 2,
 				})
-				_ = agentConn.WriteMessage(websocket.TextMessage, resp)
+				_ = writeAgent(resp)
 			} else if env.Kind == agentproto.KindTrafficAck {
 				var ack agentproto.TrafficAckPayload
 				if json.Unmarshal(env.Payload, &ack) == nil {
@@ -162,7 +169,7 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := agentConn.WriteMessage(websocket.TextMessage, trafficWire); err != nil {
+	if err := writeAgent(trafficWire); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -182,7 +189,9 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 		t.Fatal("timed out waiting for KindTrafficAck")
 	}
 
+	agentWriteMu.Lock()
 	_ = agentConn.Close()
+	agentWriteMu.Unlock()
 	<-agentDone
 
 	select {

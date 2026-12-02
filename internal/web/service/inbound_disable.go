@@ -26,11 +26,6 @@ type agentClientDropAction struct {
 	emails         []string
 }
 
-func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error) {
-	needRestart, count, _, err := s.disableInvalidInboundsWithActions(tx)
-	return needRestart, count, err
-}
-
 func (s *InboundService) disableInvalidInboundsWithActions(tx *gorm.DB) (bool, int64, []int, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
