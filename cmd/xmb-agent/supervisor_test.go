@@ -122,3 +122,64 @@ func TestUpgradeXrayRejectsInvalidVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisorTailLogAndFiltering(t *testing.T) {
+	sup := &XraySupervisor{
+		configPath: filepath.Join(t.TempDir(), "xray.json"),
+	}
+	w := &logPipeWriter{ring: &sup.logRing}
+	_, _ = w.Write([]byte("2026/12/03 10:00:00 from 127.0.0.1:50000 accepted tcp:127.0.0.1:0 [api -> api]\n"))
+	_, _ = w.Write([]byte("2026/12/03 10:00:01 from 203.0.113.5:51234 accepted tcp:openai.com:443 [n2-vless -> socks-ai] email: alice@test\n"))
+	_, _ = w.Write([]byte("2026/12/03 10:00:02 [Warning] [xmb-agent] connection reset\n"))
+
+	accessRes, err := sup.TailLog(agentproto.TailLogRequest{Kind: "access", Lines: 50})
+	if err != nil {
+		t.Fatalf("TailLog access error: %v", err)
+	}
+	if len(accessRes.Lines) != 1 || !strings.Contains(accessRes.Lines[0], "openai.com:443") {
+		t.Fatalf("unexpected access lines: %+v", accessRes.Lines)
+	}
+
+	errRes, err := sup.TailLog(agentproto.TailLogRequest{Kind: "error", Lines: 50})
+	if err != nil {
+		t.Fatalf("TailLog error kind failed: %v", err)
+	}
+	if len(errRes.Lines) != 1 || !strings.Contains(errRes.Lines[0], "[Warning]") {
+		t.Fatalf("unexpected error lines: %+v", errRes.Lines)
+	}
+}
+
+func TestSupervisorTestConfigAndScanReality(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script mock requires unix")
+	}
+	dir := t.TempDir()
+	mockBin := filepath.Join(dir, "xray")
+	if err := os.WriteFile(mockBin, []byte("#!/bin/sh\necho 'Configuration OK.'\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write mock xray: %v", err)
+	}
+	sup := &XraySupervisor{
+		xrayBin:    mockBin,
+		configPath: filepath.Join(dir, "xray.json"),
+		apiPort:    18085,
+	}
+	cfgRes, err := sup.TestConfig(agentproto.TestConfigRequest{Config: defaultBootstrapXrayConfig()})
+	if err != nil {
+		t.Fatalf("TestConfig error: %v", err)
+	}
+	if !cfgRes.OK {
+		t.Fatalf("expected TestConfig OK, got %+v", cfgRes)
+	}
+
+	scanRes, err := sup.ScanReality(agentproto.ScanRealityRequest{
+		Targets:   []string{"127.0.0.1:443"},
+		Port:      443,
+		TimeoutMs: 1000,
+	})
+	if err != nil {
+		t.Fatalf("ScanReality error: %v", err)
+	}
+	if len(scanRes.Results) != 1 || scanRes.Results[0].Feasible {
+		t.Fatalf("expected loopback scan to be blocked, got %+v", scanRes.Results)
+	}
+}

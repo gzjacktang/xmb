@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -24,9 +25,11 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/realityscan"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netpolicy"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
+	"github.com/mhsanaei/3x-ui/v3/internal/xrayprobe"
 )
 
 const (
@@ -61,6 +64,7 @@ type XraySupervisor struct {
 
 	statsMu  sync.Mutex
 	statsAPI xray.XrayAPI
+	logRing  supervisorLogRing
 }
 
 func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySupervisor {
@@ -431,6 +435,78 @@ func (s *XraySupervisor) RestartXray() (int64, error) {
 		return 0, err
 	}
 	return s.state.AppliedRev, nil
+}
+
+func (s *XraySupervisor) TestConfig(req agentproto.TestConfigRequest) (*agentproto.TestConfigResult, error) {
+	if req.Config == nil {
+		return &agentproto.TestConfigResult{OK: false, Output: "missing xray config"}, nil
+	}
+	s.mu.Lock()
+	xrayBin := s.xrayBin
+	env := s.xrayChildEnv()
+	workDir := filepath.Dir(s.configPath)
+	runtimeCfg := s.withLocalAPIInbound(req.Config)
+	s.mu.Unlock()
+
+	return xrayprobe.TestConfig(xrayBin, env, workDir, runtimeCfg, xrayCheckLimit), nil
+}
+
+func (s *XraySupervisor) TestOutbound(req agentproto.TestOutboundRequest) (*agentproto.TestOutboundResult, error) {
+	s.mu.Lock()
+	xrayBin := s.xrayBin
+	env := s.xrayChildEnv()
+	workDir := filepath.Dir(s.configPath)
+	s.mu.Unlock()
+
+	return xrayprobe.ProbeOutbound(xrayBin, env, workDir, req)
+}
+
+func (s *XraySupervisor) ScanReality(req agentproto.ScanRealityRequest) (*agentproto.ScanRealityResult, error) {
+	var timeout time.Duration
+	if req.TimeoutMs > 0 {
+		timeout = time.Duration(min(max(req.TimeoutMs, 1000), 20000)) * time.Millisecond
+	}
+	results, err := realityscan.ScanTargetList(req.Targets, req.Port, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return &agentproto.ScanRealityResult{Results: results}, nil
+}
+
+func (s *XraySupervisor) TailLog(req agentproto.TailLogRequest) (*agentproto.TailLogResult, error) {
+	lines := req.Lines
+	if lines <= 0 {
+		lines = 100
+	}
+	if lines > 500 {
+		lines = 500
+	}
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+
+	s.mu.Lock()
+	var logCfg map[string]any
+	if s.desiredConfig != nil && len(s.desiredConfig.LogConfig) > 0 {
+		_ = json.Unmarshal(s.desiredConfig.LogConfig, &logCfg)
+	}
+	s.mu.Unlock()
+
+	if logCfg != nil {
+		var filePath string
+		switch kind {
+		case "access":
+			filePath, _ = logCfg["access"].(string)
+		case "error":
+			filePath, _ = logCfg["error"].(string)
+		}
+		filePath = strings.TrimSpace(filePath)
+		if filePath != "" && filePath != "none" {
+			if fileLines, ok := tailLogFile(filePath, lines); ok {
+				return &agentproto.TailLogResult{Lines: fileLines}, nil
+			}
+		}
+	}
+
+	return &agentproto.TailLogResult{Lines: s.logRing.Tail(kind, lines)}, nil
 }
 
 func (s *XraySupervisor) DropUsers(req agentproto.DropUsersRequest) (int64, error) {
@@ -1177,14 +1253,16 @@ func (s *XraySupervisor) startLocked() error {
 	cmd := exec.CommandContext(context.Background(), s.xrayBin, "run", "-c", s.configPath)
 	cmd.Env = s.xrayChildEnv()
 	var errTail tailBuffer
-	cmd.Stderr = &errTail
-	cmd.Stdout = &errTail
+	cmd.Stderr = io.MultiWriter(&errTail, &logPipeWriter{ring: &s.logRing})
+	cmd.Stdout = &logPipeWriter{ring: &s.logRing}
 
 	if err := cmd.Start(); err != nil {
 		s.xrayState = "error"
 		s.xrayError = err.Error()
+		s.logRing.AppendLine(fmt.Sprintf("%s [Error] [xmb-agent] failed to start xray: %s", time.Now().Format("2006/01/02 15:04:05"), err.Error()))
 		return err
 	}
+	s.logRing.AppendLine(fmt.Sprintf("%s [Info] [xmb-agent] xray started (pid=%d)", time.Now().Format("2006/01/02 15:04:05"), cmd.Process.Pid))
 
 	done := make(chan struct{})
 	s.cmd = cmd
@@ -1218,6 +1296,7 @@ func (s *XraySupervisor) startLocked() error {
 			msg = waitErr.Error()
 		}
 		s.xrayError = msg
+		s.logRing.AppendLine(fmt.Sprintf("%s [Error] [xmb-agent] xray exited unexpectedly: %s", time.Now().Format("2006/01/02 15:04:05"), msg))
 	}(cmd, done, &errTail)
 
 	select {
@@ -1269,7 +1348,125 @@ func (s *XraySupervisor) withLocalAPIInbound(cfg *xray.Config) *xray.Config {
 	if len(out.RouterConfig) == 0 {
 		out.RouterConfig = json_util.RawMessage(`{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"}]}`)
 	}
+	logMap := map[string]any{"loglevel": "warning"}
+	if len(out.LogConfig) > 0 {
+		_ = json.Unmarshal(out.LogConfig, &logMap)
+	}
+	if _, hasAccess := logMap["access"]; !hasAccess {
+		logMap["access"] = ""
+	}
+	if _, hasError := logMap["error"]; !hasError {
+		logMap["error"] = ""
+	}
+	if encodedLog, err := json.Marshal(logMap); err == nil {
+		out.LogConfig = json_util.RawMessage(encodedLog)
+	}
 	return out
+}
+
+const maxSupervisorLogLines = 1000
+
+type supervisorLogRing struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (r *supervisorLogRing) AppendLine(line string) {
+	trimmed := strings.TrimRight(line, "\r\n")
+	if strings.TrimSpace(trimmed) == "" || strings.Contains(trimmed, "api -> api") {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lines = append(r.lines, trimmed)
+	if len(r.lines) > maxSupervisorLogLines {
+		r.lines = append([]string(nil), r.lines[len(r.lines)-maxSupervisorLogLines:]...)
+	}
+}
+
+func (r *supervisorLogRing) Tail(kind string, maxLines int) []string {
+	r.mu.Lock()
+	snapshot := make([]string, len(r.lines))
+	copy(snapshot, r.lines)
+	r.mu.Unlock()
+
+	filtered := make([]string, 0, min(len(snapshot), maxLines))
+	for _, line := range snapshot {
+		if !matchLogKind(line, kind) {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if len(filtered) > maxLines {
+		filtered = filtered[len(filtered)-maxLines:]
+	}
+	return filtered
+}
+
+func matchLogKind(line string, kind string) bool {
+	isAccess := strings.Contains(line, " accepted ") || strings.Contains(line, " rejected ")
+	switch kind {
+	case "access":
+		return isAccess
+	case "error":
+		return !isAccess
+	default:
+		return true
+	}
+}
+
+type logPipeWriter struct {
+	ring    *supervisorLogRing
+	mu      sync.Mutex
+	partial []byte
+}
+
+func (w *logPipeWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.partial = append(w.partial, p...)
+	for {
+		idx := bytes.IndexByte(w.partial, '\n')
+		if idx < 0 {
+			if len(w.partial) > 8192 {
+				w.ring.AppendLine(string(w.partial))
+				w.partial = w.partial[:0]
+			}
+			break
+		}
+		line := string(w.partial[:idx])
+		w.partial = w.partial[idx+1:]
+		w.ring.AppendLine(line)
+	}
+	return len(p), nil
+}
+
+func tailLogFile(path string, maxLines int) ([]string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+
+	var collected []string
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.Contains(line, "api -> api") {
+			continue
+		}
+		collected = append(collected, line)
+		if len(collected) > maxLines*2 {
+			collected = append([]string(nil), collected[len(collected)-maxLines:]...)
+		}
+	}
+	if scanner.Err() != nil {
+		return nil, false
+	}
+	if len(collected) > maxLines {
+		collected = collected[len(collected)-maxLines:]
+	}
+	return collected, true
 }
 
 type tailBuffer struct {

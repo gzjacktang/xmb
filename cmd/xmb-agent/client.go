@@ -355,6 +355,34 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 	case agentproto.MethodListTags:
 		_, rev, _, _, _, tags := c.supervisor.SnapshotStatus()
 		return agentproto.ListTagsResult{Tags: tags, AppliedRev: rev}, nil
+	case agentproto.MethodTestConfig:
+		var req agentproto.TestConfigRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return c.supervisor.TestConfig(req)
+	case agentproto.MethodTestOutbound:
+		var req agentproto.TestOutboundRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return c.supervisor.TestOutbound(req)
+	case agentproto.MethodScanReality:
+		var req agentproto.ScanRealityRequest
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+		}
+		return c.supervisor.ScanReality(req)
+	case agentproto.MethodTailLog:
+		var req agentproto.TailLogRequest
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+		}
+		return c.supervisor.TailLog(req)
 	default:
 		return nil, errors.New("unsupported method: " + method)
 	}

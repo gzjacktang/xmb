@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/realityscan"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -34,6 +35,10 @@ const (
 	MethodUpgradeXray   = "upgrade_xray"
 	MethodRestartXray   = "restart_xray"
 	MethodListTags      = "list_tags"
+	MethodTestConfig    = "test_config"
+	MethodTestOutbound  = "test_outbound"
+	MethodScanReality   = "scan_reality"
+	MethodTailLog       = "tail_log"
 )
 
 type Envelope struct {
@@ -171,6 +176,50 @@ type UpgradeXrayResult struct {
 	XrayVersion string `json:"xrayVersion"`
 	XrayState   string `json:"xrayState"`
 	XrayError   string `json:"xrayError,omitempty"`
+}
+
+type TestConfigRequest struct {
+	Config *xray.Config `json:"config"`
+}
+
+type TestConfigResult struct {
+	OK     bool   `json:"ok"`
+	Output string `json:"output,omitempty"`
+}
+
+type TestOutboundRequest struct {
+	Outbound     json.RawMessage `json:"outbound"`
+	AllOutbounds json.RawMessage `json:"allOutbounds,omitempty"`
+	URL          string          `json:"url,omitempty"`
+	TimeoutMs    int             `json:"timeoutMs,omitempty"`
+}
+
+type TestOutboundResult struct {
+	OK        bool   `json:"ok"`
+	LatencyMs int64  `json:"latencyMs,omitempty"`
+	Status    int    `json:"status,omitempty"`
+	EgressIP  string `json:"egressIp,omitempty"`
+	Country   string `json:"country,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+type ScanRealityRequest struct {
+	Targets   []string `json:"targets,omitempty"`
+	Port      int      `json:"port,omitempty"`
+	TimeoutMs int      `json:"timeoutMs,omitempty"`
+}
+
+type ScanRealityResult struct {
+	Results []*realityscan.RealityScanResult `json:"results"`
+}
+
+type TailLogRequest struct {
+	Kind  string `json:"kind,omitempty"`
+	Lines int    `json:"lines,omitempty"`
+}
+
+type TailLogResult struct {
+	Lines []string `json:"lines"`
 }
 
 func HashToken(plain string) string {

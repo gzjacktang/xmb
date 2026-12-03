@@ -80,8 +80,11 @@ func run(root, outDir string) error {
 				"AgentNodeProvisionResult",
 				"InboundOption",
 				"NodeFormInput",
-				"RealityScanResult",
 			),
+		},
+		{
+			Path:        resolveRel(root, "internal/realityscan"),
+			StructAllow: setOf("RealityScanResult"),
 		},
 		{
 			Path:        resolveRel(root, "internal/web/service/panel"),
