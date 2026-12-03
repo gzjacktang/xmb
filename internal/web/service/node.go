@@ -23,57 +23,164 @@ import (
 
 type NodeService struct{}
 
+type NodeFormInput struct {
+	Name          string `json:"name" form:"name"`
+	Address       string `json:"address" form:"address"`
+	PublicHost    string `json:"publicHost" form:"publicHost"`
+	Role          string `json:"role" form:"role"`
+	CountryCode   string `json:"countryCode" form:"countryCode"`
+	Provider      string `json:"provider" form:"provider"`
+	Remark        string `json:"remark" form:"remark"`
+	SortOrder     int    `json:"sortOrder" form:"sortOrder"`
+	QuotaBytes    int64  `json:"quotaBytes" form:"quotaBytes"`
+	QuotaMode     string `json:"quotaMode" form:"quotaMode"`
+	QuotaResetDay int    `json:"quotaResetDay" form:"quotaResetDay"`
+	QuotaAction   string `json:"quotaAction" form:"quotaAction"`
+	Enable        *bool  `json:"enable" form:"enable"`
+}
+
+func normalizeNodeRole(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "relay":
+		return "relay"
+	case "both":
+		return "both"
+	default:
+		return "landing"
+	}
+}
+
+func normalizeQuotaMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "out":
+		return "out"
+	case "max":
+		return "max"
+	default:
+		return "both"
+	}
+}
+
+func normalizeQuotaAction(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "disable":
+		return "disable"
+	default:
+		return "alert"
+	}
+}
+
+func normalizeQuotaResetDay(day int) int {
+	if day < 1 || day > 28 {
+		return 1
+	}
+	return day
+}
+
+func normalizeCountryCode(cc string) string {
+	cc = strings.ToUpper(strings.TrimSpace(cc))
+	if len(cc) != 2 {
+		return ""
+	}
+	for _, r := range cc {
+		if r < 'A' || r > 'Z' {
+			return ""
+		}
+	}
+	return cc
+}
+
 func (s *NodeService) GetAll() ([]*model.Node, error) {
 	db := database.GetDB()
 	var nodes []*model.Node
-	err := db.Model(model.Node{}).Order("id asc").Find(&nodes).Error
+	err := db.Model(model.Node{}).
+		Order("CASE WHEN mode = 'local' THEN 0 ELSE 1 END ASC, sort_order ASC, id ASC").
+		Find(&nodes).Error
 	if err != nil || len(nodes) == 0 {
 		return nodes, err
 	}
+	localID := database.LocalNodeID()
+	xraySvc := XrayService{}
 	for _, n := range nodes {
 		if n.InboundTags == nil {
 			n.InboundTags = []string{}
+		}
+		if n.Role == "" {
+			n.Role = "landing"
+		}
+		if n.QuotaMode == "" {
+			n.QuotaMode = "both"
+		}
+		if n.QuotaResetDay <= 0 {
+			n.QuotaResetDay = 1
+		}
+		if n.QuotaAction == "" {
+			n.QuotaAction = "alert"
+		}
+		if n.IsLocal() {
+			n.Status = "online"
+			n.XrayVersion = xraySvc.GetXrayVersion()
+			if xraySvc.IsXrayRunning() {
+				n.XrayState = "running"
+				n.XrayError = ""
+			} else {
+				n.XrayState = "stop"
+				n.XrayError = xraySvc.GetXrayResult()
+			}
 		}
 	}
 
 	type inboundRow struct {
 		Id     int
-		NodeID int `gorm:"column:node_id"`
+		NodeID *int  `gorm:"column:node_id"`
+		Up     int64 `gorm:"column:up"`
+		Down   int64 `gorm:"column:down"`
 	}
 	var inboundRows []inboundRow
 	if err := db.Table("inbounds").
-		Select("id, node_id").
-		Where("node_id IS NOT NULL").
+		Select("id, node_id, up, down").
 		Scan(&inboundRows).Error; err != nil {
 		return nodes, nil
 	}
-	if len(inboundRows) == 0 {
-		return nodes, nil
-	}
 	inboundsByNode := make(map[int][]int, len(nodes))
+	upByNode := make(map[int]int64, len(nodes))
+	downByNode := make(map[int]int64, len(nodes))
 	for _, row := range inboundRows {
-		inboundsByNode[row.NodeID] = append(inboundsByNode[row.NodeID], row.Id)
+		nid := localID
+		if row.NodeID != nil && *row.NodeID > 0 {
+			nid = *row.NodeID
+		}
+		if nid <= 0 {
+			continue
+		}
+		inboundsByNode[nid] = append(inboundsByNode[nid], row.Id)
+		upByNode[nid] += row.Up
+		downByNode[nid] += row.Down
 	}
 
 	type clientCountRow struct {
-		NodeID int `gorm:"column:node_id"`
-		Count  int `gorm:"column:count"`
+		NodeID *int `gorm:"column:node_id"`
+		Count  int  `gorm:"column:count"`
 	}
 	var clientCounts []clientCountRow
 	if err := db.Raw(`
 		SELECT inbounds.node_id AS node_id, COUNT(DISTINCT client_inbounds.client_id) AS count
 		FROM inbounds
 		JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id
-		WHERE inbounds.node_id IS NOT NULL
 		GROUP BY inbounds.node_id
 	`).Scan(&clientCounts).Error; err == nil {
+		countByNode := make(map[int]int, len(nodes))
 		for _, row := range clientCounts {
-			for _, n := range nodes {
-				if n.Id == row.NodeID {
-					n.ClientCount = row.Count
-					break
-				}
+			nid := localID
+			if row.NodeID != nil && *row.NodeID > 0 {
+				nid = *row.NodeID
 			}
+			if nid > 0 {
+				countByNode[nid] += row.Count
+			}
+		}
+		for _, n := range nodes {
+			n.ClientCount = countByNode[n.Id]
 		}
 	}
 
@@ -83,10 +190,17 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 	statuses, _ := s.nodeClientStatuses()
 	seen := make(map[int]map[int]struct{}, len(nodes))
 	for _, st := range statuses {
-		clientsSeen := seen[st.NodeID]
+		nid := st.NodeID
+		if nid <= 0 {
+			nid = localID
+		}
+		if nid <= 0 {
+			continue
+		}
+		clientsSeen := seen[nid]
 		if clientsSeen == nil {
 			clientsSeen = make(map[int]struct{})
-			seen[st.NodeID] = clientsSeen
+			seen[nid] = clientsSeen
 		}
 		if _, dup := clientsSeen[st.ClientID]; dup {
 			continue
@@ -94,22 +208,31 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 		clientsSeen[st.ClientID] = struct{}{}
 		switch {
 		case st.Depleted:
-			depletedByNode[st.NodeID]++
+			depletedByNode[nid]++
 		case st.Disabled:
-			disabledByNode[st.NodeID]++
+			disabledByNode[nid]++
 		default:
-			activeByNode[st.NodeID]++
+			activeByNode[nid]++
 		}
 	}
 	onlineByGuid := s.onlineEmailsByGuid()
 	selfGuid, _ := (&SettingService{}).GetPanelGuid()
 	ambiguous := ambiguousNodeGuids(nodes, selfGuid)
+	liveUpByNode, liveDownByNode := snapshotAgentNodeSpeeds()
 	for _, n := range nodes {
 		n.InboundCount = len(inboundsByNode[n.Id])
+		n.InboundUp = upByNode[n.Id]
+		n.InboundDown = downByNode[n.Id]
+		n.LiveUp = liveUpByNode[n.Id]
+		n.LiveDown = liveDownByNode[n.Id]
 		n.DepletedCount = depletedByNode[n.Id]
 		n.DisabledCount = disabledByNode[n.Id]
 		n.ActiveCount = activeByNode[n.Id]
-		n.OnlineCount = len(onlineByGuid[effectiveNodeGuid(n, ambiguous)])
+		if n.IsLocal() {
+			n.OnlineCount = len(onlineByGuid[selfGuid])
+		} else {
+			n.OnlineCount = len(onlineByGuid[effectiveNodeGuid(n, ambiguous)])
+		}
 	}
 
 	return nodes, nil
@@ -136,12 +259,11 @@ func (s *NodeService) nodeClientStatuses() ([]nodeClientStatus, error) {
 	}
 	var rows []row
 	if err := database.GetDB().Table("inbounds").
-		Select("inbounds.id AS inbound_id, inbounds.node_id AS node_id, clients.id AS client_id, " +
+		Select("inbounds.id AS inbound_id, COALESCE(inbounds.node_id, 0) AS node_id, clients.id AS client_id, " +
 			"clients.enable AS enable, ct.total AS total, ct.up AS up, ct.down AS down, ct.expiry_time AS expiry_time").
 		Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
 		Joins("JOIN clients ON clients.id = client_inbounds.client_id").
 		Joins("LEFT JOIN client_traffics ct ON ct.email = clients.email").
-		Where("inbounds.node_id IS NOT NULL").
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -262,6 +384,24 @@ func normalizeBasePath(p string) string {
 func (s *NodeService) normalize(n *model.Node) error {
 	n.Name = strings.TrimSpace(n.Name)
 	n.ApiToken = strings.TrimSpace(n.ApiToken)
+	n.Provider = strings.TrimSpace(n.Provider)
+	n.CountryCode = normalizeCountryCode(n.CountryCode)
+	n.Role = normalizeNodeRole(n.Role)
+	n.QuotaMode = normalizeQuotaMode(n.QuotaMode)
+	n.QuotaAction = normalizeQuotaAction(n.QuotaAction)
+	n.QuotaResetDay = normalizeQuotaResetDay(n.QuotaResetDay)
+	if n.QuotaBytes < 0 {
+		n.QuotaBytes = 0
+	}
+	if strings.TrimSpace(n.PublicHost) != "" {
+		ph, err := netsafe.NormalizeHost(n.PublicHost)
+		if err != nil {
+			return common.NewError(err.Error())
+		}
+		n.PublicHost = ph
+	} else {
+		n.PublicHost = ""
+	}
 	if n.Name == "" {
 		return common.NewError("node name is required")
 	}
@@ -272,6 +412,8 @@ func (s *NodeService) normalize(n *model.Node) error {
 				return common.NewError(err.Error())
 			}
 			n.Address = addr
+		} else {
+			n.Address = ""
 		}
 		if n.Port <= 0 {
 			n.Port = 443
@@ -281,6 +423,9 @@ func (s *NodeService) normalize(n *model.Node) error {
 		n.InboundSyncMode = "all"
 		n.InboundTags = nil
 		return nil
+	}
+	if strings.TrimSpace(n.Address) == "" && n.PublicHost != "" {
+		n.Address = n.PublicHost
 	}
 	addr, err := netsafe.NormalizeHost(n.Address)
 	if err != nil {

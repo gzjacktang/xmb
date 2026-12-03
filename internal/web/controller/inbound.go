@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
@@ -38,27 +39,31 @@ func isNodeEligibleInboundProtocol(p model.Protocol) bool {
 
 func (a *InboundController) validateInboundNodeAssignment(inbound *model.Inbound) error {
 	if inbound.NodeID == nil {
+		if lid := database.LocalNodeID(); lid > 0 {
+			inbound.NodeID = &lid
+		}
 		return nil
 	}
 	if *inbound.NodeID <= 0 {
-		inbound.NodeID = nil
+		if lid := database.LocalNodeID(); lid > 0 {
+			inbound.NodeID = &lid
+		} else {
+			inbound.NodeID = nil
+		}
 		return nil
 	}
-	if !isNodeEligibleInboundProtocol(inbound.Protocol) {
-		return common.NewError("protocol is not supported on remote nodes")
-	}
-	exists, err := a.nodeService.NodeExists(*inbound.NodeID)
-	if err != nil {
-		return err
-	}
-	if !exists {
+	node, err := a.nodeService.GetById(*inbound.NodeID)
+	if err != nil || node == nil {
 		return common.NewError("selected node does not exist")
+	}
+	if !node.IsLocal() && !isNodeEligibleInboundProtocol(inbound.Protocol) {
+		return common.NewError("protocol is not supported on remote nodes")
 	}
 	return nil
 }
 
 func triggerAgentSyncIfNeeded(nodeID *int) {
-	if nodeID == nil || *nodeID <= 0 {
+	if database.IsLocalNodeID(nodeID) {
 		return
 	}
 	if hub := agenthub.GetGlobal(); hub != nil {
@@ -421,8 +426,8 @@ func (a *InboundController) importInbound(c *gin.Context) {
 	inbound.Id = 0
 	inbound.UserId = user.Id
 	if inbound.NodeID != nil {
-		exists, nErr := a.nodeService.NodeExists(*inbound.NodeID)
-		if nErr != nil || !exists || !isNodeEligibleInboundProtocol(inbound.Protocol) {
+		node, nErr := a.nodeService.GetById(*inbound.NodeID)
+		if nErr != nil || node == nil || (!node.IsLocal() && !isNodeEligibleInboundProtocol(inbound.Protocol)) {
 			inbound.NodeID = nil
 		}
 	}

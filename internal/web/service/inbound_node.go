@@ -18,16 +18,34 @@ const nodeBulkPushThreshold = 32
 
 const onlineGracePeriodMs int64 = 20000
 
+func isLocalInboundNode(nodeID *int) bool {
+	return database.IsLocalNodeID(nodeID)
+}
+
+func isRemoteInboundNode(nodeID *int) bool {
+	return !database.IsLocalNodeID(nodeID)
+}
+
+func whereLocalInbound(q *gorm.DB, col string) *gorm.DB {
+	if lid := database.LocalNodeID(); lid > 0 {
+		return q.Where("("+col+" IS NULL OR "+col+" = ?)", lid)
+	}
+	return q.Where(col + " IS NULL")
+}
+
 func (s *InboundService) runtimeFor(ib *model.Inbound) (runtime.Runtime, error) {
 	mgr := runtime.GetManager()
 	if mgr == nil {
 		return nil, fmt.Errorf("runtime manager not initialised")
 	}
+	if isLocalInboundNode(ib.NodeID) {
+		return mgr.RuntimeFor(nil)
+	}
 	return mgr.RuntimeFor(ib.NodeID)
 }
 
 func (s *InboundService) nodePushPlan(ib *model.Inbound) (runtime.Runtime, bool, bool, error) {
-	if ib.NodeID == nil {
+	if isLocalInboundNode(ib.NodeID) {
 		rt, err := s.runtimeFor(ib)
 		if err != nil {
 			return nil, false, false, nil
@@ -39,7 +57,7 @@ func (s *InboundService) nodePushPlan(ib *model.Inbound) (runtime.Runtime, bool,
 	if err != nil {
 		return nil, false, false, err
 	}
-	if !enabled || status == "offline" {
+	if !enabled || status != "online" {
 		return nil, false, true, nil
 	}
 	rt, err := s.runtimeFor(ib)
@@ -50,7 +68,7 @@ func (s *InboundService) nodePushPlan(ib *model.Inbound) (runtime.Runtime, bool,
 }
 
 func (s *InboundService) NodeIsPending(nodeID *int) bool {
-	if nodeID == nil {
+	if isLocalInboundNode(nodeID) {
 		return false
 	}
 	return (&NodeService{}).IsNodePending(*nodeID)
@@ -63,7 +81,7 @@ func (s *InboundService) AnyNodePending(inboundIds []int) bool {
 	nodeSvc := NodeService{}
 	for _, id := range inboundIds {
 		ib, err := s.GetInbound(id)
-		if err != nil || ib.NodeID == nil {
+		if err != nil || isLocalInboundNode(ib.NodeID) {
 			continue
 		}
 		if nodeSvc.IsNodePending(*ib.NodeID) {

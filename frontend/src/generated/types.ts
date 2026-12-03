@@ -252,19 +252,27 @@ export interface Node {
   configDirty: boolean;
   configDirtyAt: number;
   configRev: number;
+  countryCode: string;
   createdAt: number;
   depletedCount: number;
   disabledCount: number;
   enable: boolean;
   firewallBackend?: string;
+  fwAppliedHash?: string;
+  fwEnabled: boolean;
+  fwSshPort: number;
   guid: string;
   id: number;
   inboundCount: number;
+  inboundDown: number;
   inboundSyncMode: string;
   inboundTags: string[];
+  inboundUp: number;
   lastError: string;
   lastHeartbeat: number;
   latencyMs: number;
+  liveDown: number;
+  liveUp: number;
   mode: string;
   name: string;
   onlineCount: number;
@@ -272,18 +280,48 @@ export interface Node {
   outboundTag: string;
   panelVersion: string;
   parentGuid?: string;
+  periodDown: number;
+  periodStart: number;
+  periodUp: number;
   pinnedCertSha256: string;
   port: number;
+  provider: string;
+  publicHost: string;
+  quotaAction: string;
+  quotaBytes: number;
+  quotaExceeded: boolean;
+  quotaMode: string;
+  quotaResetDay: number;
   remark: string;
   remoteIp?: string;
+  role: string;
   scheme: string;
+  sortOrder: number;
   status: string;
   tlsVerifyMode: string;
+  topoX?: number | null;
+  topoY?: number | null;
   transitive?: boolean;
   updatedAt: number;
   xrayError: string;
   xrayState: string;
   xrayVersion: string;
+}
+
+export interface NodeFormInput {
+  address: string;
+  countryCode: string;
+  enable?: boolean | null;
+  name: string;
+  provider: string;
+  publicHost: string;
+  quotaAction: string;
+  quotaBytes: number;
+  quotaMode: string;
+  quotaResetDay: number;
+  remark: string;
+  role: string;
+  sortOrder: number;
 }
 
 export interface OutboundTraffics {

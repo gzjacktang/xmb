@@ -71,19 +71,19 @@ func TestEffectiveNodeKey_FallsBackOnCollision(t *testing.T) {
 		}
 		return n
 	}
-	dupA := mk(1, "a", "shared")
-	mk(2, "b", "shared")
-	uniq := mk(3, "c", "solo")
-	masterClone := mk(4, "d", selfGuid)
+	dupA := mk(11, "a", "shared")
+	mk(12, "b", "shared")
+	uniq := mk(13, "c", "solo")
+	masterClone := mk(14, "d", selfGuid)
 
-	if got := effectiveNodeKey(dupA); got != "node:1" {
-		t.Errorf("node-node collision: got %q, want node:1", got)
+	if got := effectiveNodeKey(dupA); got != "node:11" {
+		t.Errorf("node-node collision: got %q, want node:11", got)
 	}
 	if got := effectiveNodeKey(uniq); got != "solo" {
 		t.Errorf("unique node: got %q, want solo", got)
 	}
-	if got := effectiveNodeKey(masterClone); got != "node:4" {
-		t.Errorf("master collision: got %q, want node:4", got)
+	if got := effectiveNodeKey(masterClone); got != "node:14" {
+		t.Errorf("master collision: got %q, want node:14", got)
 	}
 }
 
@@ -95,8 +95,8 @@ func TestMergeClientIpsByGuid_RemapsClonedNodeSubtree(t *testing.T) {
 	svc := &InboundService{}
 	now := time.Now().Unix()
 
-	n1 := &model.Node{Id: 1, Name: "A", Address: "10.0.0.1", Port: 2053, ApiToken: "t", Guid: "dup", Status: "online"}
-	n2 := &model.Node{Id: 2, Name: "B", Address: "10.0.0.2", Port: 2053, ApiToken: "t", Guid: "dup", Status: "online"}
+	n1 := &model.Node{Id: 11, Name: "A", Address: "10.0.0.1", Port: 2053, ApiToken: "t", Guid: "dup", Status: "online"}
+	n2 := &model.Node{Id: 12, Name: "B", Address: "10.0.0.2", Port: 2053, ApiToken: "t", Guid: "dup", Status: "online"}
 	for _, n := range []*model.Node{n1, n2} {
 		if err := db.Create(n).Error; err != nil {
 			t.Fatalf("create node: %v", err)
@@ -116,7 +116,7 @@ func TestMergeClientIpsByGuid_RemapsClonedNodeSubtree(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("want 1 attribution row, got %d", len(rows))
 	}
-	if rows[0].NodeGuid != "node:1" {
+	if rows[0].NodeGuid != "node:11" {
 		t.Errorf("cloned node IPs must be stored under node-unique key, got %q", rows[0].NodeGuid)
 	}
 }

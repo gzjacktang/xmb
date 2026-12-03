@@ -123,7 +123,7 @@ func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic
 
 	for _, traffic := range traffics {
 		if traffic.IsInbound {
-			err = tx.Model(&model.Inbound{}).Where("tag = ? AND node_id IS NULL", traffic.Tag).
+			err = whereLocalInbound(tx.Model(&model.Inbound{}), "node_id").Where("tag = ?", traffic.Tag).
 				Updates(map[string]any{
 					"up":   gorm.Expr(database.ClampedAddExpr("up"), traffic.Up),
 					"down": gorm.Expr(database.ClampedAddExpr("down"), traffic.Down),
@@ -334,7 +334,7 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 		if ib == nil {
 			continue
 		}
-		if ib.NodeID != nil {
+		if isRemoteInboundNode(ib.NodeID) {
 			dirtyNodes[*ib.NodeID] = struct{}{}
 		}
 		cs, gcErr := s.GetClients(ib)
@@ -394,7 +394,7 @@ func (s *InboundService) autoRenewClientsWithActions(tx *gorm.DB) (bool, int64, 
 			Joins("JOIN clients c ON c.id = ci.client_id").
 			Joins("JOIN inbounds i ON i.id = ci.inbound_id").
 			Joins("LEFT JOIN nodes n ON n.id = i.node_id").
-			Where("i.node_id IS NULL OR n.mode = ? OR n.agent_token_hash <> ''", "agent")).
+			Where("i.node_id IS NULL OR n.mode IN ? OR n.agent_token_hash <> ''", []string{"local", "agent"})).
 		Find(&traffics).Error
 	if err != nil {
 		return false, 0, nil, err
@@ -480,7 +480,7 @@ func (s *InboundService) autoRenewClientsWithActions(tx *gorm.DB) (bool, int64, 
 			if _, restore := lifecycleDisabled[email]; restore {
 				traffic.Enable = true
 				c["enable"] = true
-				if ib.NodeID == nil && ib.Enable {
+				if isLocalInboundNode(ib.NodeID) && ib.Enable {
 					clientsToAdd = append(clientsToAdd,
 						struct {
 							protocol string
@@ -495,7 +495,7 @@ func (s *InboundService) autoRenewClientsWithActions(tx *gorm.DB) (bool, int64, 
 			}
 			clients[client_index] = any(c)
 		}
-		if mutatedInbound && ib.NodeID != nil {
+		if mutatedInbound && isRemoteInboundNode(ib.NodeID) {
 			dirtyNodeSet[*ib.NodeID] = struct{}{}
 		}
 		settings["clients"] = clients
@@ -710,7 +710,7 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 					return false, perr
 				}
 				if !push {
-					if inbound.NodeID == nil {
+					if isLocalInboundNode(inbound.NodeID) {
 						needRestart = true
 					}
 					break
@@ -771,7 +771,7 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 				return err
 			}
 		}
-		if inbound != nil && inbound.NodeID != nil {
+		if inbound != nil && isRemoteInboundNode(inbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *inbound.NodeID)
 		}
 		return nil
@@ -782,7 +782,7 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 		applyRuntime()
 	}
 
-	if inbound != nil && inbound.NodeID != nil {
+	if inbound != nil && isRemoteInboundNode(inbound.NodeID) {
 		if rt, rterr := s.runtimeFor(inbound); rterr == nil {
 			if e := rt.ResetClientTraffic(context.Background(), inbound, clientEmail); e != nil {
 				logger.Warning("ResetClientTraffic: remote propagation to", rt.Name(), "failed:", e)
@@ -853,7 +853,7 @@ func (s *InboundService) ResetInboundTraffic(id int) error {
 	}
 
 	inbound, err := s.GetInbound(id)
-	if err == nil && inbound != nil && inbound.NodeID != nil {
+	if err == nil && inbound != nil && isRemoteInboundNode(inbound.NodeID) {
 		if rt, rterr := s.runtimeFor(inbound); rterr == nil {
 			if e := rt.ResetInboundTraffic(context.Background(), inbound); e != nil {
 				logger.Warning("ResetInboundTraffic: remote propagation to", rt.Name(), "failed:", e)

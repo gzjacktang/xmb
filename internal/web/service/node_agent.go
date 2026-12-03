@@ -77,6 +77,29 @@ func clearAgentLiveTraffic(nodeID int) {
 	agentLiveTrafficMu.Unlock()
 }
 
+func snapshotAgentNodeSpeeds() (map[int]int64, map[int]int64) {
+	cutoff := time.Now().Add(-15 * time.Second)
+	up := make(map[int]int64)
+	down := make(map[int]int64)
+	agentLiveTrafficMu.Lock()
+	for id, entry := range agentLiveTraffic {
+		if entry.updatedAt.Before(cutoff) {
+			continue
+		}
+		var sumUp, sumDown int64
+		for _, tr := range entry.inboundTraffics {
+			if tr != nil {
+				sumUp += tr.Up
+				sumDown += tr.Down
+			}
+		}
+		up[id] = sumUp / 5
+		down[id] = sumDown / 5
+	}
+	agentLiveTrafficMu.Unlock()
+	return up, down
+}
+
 func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, bool) {
 	hub := agenthub.GetGlobal()
 	cutoff := time.Now().Add(-15 * time.Second)
@@ -135,15 +158,37 @@ type AgentNodeProvisionResult struct {
 	InstallCommand string      `json:"installCommand" example:"curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'"`
 }
 
-func (s *NodeService) CreateAgentNode(name, address, remark string, enable bool, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
+func (s *NodeService) CreateAgentNode(in NodeFormInput, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
 	plain, prefix, hash, err := agentproto.GenerateToken()
 	if err != nil {
 		return nil, err
 	}
+	enable := true
+	if in.Enable != nil {
+		enable = *in.Enable
+	}
+	pubHost := strings.TrimSpace(in.PublicHost)
+	addr := strings.TrimSpace(in.Address)
+	if addr == "" && pubHost != "" {
+		addr = pubHost
+	}
+	if pubHost == "" && addr != "" {
+		pubHost = addr
+	}
 	n := &model.Node{
-		Name:             strings.TrimSpace(name),
-		Address:          strings.TrimSpace(address),
-		Remark:           strings.TrimSpace(remark),
+		Name:             strings.TrimSpace(in.Name),
+		Address:          addr,
+		PublicHost:       pubHost,
+		Role:             in.Role,
+		CountryCode:      in.CountryCode,
+		Provider:         in.Provider,
+		Remark:           strings.TrimSpace(in.Remark),
+		SortOrder:        in.SortOrder,
+		QuotaBytes:       in.QuotaBytes,
+		QuotaMode:        in.QuotaMode,
+		QuotaResetDay:    in.QuotaResetDay,
+		QuotaAction:      in.QuotaAction,
+		FwSshPort:        22,
 		Enable:           enable,
 		Mode:             "agent",
 		Scheme:           "https",
@@ -173,18 +218,42 @@ func (s *NodeService) CreateAgentNode(name, address, remark string, enable bool,
 	return s.buildProvisionResult(n, plain, reqHost, reqTLS), nil
 }
 
-func (s *NodeService) UpdateAgentNode(id int, name, address, remark string, enable bool) (*model.Node, error) {
+func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, error) {
 	db := database.GetDB()
 	existing := &model.Node{}
 	if err := db.Where("id = ?", id).First(existing).Error; err != nil {
 		return nil, err
 	}
-	existing.Name = strings.TrimSpace(name)
-	existing.Address = strings.TrimSpace(address)
-	existing.Remark = strings.TrimSpace(remark)
-	existing.Enable = enable
-	if existing.Mode == "" {
-		existing.Mode = "agent"
+	enable := existing.Enable
+	if in.Enable != nil {
+		enable = *in.Enable
+	}
+	existing.Name = strings.TrimSpace(in.Name)
+	existing.Remark = strings.TrimSpace(in.Remark)
+	existing.Role = in.Role
+	existing.CountryCode = in.CountryCode
+	existing.Provider = in.Provider
+	existing.SortOrder = in.SortOrder
+	existing.QuotaBytes = in.QuotaBytes
+	existing.QuotaMode = in.QuotaMode
+	existing.QuotaResetDay = in.QuotaResetDay
+	existing.QuotaAction = in.QuotaAction
+	existing.PublicHost = strings.TrimSpace(in.PublicHost)
+	if existing.IsLocal() {
+		existing.Enable = true
+		if strings.TrimSpace(in.Address) != "" {
+			existing.Address = strings.TrimSpace(in.Address)
+		}
+	} else {
+		existing.Enable = enable
+		addr := strings.TrimSpace(in.Address)
+		if addr == "" && existing.PublicHost != "" {
+			addr = existing.PublicHost
+		}
+		existing.Address = addr
+		if existing.Mode == "" {
+			existing.Mode = "agent"
+		}
 	}
 	if existing.Port <= 0 {
 		existing.Port = 443
@@ -193,15 +262,27 @@ func (s *NodeService) UpdateAgentNode(id int, name, address, remark string, enab
 		return nil, err
 	}
 	updates := map[string]any{
-		"name":    existing.Name,
-		"remark":  existing.Remark,
-		"address": existing.Address,
-		"enable":  existing.Enable,
-		"mode":    existing.Mode,
+		"name":            existing.Name,
+		"remark":          existing.Remark,
+		"address":         existing.Address,
+		"public_host":     existing.PublicHost,
+		"role":            existing.Role,
+		"country_code":    existing.CountryCode,
+		"provider":        existing.Provider,
+		"sort_order":      existing.SortOrder,
+		"quota_bytes":     existing.QuotaBytes,
+		"quota_mode":      existing.QuotaMode,
+		"quota_reset_day": existing.QuotaResetDay,
+		"quota_action":    existing.QuotaAction,
+		"enable":          existing.Enable,
+		"mode":            existing.Mode,
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(model.Node{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return err
+		}
+		if existing.IsLocal() {
+			return nil
 		}
 		return s.MarkNodeDirtyTx(tx, id)
 	}); err != nil {
@@ -210,11 +291,13 @@ func (s *NodeService) UpdateAgentNode(id int, name, address, remark string, enab
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)
 	}
-	if hub := agenthub.GetGlobal(); hub != nil {
-		if !enable {
-			hub.Disconnect(id, "node disabled")
-		} else {
-			hub.TriggerSync(id)
+	if !existing.IsLocal() {
+		if hub := agenthub.GetGlobal(); hub != nil {
+			if !existing.Enable {
+				hub.Disconnect(id, "node disabled")
+			} else {
+				hub.TriggerSync(id)
+			}
 		}
 	}
 	updated, err := s.GetById(id)
@@ -405,6 +488,9 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 		s.warnOnDuplicateGuid(nodeID, hello.NodeGuid)
 	}
 	db := database.GetDB()
+	if remoteIP != "" {
+		_ = db.Model(model.Node{}).Where("id = ? AND (public_host IS NULL OR public_host = '')", nodeID).Update("public_host", remoteIP).Error
+	}
 	if err := db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
 		logger.Warningf("agenthub: failed to update hello state for node %d: %v", nodeID, err)
 	}

@@ -49,7 +49,7 @@ func livePanelListeners() ([]panelListener, error) {
 }
 
 func (l panelListener) claims(ib *model.Inbound) bool {
-	return ib.NodeID == nil && ib.Port == l.port &&
+	return isLocalInboundNode(ib.NodeID) && ib.Port == l.port &&
 		inboundTransports(ib.Protocol, ib.StreamSettings, ib.Settings)&transportTCP != 0 &&
 		bindAddrOverlaps(l.bind, inboundBindAddr(ib))
 }
@@ -77,7 +77,7 @@ func checkPanelListenersFree(db *gorm.DB, next []panelListener) error {
 		ports = append(ports, l.port)
 	}
 	var rows []*model.Inbound
-	if err := db.Model(model.Inbound{}).Where("node_id IS NULL AND port IN ?", ports).
+	if err := whereLocalInbound(db.Model(model.Inbound{}), "node_id").Where("port IN ?", ports).
 		Order("id").Find(&rows).Error; err != nil {
 		return err
 	}
@@ -103,8 +103,8 @@ func (s *SettingService) PanelListenerCollisions() ([]string, error) {
 		ports = append(ports, l.port)
 	}
 	var rows []*model.Inbound
-	if err := database.GetDB().Model(model.Inbound{}).
-		Where("node_id IS NULL AND enable = ? AND port IN ?", true, ports).
+	if err := whereLocalInbound(database.GetDB().Model(model.Inbound{}), "node_id").
+		Where("enable = ? AND port IN ?", true, ports).
 		Order("id").Find(&rows).Error; err != nil {
 		return nil, err
 	}

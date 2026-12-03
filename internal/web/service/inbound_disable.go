@@ -32,9 +32,8 @@ func (s *InboundService) disableInvalidInboundsWithActions(tx *gorm.DB) (bool, i
 
 	if p != nil {
 		var tags []string
-		err := tx.Table("inbounds").
-			Select("inbounds.tag").
-			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+		err := whereLocalInbound(tx.Table("inbounds").Select("inbounds.tag"), "node_id").
+			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ?", now, true).
 			Scan(&tags).Error
 		if err != nil {
 			return false, 0, nil, err
@@ -52,8 +51,8 @@ func (s *InboundService) disableInvalidInboundsWithActions(tx *gorm.DB) (bool, i
 		s.xrayApi.Close()
 	}
 
-	result := tx.Model(model.Inbound{}).
-		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+	result := whereLocalInbound(tx.Model(model.Inbound{}), "node_id").
+		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ?", now, true).
 		Update("enable", false)
 	if result.Error != nil {
 		return needRestart, 0, nil, result.Error
@@ -68,7 +67,7 @@ func (s *InboundService) disableInvalidInboundsWithActions(tx *gorm.DB) (bool, i
 	err := tx.Table("inbounds").
 		Select("inbounds.id AS id, inbounds.node_id AS node_id").
 		Joins("JOIN nodes ON nodes.id = inbounds.node_id").
-		Where("((inbounds.total > 0 and inbounds.up + inbounds.down >= inbounds.total) or (inbounds.expiry_time > 0 and inbounds.expiry_time <= ?)) and inbounds.enable = ? and (nodes.mode = ? or nodes.agent_token_hash <> '')", now, true, "agent").
+		Where("((inbounds.total > 0 and inbounds.up + inbounds.down >= inbounds.total) or (inbounds.expiry_time > 0 and inbounds.expiry_time <= ?)) and inbounds.enable = ? and nodes.mode <> ? and (nodes.mode = ? or nodes.agent_token_hash <> '')", now, true, "local", "agent").
 		Scan(&agentRows).Error
 	if err != nil {
 		return needRestart, count, nil, err
@@ -102,20 +101,18 @@ func (s *InboundService) disableInvalidInboundsWithActions(tx *gorm.DB) (bool, i
 	return needRestart, count, disabledNodes, nil
 }
 
-// Match the same pre-reset quota state used by the periodic reset. Expired
-// inbounds and ones manually disabled below their cap must stay disabled.
-const quotaDisabledInboundCond = `enable = ? AND node_id IS NULL AND total > 0 AND up + down >= total AND (expiry_time <= 0 OR expiry_time > ?)`
+const quotaDisabledInboundCond = `enable = ? AND total > 0 AND up + down >= total AND (expiry_time <= 0 OR expiry_time > ?)`
 
 func quotaDisabledInboundIDs(db *gorm.DB, nowMs int64) ([]int, error) {
 	var ids []int
-	err := db.Model(&model.Inbound{}).Where("user_id > ?", 0).
+	err := whereLocalInbound(db.Model(&model.Inbound{}).Where("user_id > ?", 0), "node_id").
 		Where(quotaDisabledInboundCond, false, nowMs).Pluck("id", &ids).Error
 	return ids, err
 }
 
 func quotaDisabledInbound(db *gorm.DB, id int, nowMs int64) (bool, error) {
 	var count int64
-	err := db.Model(&model.Inbound{}).Where("id = ?", id).
+	err := whereLocalInbound(db.Model(&model.Inbound{}).Where("id = ?", id), "node_id").
 		Where(quotaDisabledInboundCond, false, nowMs).Count(&count).Error
 	return count > 0, err
 }
@@ -242,7 +239,7 @@ func (s *InboundService) disableInvalidClientsWithActions(tx *gorm.DB) (bool, in
 	remoteByInbound := make(map[int][]target)
 	remoteNodeIDSet := make(map[int]struct{})
 	for _, t := range targets {
-		if t.NodeID == nil {
+		if isLocalInboundNode(t.NodeID) {
 			localTargets = append(localTargets, t)
 			if localByInbound[t.InboundID] == nil {
 				localByInbound[t.InboundID] = make(map[string]struct{})

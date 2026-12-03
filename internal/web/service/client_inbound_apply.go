@@ -174,7 +174,7 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -182,29 +182,25 @@ func (s *ClientService) delInboundClients(inboundSvc *InboundService, inboundId 
 		return needRestart, txErr
 	}
 
-	// Resolve the node push plan once for the whole batch instead of per email.
 	var nodeRt runtime.Runtime
 	nodePush := false
-	if oldInbound.NodeID != nil {
+	if isRemoteInboundNode(oldInbound.NodeID) {
 		rt, push, _, perr := inboundSvc.nodePushPlan(oldInbound)
 		if perr != nil {
 			return needRestart, perr
 		}
 		nodeRt, nodePush = rt, push
-		// Large batches collapse into one reconcile push rather than M deletes.
 		if nodePush && len(targets) > nodeBulkPushThreshold {
 			nodePush = false
 		}
 	}
 
-	// Apply runtime deletes after commit — outside the serialized writer so a
-	// slow node call can't stall traffic accounting.
 	nodePushFailed := false
 	for _, t := range targets {
 		if len(t.email) == 0 {
 			continue
 		}
-		if oldInbound.NodeID == nil {
+		if isLocalInboundNode(oldInbound.NodeID) {
 			if t.needApiDel && t.notDepleted {
 				rt, rterr := inboundSvc.runtimeFor(oldInbound)
 				if rterr != nil {
@@ -443,7 +439,7 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 		if err := s.SyncInbound(tx, oldInbound.Id, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -451,9 +447,7 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 		return false, txErr
 	}
 
-	// Apply to the running runtime after commit — outside the serialized writer
-	// so a slow node call can't stall traffic accounting.
-	if oldInbound.NodeID == nil {
+	if isLocalInboundNode(oldInbound.NodeID) {
 		if !push {
 			needRestart = true
 		} else {
@@ -744,7 +738,7 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 		if err := s.SyncInbound(tx, oldInbound.Id, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -752,10 +746,8 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 		return false, txErr
 	}
 
-	// Apply to the running runtime after the DB is committed — outside the
-	// serialized writer so a slow node call can't stall traffic accounting.
 	if len(oldEmail) > 0 {
-		if oldInbound.NodeID == nil {
+		if isLocalInboundNode(oldInbound.NodeID) {
 			if !push {
 				needRestart = true
 			} else {
@@ -873,12 +865,9 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 		delStat = traffic != nil
 	}
 
-	// The runtime user is scoped to this inbound's tag + email, so the push plan
-	// is resolved independently of emailShared — a sibling inbound still carrying
-	// the email must not suppress removing the user from this inbound's Xray.
 	var rt runtime.Runtime
 	var push bool
-	if len(email) > 0 && (oldInbound.NodeID != nil || needApiDel) {
+	if len(email) > 0 && (isRemoteInboundNode(oldInbound.NodeID) || needApiDel) {
 		r, p, _, perr := inboundSvc.nodePushPlan(oldInbound)
 		if perr != nil {
 			return false, perr
@@ -886,8 +875,6 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 		rt, push = r, p
 	}
 
-	// Persist the deletion atomically, serialized against the traffic poll to
-	// avoid the cross-transaction lock-order deadlock (runSerializedTx).
 	if txErr := runSerializedTx(func(tx *gorm.DB) error {
 		if !emailShared && !keepTraffic {
 			if e := inboundSvc.DelClientIPs(tx, email); e != nil {
@@ -911,7 +898,7 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -919,12 +906,8 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 		return false, txErr
 	}
 
-	// Apply the runtime delete after commit — outside the serialized writer so a
-	// slow node call can't stall traffic accounting. Independent of emailShared:
-	// Xray users are keyed by inbound tag, so the user must be removed from this
-	// inbound's runtime even when the same email survives in another inbound.
 	if len(email) > 0 {
-		if oldInbound.NodeID == nil {
+		if isLocalInboundNode(oldInbound.NodeID) {
 			if needApiDel {
 				// Local inbound: a disabled client isn't in the running Xray, so only
 				// a live one (needApiDel) needs an API removal.

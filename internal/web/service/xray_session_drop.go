@@ -10,7 +10,7 @@ import (
 var pendingXraySessionDrop atomic.Bool
 
 func removalLeavesXraySessions(inbound *model.Inbound) bool {
-	if inbound == nil || !inbound.Enable || inbound.NodeID != nil {
+	if inbound == nil || !inbound.Enable || isRemoteInboundNode(inbound.NodeID) {
 		return false
 	}
 	return true

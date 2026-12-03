@@ -1030,6 +1030,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "format": "int64",
         "type": "integer"
       },
+      "countryCode": {
+        "example": "JP",
+        "type": "string"
+      },
       "createdAt": {
         "example": 1700000000,
         "format": "int64",
@@ -1050,6 +1054,15 @@ export const SCHEMAS: Record<string, unknown> = {
       "firewallBackend": {
         "type": "string"
       },
+      "fwAppliedHash": {
+        "type": "string"
+      },
+      "fwEnabled": {
+        "type": "boolean"
+      },
+      "fwSshPort": {
+        "type": "integer"
+      },
       "guid": {
         "description": "Guid is the remote panel's stable self-identifier (its panelGuid),\nlearned from each heartbeat. It is the globally stable node identity used\nto attribute online clients/inbounds to the physical node across a chain\nof nodes (#4983); panel-local autoincrement ids don't survive a hop.\nObserved-state only — never user-edited.",
         "type": "string"
@@ -1060,6 +1073,10 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "inboundCount": {
         "example": 5,
+        "type": "integer"
+      },
+      "inboundDown": {
+        "format": "int64",
         "type": "integer"
       },
       "inboundSyncMode": {
@@ -1075,6 +1092,10 @@ export const SCHEMAS: Record<string, unknown> = {
         },
         "type": "array"
       },
+      "inboundUp": {
+        "format": "int64",
+        "type": "integer"
+      },
       "lastError": {
         "type": "string"
       },
@@ -1085,6 +1106,14 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "latencyMs": {
         "example": 42,
+        "type": "integer"
+      },
+      "liveDown": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "liveUp": {
+        "format": "int64",
         "type": "integer"
       },
       "mode": {
@@ -1110,8 +1139,19 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "string"
       },
       "parentGuid": {
-        "description": "ParentGuid + Transitive are set only when a node is surfaced as part of a\nnode tree (#4983): direct nodes carry the master panel's own GUID, a\ntransitive sub-node carries its parent node's GUID. Transitive nodes are\nread-only projections (Id == 0, not persisted) — never edited or deployed.",
         "type": "string"
+      },
+      "periodDown": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "periodStart": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "periodUp": {
+        "format": "int64",
+        "type": "integer"
       },
       "pinnedCertSha256": {
         "type": "string"
@@ -1122,11 +1162,39 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
+      "provider": {
+        "example": "NetLab Global · AS4785",
+        "type": "string"
+      },
+      "publicHost": {
+        "example": "jp1.example.com",
+        "type": "string"
+      },
+      "quotaAction": {
+        "type": "string"
+      },
+      "quotaBytes": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "quotaExceeded": {
+        "type": "boolean"
+      },
+      "quotaMode": {
+        "type": "string"
+      },
+      "quotaResetDay": {
+        "type": "integer"
+      },
       "remark": {
         "type": "string"
       },
       "remoteIp": {
         "example": "203.0.113.10",
+        "type": "string"
+      },
+      "role": {
+        "example": "landing",
         "type": "string"
       },
       "scheme": {
@@ -1136,6 +1204,10 @@ export const SCHEMAS: Record<string, unknown> = {
         ],
         "example": "https",
         "type": "string"
+      },
+      "sortOrder": {
+        "example": 0,
+        "type": "integer"
       },
       "status": {
         "description": "Heartbeat-updated fields. UpdatedAt advances on every probe even when\nthe row is otherwise unchanged so the UI's \"last seen\" tooltip is\ntruthful without us having to read LastHeartbeat separately.",
@@ -1149,6 +1221,14 @@ export const SCHEMAS: Record<string, unknown> = {
           "pin"
         ],
         "type": "string"
+      },
+      "topoX": {
+        "nullable": true,
+        "type": "number"
+      },
+      "topoY": {
+        "nullable": true,
+        "type": "number"
       },
       "transitive": {
         "type": "boolean"
@@ -1181,33 +1261,112 @@ export const SCHEMAS: Record<string, unknown> = {
       "configDirty",
       "configDirtyAt",
       "configRev",
+      "countryCode",
       "createdAt",
       "depletedCount",
       "disabledCount",
       "enable",
+      "fwEnabled",
+      "fwSshPort",
       "guid",
       "id",
       "inboundCount",
+      "inboundDown",
       "inboundSyncMode",
       "inboundTags",
+      "inboundUp",
       "lastError",
       "lastHeartbeat",
       "latencyMs",
+      "liveDown",
+      "liveUp",
       "mode",
       "name",
       "onlineCount",
       "outboundTag",
       "panelVersion",
+      "periodDown",
+      "periodStart",
+      "periodUp",
       "pinnedCertSha256",
       "port",
+      "provider",
+      "publicHost",
+      "quotaAction",
+      "quotaBytes",
+      "quotaExceeded",
+      "quotaMode",
+      "quotaResetDay",
       "remark",
+      "role",
       "scheme",
+      "sortOrder",
       "status",
       "tlsVerifyMode",
       "updatedAt",
       "xrayError",
       "xrayState",
       "xrayVersion"
+    ],
+    "type": "object"
+  },
+  "NodeFormInput": {
+    "properties": {
+      "address": {
+        "type": "string"
+      },
+      "countryCode": {
+        "type": "string"
+      },
+      "enable": {
+        "nullable": true,
+        "type": "boolean"
+      },
+      "name": {
+        "type": "string"
+      },
+      "provider": {
+        "type": "string"
+      },
+      "publicHost": {
+        "type": "string"
+      },
+      "quotaAction": {
+        "type": "string"
+      },
+      "quotaBytes": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "quotaMode": {
+        "type": "string"
+      },
+      "quotaResetDay": {
+        "type": "integer"
+      },
+      "remark": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string"
+      },
+      "sortOrder": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "address",
+      "countryCode",
+      "name",
+      "provider",
+      "publicHost",
+      "quotaAction",
+      "quotaBytes",
+      "quotaMode",
+      "quotaResetDay",
+      "remark",
+      "role",
+      "sortOrder"
     ],
     "type": "object"
   },

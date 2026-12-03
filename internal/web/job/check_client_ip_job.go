@@ -135,11 +135,16 @@ func (j *CheckClientIpJob) runClusterScanIfApplicable() bool {
 	f2bReady := j.checkFail2BanInstalled()
 	localKick := func(email string, bannedIPs []string) {
 		var localInbounds []*model.Inbound
-		err := database.GetDB().Model(&model.Inbound{}).
+		q := database.GetDB().Model(&model.Inbound{}).
 			Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
 			Joins("JOIN clients ON clients.id = client_inbounds.client_id").
-			Where("clients.email = ? AND inbounds.enable = ? AND inbounds.node_id IS NULL", email, true).
-			Find(&localInbounds).Error
+			Where("clients.email = ? AND inbounds.enable = ?", email, true)
+		if lid := database.LocalNodeID(); lid > 0 {
+			q = q.Where("(inbounds.node_id IS NULL OR inbounds.node_id = ?)", lid)
+		} else {
+			q = q.Where("inbounds.node_id IS NULL")
+		}
+		err := q.Find(&localInbounds).Error
 		if err != nil {
 			return
 		}

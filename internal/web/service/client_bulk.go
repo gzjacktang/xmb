@@ -655,14 +655,11 @@ func (s *ClientService) bulkAdjustInboundClients(
 	prevSettings := oldInbound.Settings
 	oldInbound.Settings = string(newSettings)
 
-	// A flow change rewrites the user's xray config, which the lightweight
-	// UpdateUser push below does not carry. Local nodes reload via restart;
-	// remote nodes get a full reconcile (MarkNodeDirty) instead of a per-user push.
-	if flowChanged && oldInbound.NodeID == nil {
+	if flowChanged && isLocalInboundNode(oldInbound.NodeID) {
 		res.needRestart = true
 	}
 
-	if oldInbound.NodeID != nil {
+	if isRemoteInboundNode(oldInbound.NodeID) {
 		rt, push, _, perr := inboundSvc.nodePushPlan(oldInbound)
 		if perr != nil {
 			for email := range foundEmails {
@@ -714,7 +711,7 @@ func (s *ClientService) bulkAdjustInboundClients(
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -1041,7 +1038,7 @@ func (s *ClientService) bulkDelInboundClients(
 		}
 	}
 
-	if oldInbound.NodeID == nil {
+	if isLocalInboundNode(oldInbound.NodeID) {
 		rt, rterr := inboundSvc.runtimeFor(oldInbound)
 		if rterr != nil {
 			res.needRestart = true
@@ -1107,7 +1104,7 @@ func (s *ClientService) bulkDelInboundClients(
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -1616,7 +1613,7 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 		}
 		return res
 	}
-	if oldInbound.NodeID != nil && push && len(changed) > nodeBulkPushThreshold {
+	if isRemoteInboundNode(oldInbound.NodeID) && push && len(changed) > nodeBulkPushThreshold {
 		push = false
 	}
 
@@ -1631,7 +1628,7 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
 		}
 		return nil
@@ -1643,7 +1640,7 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 		return res
 	}
 
-	if oldInbound.NodeID == nil {
+	if isLocalInboundNode(oldInbound.NodeID) {
 		if !push {
 			res.needRestart = true
 		} else {

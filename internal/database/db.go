@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
@@ -30,7 +31,10 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-var db *gorm.DB
+var (
+	db          *gorm.DB
+	localNodeID atomic.Int64
+)
 
 const (
 	DialectSQLite   = "sqlite"
@@ -1411,7 +1415,79 @@ func InitDB(dbPath string) error {
 		return err
 	}
 
-	return runSeeders(isUsersEmpty)
+	if err := runSeeders(isUsersEmpty); err != nil {
+		return err
+	}
+
+	return ensureLocalMasterNode()
+}
+
+func ensureLocalMasterNode() error {
+	if db == nil {
+		return nil
+	}
+	var local model.Node
+	err := db.Where("mode = ?", "local").Order("id asc").First(&local).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		name := "主控"
+		var nameClash int64
+		if db.Model(&model.Node{}).Where("name = ?", name).Count(&nameClash).Error == nil && nameClash > 0 {
+			name = "主控 (本机)"
+		}
+		local = model.Node{
+			Name:            name,
+			Mode:            "local",
+			Role:            "landing",
+			Scheme:          "https",
+			Port:            443,
+			BasePath:        "/",
+			Enable:          true,
+			Status:          "online",
+			InboundSyncMode: "all",
+			InboundTags:     []string{},
+			QuotaMode:       "both",
+			QuotaResetDay:   1,
+			QuotaAction:     "alert",
+			FwSshPort:       22,
+		}
+		if err := db.Create(&local).Error; err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if local.Role == "" {
+		_ = db.Model(&model.Node{}).Where("id = ?", local.Id).Update("role", "landing").Error
+	}
+
+	localNodeID.Store(int64(local.Id))
+
+	if err := db.Model(&model.Inbound{}).Where("node_id IS NULL").Update("node_id", local.Id).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
+func LocalNodeID() int {
+	if id := int(localNodeID.Load()); id > 0 {
+		return id
+	}
+	if db == nil {
+		return 0
+	}
+	var local model.Node
+	if err := db.Select("id").Where("mode = ?", "local").Order("id asc").First(&local).Error; err == nil && local.Id > 0 {
+		localNodeID.Store(int64(local.Id))
+		return local.Id
+	}
+	return 0
+}
+
+func IsLocalNodeID(nodeID *int) bool {
+	if nodeID == nil || *nodeID <= 0 {
+		return true
+	}
+	lid := LocalNodeID()
+	return lid > 0 && *nodeID == lid
 }
 
 func restrictSQLiteFilePerms(dbPath string) error {
@@ -1455,6 +1531,7 @@ func envInt(key string, def int) int {
 }
 
 func CloseDB() error {
+	localNodeID.Store(0)
 	if db != nil {
 		sqlDB, err := db.DB()
 		if err != nil {

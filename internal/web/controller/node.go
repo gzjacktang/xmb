@@ -18,6 +18,7 @@ type NodeController struct {
 	nodeService    service.NodeService
 	serverService  service.ServerService
 	settingService service.SettingService
+	xrayService    service.XrayService
 }
 
 func NewNodeController(g *gin.RouterGroup) *NodeController {
@@ -39,13 +40,6 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/rotateToken/:id", a.rotateToken)
 	g.POST("/sync/:id", a.syncNode)
 	g.POST("/installXray/:id", a.installNodeXray)
-}
-
-type agentNodeFormRequest struct {
-	Name    string `json:"name" form:"name"`
-	Address string `json:"address" form:"address"`
-	Remark  string `json:"remark" form:"remark"`
-	Enable  *bool  `json:"enable" form:"enable"`
 }
 
 func requestOriginForAgent(c *gin.Context) (hostPort string, isTLS bool) {
@@ -75,17 +69,13 @@ func (a *NodeController) listNodes(c *gin.Context) {
 }
 
 func (a *NodeController) addNode(c *gin.Context) {
-	var req agentNodeFormRequest
+	var req service.NodeFormInput
 	if err := c.ShouldBind(&req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	enable := true
-	if req.Enable != nil {
-		enable = *req.Enable
-	}
 	reqHost, reqTLS := requestOriginForAgent(c)
-	res, err := a.nodeService.CreateAgentNode(req.Name, req.Address, req.Remark, enable, reqHost, reqTLS)
+	res, err := a.nodeService.CreateAgentNode(req, reqHost, reqTLS)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
@@ -99,16 +89,12 @@ func (a *NodeController) updateNode(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	var req agentNodeFormRequest
+	var req service.NodeFormInput
 	if err := c.ShouldBind(&req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	enable := true
-	if req.Enable != nil {
-		enable = *req.Enable
-	}
-	updated, err := a.nodeService.UpdateAgentNode(id, req.Name, req.Address, req.Remark, enable)
+	updated, err := a.nodeService.UpdateAgentNode(id, req)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
@@ -183,6 +169,16 @@ func (a *NodeController) syncNode(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	if n, getErr := a.nodeService.GetById(id); getErr == nil && n != nil && n.IsLocal() {
+		if a.xrayService.IsXrayRunning() {
+			if restartErr := a.xrayService.RestartXray(false); restartErr != nil {
+				jsonMsg(c, I18nWeb(c, "somethingWentWrong"), restartErr)
+				return
+			}
+		}
+		jsonMsg(c, I18nWeb(c, "pages.nodes.toasts.synced"), nil)
 		return
 	}
 	hub := agenthub.GetGlobal()

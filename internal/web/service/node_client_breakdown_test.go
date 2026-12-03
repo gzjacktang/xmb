@@ -18,10 +18,10 @@ func TestGetAll_ClientBreakdownMatchesByEmailNotStaleInboundId(t *testing.T) {
 	db := database.GetDB()
 	svc := NodeService{}
 
-	if err := db.Create(&model.Node{Id: 1, Name: "n", Address: "10.0.0.1", Port: 2053, ApiToken: "t", Guid: "g"}).Error; err != nil {
+	if err := db.Create(&model.Node{Id: 10, Name: "n", Address: "10.0.0.1", Port: 2053, ApiToken: "t", Guid: "g"}).Error; err != nil {
 		t.Fatalf("create node: %v", err)
 	}
-	nid := 1
+	nid := 10
 	ib := &model.Inbound{Tag: "n1-in", Enable: true, Port: 443, Protocol: model.VLESS, Settings: `{"clients":[]}`, NodeID: &nid}
 	if err := db.Create(ib).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
@@ -65,12 +65,12 @@ func TestGetAll_ClientBreakdownMatchesByEmailNotStaleInboundId(t *testing.T) {
 	}
 	var n *model.Node
 	for _, x := range nodes {
-		if x.Id == 1 {
+		if x.Id == 10 {
 			n = x
 		}
 	}
 	if n == nil {
-		t.Fatal("node 1 not found")
+		t.Fatal("node 10 not found")
 		return
 	}
 	if n.ClientCount != 3 {

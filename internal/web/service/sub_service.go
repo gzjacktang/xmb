@@ -174,7 +174,7 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			if node == nil || !node.Enable {
 				continue
 			}
-			hostOverride = node.Address
+			hostOverride = node.EffectivePublicHost()
 		}
 
 		client := *rec.ToClient()

@@ -225,7 +225,7 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 	// so a local user inbound reusing its port would leave Xray binding the
 	// port twice (#5304). Nodes run their own Xray, so this only applies to
 	// the local panel.
-	if inbound.NodeID == nil && inbound.Port == reservedAPIPort() &&
+	if isLocalInboundNode(inbound.NodeID) && inbound.Port == reservedAPIPort() &&
 		newBits&transportTCP != 0 && bindAddrOverlaps(loopbackBind, inboundBindAddr(inbound)) {
 		return &portConflictDetail{
 			Tag:        "api",
@@ -279,10 +279,10 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 }
 
 func sameNode(a, b *int) bool {
-	if a == nil && b == nil {
+	if isLocalInboundNode(a) && isLocalInboundNode(b) {
 		return true
 	}
-	if a == nil || b == nil {
+	if isLocalInboundNode(a) || isLocalInboundNode(b) {
 		return false
 	}
 	return *a == *b
@@ -304,11 +304,8 @@ func transportTagSuffix(b transportBits) string {
 	return "any"
 }
 
-// nodeTagPrefix scopes a tag to one remote node so the same listen+port
-// can live on the central panel and on a node without bumping the global
-// UNIQUE(inbounds.tag) constraint. nil → "" (local panel).
 func nodeTagPrefix(nodeID *int) string {
-	if nodeID == nil {
+	if isLocalInboundNode(nodeID) {
 		return ""
 	}
 	return fmt.Sprintf("n%d-", *nodeID)

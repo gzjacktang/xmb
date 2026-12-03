@@ -498,6 +498,24 @@ type Node struct {
 	InboundTags         []string `json:"inboundTags" form:"inboundTags" gorm:"serializer:json;column:inbound_tags"`
 	OutboundTag         string   `json:"outboundTag" form:"outboundTag" gorm:"column:outbound_tag"`
 	Mode                string   `json:"mode" form:"mode" gorm:"column:mode;default:''" example:"agent"`
+	Role                string   `json:"role" form:"role" gorm:"column:role;default:landing" example:"landing"`
+	CountryCode         string   `json:"countryCode" form:"countryCode" gorm:"column:country_code" example:"JP"`
+	Provider            string   `json:"provider" form:"provider" gorm:"column:provider" example:"NetLab Global · AS4785"`
+	PublicHost          string   `json:"publicHost" form:"publicHost" gorm:"column:public_host" example:"jp1.example.com"`
+	SortOrder           int      `json:"sortOrder" form:"sortOrder" gorm:"column:sort_order;default:0" example:"0"`
+	TopoX               *float64 `json:"topoX,omitempty" form:"topoX" gorm:"column:topo_x"`
+	TopoY               *float64 `json:"topoY,omitempty" form:"topoY" gorm:"column:topo_y"`
+	QuotaBytes          int64    `json:"quotaBytes" form:"quotaBytes" gorm:"column:quota_bytes;default:0"`
+	QuotaMode           string   `json:"quotaMode" form:"quotaMode" gorm:"column:quota_mode;default:both"`
+	QuotaResetDay       int      `json:"quotaResetDay" form:"quotaResetDay" gorm:"column:quota_reset_day;default:1"`
+	QuotaAction         string   `json:"quotaAction" form:"quotaAction" gorm:"column:quota_action;default:alert"`
+	PeriodUp            int64    `json:"periodUp" gorm:"column:period_up;default:0"`
+	PeriodDown          int64    `json:"periodDown" gorm:"column:period_down;default:0"`
+	PeriodStart         int64    `json:"periodStart" gorm:"column:period_start;default:0"`
+	QuotaExceeded       bool     `json:"quotaExceeded" gorm:"column:quota_exceeded;default:false"`
+	FwEnabled           bool     `json:"fwEnabled" form:"fwEnabled" gorm:"column:fw_enabled;default:false"`
+	FwSshPort           int      `json:"fwSshPort" form:"fwSshPort" gorm:"column:fw_ssh_port;default:22"`
+	FwAppliedHash       string   `json:"fwAppliedHash,omitempty" gorm:"column:fw_applied_hash"`
 	AgentTokenHash      string   `json:"-" gorm:"column:agent_token_hash;index"`
 	AgentTokenPrefix    string   `json:"agentTokenPrefix,omitempty" gorm:"column:agent_token_prefix" example:"xmbt_a1b2"`
 	AgentVersion        string   `json:"agentVersion,omitempty" gorm:"column:agent_version" example:"3.6.6"`
@@ -542,17 +560,17 @@ type Node struct {
 	// node's pre-existing inbounds; reconcile must not sweep remote tags before it.
 	InboundsAdoptedAt int64 `json:"-" gorm:"column:inbounds_adopted_at;default:0"`
 
-	InboundCount  int `json:"inboundCount" gorm:"-" example:"5"`
-	ClientCount   int `json:"clientCount" gorm:"-" example:"27"`
-	OnlineCount   int `json:"onlineCount" gorm:"-" example:"3"`
-	ActiveCount   int `json:"activeCount" gorm:"-" example:"23"`
-	DisabledCount int `json:"disabledCount" gorm:"-" example:"3"`
-	DepletedCount int `json:"depletedCount" gorm:"-" example:"1"`
+	InboundCount  int   `json:"inboundCount" gorm:"-" example:"5"`
+	ClientCount   int   `json:"clientCount" gorm:"-" example:"27"`
+	OnlineCount   int   `json:"onlineCount" gorm:"-" example:"3"`
+	ActiveCount   int   `json:"activeCount" gorm:"-" example:"23"`
+	DisabledCount int   `json:"disabledCount" gorm:"-" example:"3"`
+	DepletedCount int   `json:"depletedCount" gorm:"-" example:"1"`
+	InboundUp     int64 `json:"inboundUp" gorm:"-"`
+	InboundDown   int64 `json:"inboundDown" gorm:"-"`
+	LiveUp        int64 `json:"liveUp" gorm:"-"`
+	LiveDown      int64 `json:"liveDown" gorm:"-"`
 
-	// ParentGuid + Transitive are set only when a node is surfaced as part of a
-	// node tree (#4983): direct nodes carry the master panel's own GUID, a
-	// transitive sub-node carries its parent node's GUID. Transitive nodes are
-	// read-only projections (Id == 0, not persisted) — never edited or deployed.
 	ParentGuid string `json:"parentGuid,omitempty" gorm:"-"`
 	Transitive bool   `json:"transitive,omitempty" gorm:"-"`
 
@@ -560,8 +578,25 @@ type Node struct {
 	UpdatedAt int64 `json:"updatedAt" gorm:"autoUpdateTime:milli" example:"1700000000"`
 }
 
+func (n *Node) IsLocal() bool {
+	return n != nil && n.Mode == "local"
+}
+
 func (n *Node) IsAgent() bool {
-	return n != nil && (n.Mode == "agent" || n.AgentTokenHash != "")
+	return n != nil && n.Mode != "local" && (n.Mode == "agent" || n.AgentTokenHash != "")
+}
+
+func (n *Node) EffectivePublicHost() string {
+	if n == nil {
+		return ""
+	}
+	if h := strings.TrimSpace(n.PublicHost); h != "" {
+		return h
+	}
+	if h := strings.TrimSpace(n.Address); h != "" {
+		return h
+	}
+	return strings.TrimSpace(n.RemoteIP)
 }
 
 // NodeSummary is the read-only identity of a node as published one hop up: the

@@ -152,7 +152,7 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		if !inbound.Enable {
 			continue
 		}
-		if inbound.NodeID != nil {
+		if isRemoteInboundNode(inbound.NodeID) {
 			continue
 		}
 		if err := normalizeVlessFallbacks(inbound); err != nil {

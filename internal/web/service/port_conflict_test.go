@@ -354,7 +354,7 @@ func TestGenerateInboundTag_ListenIgnoredTransportDisambiguates(t *testing.T) {
 func TestCheckPortConflict_NodeScope(t *testing.T) {
 	setupConflictDB(t)
 	seedInboundConflictNode(t, "local-443-tcp", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{}`, nil)
-	seedInboundConflictNode(t, "node1-443-tcp", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{}`, new(1))
+	seedInboundConflictNode(t, "node11-443-tcp", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{}`, new(11))
 
 	svc := &InboundService{}
 
@@ -364,8 +364,8 @@ func TestCheckPortConflict_NodeScope(t *testing.T) {
 		want   bool
 	}{
 		{"new local same port + tcp clashes with local", nil, true},
-		{"new remote on different node from local is fine", new(2), false},
-		{"new remote on existing node 1 clashes", new(1), true},
+		{"new remote on different node from local is fine", new(12), false},
+		{"new remote on existing node 11 clashes", new(11), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

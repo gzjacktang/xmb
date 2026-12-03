@@ -176,7 +176,7 @@ func (s *InboundService) annotateLocalOriginGuid(inbounds []*model.Inbound) {
 		return
 	}
 	for _, ib := range inbounds {
-		if ib.OriginNodeGuid == "" && ib.NodeID == nil {
+		if ib.OriginNodeGuid == "" && isLocalInboundNode(ib.NodeID) {
 			ib.OriginNodeGuid = guid
 		}
 	}
@@ -323,7 +323,7 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 		NodeAddress       string `gorm:"column:node_address"`
 	}
 	err := db.Table("inbounds").
-		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.enable, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.node_id, COALESCE(nodes.address, '') AS node_address").
+		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.enable, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.node_id, COALESCE(NULLIF(nodes.public_host, ''), NULLIF(nodes.address, ''), nodes.remote_ip, '') AS node_address").
 		Joins("LEFT JOIN nodes ON nodes.id = inbounds.node_id").
 		Where("inbounds.user_id = ?", userId).
 		Order("inbounds.id ASC").
@@ -543,6 +543,12 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		return inbound, false, err
 	}
 
+	if inbound.NodeID == nil {
+		if lid := database.LocalNodeID(); lid > 0 {
+			inbound.NodeID = &lid
+		}
+	}
+
 	conflict, err := s.checkPortConflict(inbound, 0)
 	if err != nil {
 		return inbound, false, err
@@ -560,7 +566,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if err != nil {
 		return inbound, false, err
 	}
-	if inbound.NodeID == nil {
+	if isLocalInboundNode(inbound.NodeID) {
 		if err := validateClientsNames(clients); err != nil {
 			return inbound, false, err
 		}
@@ -654,14 +660,14 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		if err := s.clientService.SyncInbound(tx, inbound.Id, clients); err != nil {
 			return err
 		}
-		if inbound.NodeID != nil {
+		if isRemoteInboundNode(inbound.NodeID) {
 			nodeID := *inbound.NodeID
 			if err := (&NodeService{}).EnsureInboundTagAllowedTx(tx, nodeID, inbound.Tag); err != nil {
 				return err
 			}
 		}
 		if inbound.Enable {
-			if inbound.NodeID != nil {
+			if isRemoteInboundNode(inbound.NodeID) {
 				markDirty = true
 			} else {
 				rt, push, _, perr := s.nodePushPlan(inbound)
@@ -691,7 +697,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 				}
 			}
 		}
-		if markDirty && inbound.NodeID != nil {
+		if markDirty && isRemoteInboundNode(inbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *inbound.NodeID)
 		}
 		return nil
@@ -714,9 +720,9 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 	var ib model.Inbound
 	loadErr := db.Model(model.Inbound{}).Where("id = ?", id).First(&ib).Error
 	if loadErr == nil {
-		shouldPushToRuntime := ib.NodeID != nil || ib.Enable
+		shouldPushToRuntime := isRemoteInboundNode(ib.NodeID) || ib.Enable
 		if shouldPushToRuntime {
-			if ib.NodeID != nil {
+			if isRemoteInboundNode(ib.NodeID) {
 				rt, push, _, perr := s.nodePushPlan(&ib)
 				if perr != nil {
 					logger.Warning("DelInbound: node runtime lookup failed, deleting central row anyway:", perr)
@@ -760,7 +766,7 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 		if err := tx.Delete(model.Inbound{}, id).Error; err != nil {
 			return err
 		}
-		if loadErr == nil && ib.NodeID != nil {
+		if loadErr == nil && isRemoteInboundNode(ib.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *ib.NodeID)
 		}
 		return nil
@@ -859,7 +865,7 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 			Update("enable", enable).Error; err != nil {
 			return err
 		}
-		if inbound.NodeID != nil {
+		if isRemoteInboundNode(inbound.NodeID) {
 			return (&NodeService{}).MarkNodeDirtyTx(tx, *inbound.NodeID)
 		}
 		return nil
@@ -874,12 +880,7 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 		return false, perr
 	}
 
-	// Remote nodes interpret DelInbound as a real row delete (it hits
-	// panel/api/inbounds/del/:id on the remote), so toggling the enable
-	// switch on a remote inbound used to wipe the row entirely (#4402).
-	// PATCH the remote row via UpdateInbound instead — preserves the
-	// settings/client history and just flips the enable flag.
-	if inbound.NodeID != nil {
+	if isRemoteInboundNode(inbound.NodeID) {
 		if push {
 			if err := rt.UpdateInbound(context.Background(), inbound, inbound); err != nil {
 				logger.Warning("SetInboundEnable: remote UpdateInbound on", rt.Name(), "failed:", err)
@@ -1025,7 +1026,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		oldInbound.Tag = resolvedTag
 		inbound.Tag = oldInbound.Tag
 
-		if oldInbound.NodeID == nil {
+		if isLocalInboundNode(oldInbound.NodeID) {
 			rt, push, _, perr := s.nodePushPlan(oldInbound)
 			if perr != nil {
 				return perr
@@ -1079,7 +1080,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		if err := s.clientService.SyncInbound(tx, oldInbound.Id, newClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
+		if isRemoteInboundNode(oldInbound.NodeID) {
 			if err := (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID); err != nil {
 				return err
 			}
