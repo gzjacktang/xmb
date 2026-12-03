@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "flag-icons/css/flag-icons.min.css";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --xmb-bg: #EEF2FA;
+  --xmb-card: rgba(255, 255, 255, 0.58);
+  --xmb-card-hover: rgba(255, 255, 255, 0.76);
+  --xmb-card-solid: rgba(255, 255, 255, 0.90);
+  --xmb-card-inner: rgba(15, 23, 42, 0.035);
+  --xmb-border: rgba(255, 255, 255, 0.72);
+  --xmb-border-subtle: rgba(15, 23, 42, 0.08);
+  --xmb-text: #0F172A;
+  --xmb-text-muted: #64748B;
+
+  --xmb-traffic: #8B5CF6;
+  --xmb-inbound: #0EA5E9;
+  --xmb-forward: #F59E0B;
+  --xmb-user: #10B981;
+  --xmb-up: #10B981;
+  --xmb-down: #3B82F6;
+  --xmb-online: #22C55E;
+  --xmb-warn: #F59E0B;
+  --xmb-danger: #EF4444;
+
+  --xmb-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.dark {
+  --xmb-bg: #14161C;
+  --xmb-card: rgba(32, 36, 44, 0.72);
+  --xmb-card-hover: rgba(38, 43, 53, 0.84);
+  --xmb-card-solid: rgba(24, 28, 36, 0.95);
+  --xmb-card-inner: rgba(255, 255, 255, 0.04);
+  --xmb-border: rgba(255, 255, 255, 0.09);
+  --xmb-border-subtle: rgba(255, 255, 255, 0.08);
+  --xmb-text: #F1F5F9;
+  --xmb-text-muted: #94A3B8;
+
+  --xmb-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+    background-color: var(--xmb-bg);
+    color: var(--xmb-text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-image:
+      radial-gradient(circle at 12% 14%, rgba(139, 92, 246, 0.14), transparent 42%),
+      radial-gradient(circle at 86% 10%, rgba(14, 165, 233, 0.13), transparent 40%),
+      radial-gradient(circle at 75% 86%, rgba(16, 185, 129, 0.11), transparent 44%);
+    background-attachment: fixed;
+  }
+
+  .dark body {
+    background-image:
+      radial-gradient(circle at 15% 12%, rgba(139, 92, 246, 0.12), transparent 42%),
+      radial-gradient(circle at 84% 16%, rgba(14, 165, 233, 0.09), transparent 38%),
+      radial-gradient(circle at 70% 88%, rgba(16, 185, 129, 0.07), transparent 42%);
+  }
+}
+
+.xmb-glass {
+  background: var(--xmb-card);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--xmb-border);
+  box-shadow: var(--xmb-shadow);
+  border-radius: 16px;
+}
+
+.xmb-glass-solid {
+  background: var(--xmb-card-solid);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid var(--xmb-border);
+  box-shadow: var(--xmb-shadow);
+}
+
+.xmb-inner {
+  background: var(--xmb-card-inner);
+  border: 1px solid var(--xmb-border-subtle);
+  border-radius: 10px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

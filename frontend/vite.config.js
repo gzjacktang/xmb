@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const outDir = path.resolve(__dirname, '../internal/web/dist');
+const rootDir = import.meta.dirname;
+const outDir = path.resolve(rootDir, '../internal/web/dist');
 const BACKEND_TARGET = 'http://localhost:2053';
 
 function resolveDBPath() {
@@ -12,12 +14,12 @@ function resolveDBPath() {
   if (envFolder) {
     const abs = path.isAbsolute(envFolder)
       ? envFolder
-      : path.resolve(__dirname, '..', envFolder);
+      : path.resolve(rootDir, '..', envFolder);
     return path.join(abs, 'x-ui.db');
   }
-  const repoSubDB = path.resolve(__dirname, '..', 'x-ui', 'x-ui.db');
+  const repoSubDB = path.resolve(rootDir, '..', 'x-ui', 'x-ui.db');
   if (fs.existsSync(repoSubDB)) return repoSubDB;
-  const repoDB = path.resolve(__dirname, '..', 'x-ui.db');
+  const repoDB = path.resolve(rootDir, '..', 'x-ui.db');
   if (fs.existsSync(repoDB)) return repoDB;
   return '/etc/x-ui/x-ui.db';
 }
@@ -54,15 +56,13 @@ function refreshBasePath() {
 
 function readPanelVersion() {
   try {
-    const versionFile = path.resolve(__dirname, '..', 'config', 'version');
+    const versionFile = path.resolve(rootDir, '..', 'config', 'version');
     return fs.readFileSync(versionFile, 'utf8').trim();
   } catch (_e) {
     return '';
   }
 }
 
-// `apply: 'serve'` keeps the injection out of `vite build` — dist.go
-// already injects webBasePath and version at runtime in production.
 function injectBasePathPlugin() {
   return {
     name: 'xui-inject-base-path',
@@ -77,8 +77,6 @@ function injectBasePathPlugin() {
   };
 }
 
-// Cloudflare Rocket Loader rewrites script tags and runs bundles through its
-// own loader, breaking ES-module semantics; data-cfasync="false" opts out.
 function rocketLoaderOptOutPlugin() {
   return {
     name: 'xui-rocket-loader-opt-out',
@@ -137,14 +135,12 @@ function makeBackendProxy(target) {
         if (offline) {
           if (!warned) {
             warned = true;
-            // eslint-disable-next-line no-console
             console.warn(
               `[proxy] backend ${target} is not reachable — start the Go server (e.g. \`go run main.go\`) to forward ${req?.url || 'requests'}.`,
             );
           }
           return;
         }
-        // eslint-disable-next-line no-console
         console.error('[proxy]', err);
       });
     },
@@ -152,10 +148,10 @@ function makeBackendProxy(target) {
 }
 
 export default defineConfig({
-  plugins: [react(), injectBasePathPlugin(), rocketLoaderOptOutPlugin()],
+  plugins: [tailwindcss(), react(), injectBasePathPlugin(), rocketLoaderOptOutPlugin()],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src'),
+      '@': path.resolve(rootDir, 'src'),
     },
   },
   experimental: {
@@ -175,42 +171,29 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       input: {
-        index: path.resolve(__dirname, 'index.html'),
-        login: path.resolve(__dirname, 'login.html'),
+        index: path.resolve(rootDir, 'index.html'),
+        login: path.resolve(rootDir, 'login.html'),
       },
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
-          if (id.includes('/node_modules/antd/')) return 'vendor-antd';
-          if (id.includes('/@ant-design/icons/') || id.includes('/@ant-design/icons-svg/')) return 'vendor-icons';
-          if (
-            id.includes('/node_modules/@rc-component/')
-            || id.includes('/node_modules/rc-')
-            || id.includes('/@ant-design/cssinjs')
-            || id.includes('/@ant-design/colors')
-            || id.includes('/@ant-design/fast-color')
-            || id.includes('/@ant-design/react-slick')
-            || id.includes('/@ctrl/tinycolor')
-          ) return 'vendor-antd';
-          if (
-            id.includes('/node_modules/react-i18next/')
-            || id.includes('/node_modules/i18next/')
-          ) return 'vendor-i18next';
           if (
             id.includes('/node_modules/react/')
             || id.includes('/node_modules/react-dom/')
             || id.includes('/node_modules/scheduler/')
           ) return 'vendor-react';
+          if (id.includes('/node_modules/@radix-ui/')) return 'vendor-radix';
+          if (id.includes('/node_modules/@xyflow/')) return 'vendor-xyflow';
+          if (id.includes('/node_modules/recharts/') || id.includes('/node_modules/d3-')) return 'vendor-charts';
           if (
             id.includes('/node_modules/codemirror/')
             || id.includes('/node_modules/@codemirror/')
             || id.includes('/node_modules/@lezer/')
           ) return 'vendor-codemirror';
-          if (id.includes('/node_modules/persian-calendar-suite/')) return 'vendor-jalali';
-          if (id.includes('/node_modules/otpauth/')) return 'vendor-otpauth';
+          if (id.includes('/node_modules/lucide-react/')) return 'vendor-icons';
           if (id.includes('/node_modules/@tanstack/')) return 'vendor-tanstack';
           if (id.includes('/node_modules/react-router')) return 'vendor-router';
-          if (id.includes('/node_modules/uplot/')) return 'vendor-uplot';
+          if (id.includes('/node_modules/otpauth/')) return 'vendor-otpauth';
           if (id.includes('dayjs')) return 'vendor-dayjs';
           return 'vendor';
         },

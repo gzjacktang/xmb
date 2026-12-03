@@ -156,10 +156,6 @@ export class DBInbound {
         return this.protocol === Protocols.HTTP;
     }
 
-    get isWireguard() {
-        return this.protocol === Protocols.WIREGUARD;
-    }
-
     get isHysteria() {
         return this.protocol === Protocols.HYSTERIA;
     }

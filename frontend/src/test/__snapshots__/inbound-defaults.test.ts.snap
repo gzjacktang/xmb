@@ -47,7 +47,6 @@ exports[`createDefault*InboundSettings factories > vmess 1`] = `
 }
 `;
 
-
 exports[`createDefaultHysteriaClient > produces a Zod-valid client 1`] = `
 {
   "auth": "fixed-hyst-auth",

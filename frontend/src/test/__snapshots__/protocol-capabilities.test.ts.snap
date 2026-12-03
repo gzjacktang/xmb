@@ -504,34 +504,6 @@ exports[`protocol capability predicates > mixed-basic :: xhttp/tls 1`] = `
 }
 `;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 exports[`protocol capability predicates > shadowsocks-2022 :: grpc/none 1`] = `
 {
   "canEnableReality": false,
@@ -1371,17 +1343,3 @@ exports[`protocol capability predicates > vmess-basic :: xhttp/tls 1`] = `
   "isSSMultiUser": true,
 }
 `;
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -1,4 +1,3 @@
-import i18next from 'i18next';
 import { httpRequest } from '@/api/http-init';
 import type { HttpResponse } from '@/api/http-init';
 import { getMessage } from './messageBus';
@@ -45,7 +44,7 @@ export class HttpUtil {
         typeof msg.obj === 'object' &&
         (msg.obj as { nodePending?: unknown }).nodePending === true
       ) {
-        getMessage().warning(i18next.t('pages.inbounds.toasts.savedNodeOfflineWillSync'));
+        getMessage().warning('配置已保存，节点当前离线，上线后自动同步');
       }
       return;
     }
@@ -668,7 +667,6 @@ export class SizeFormatter {
     return (size / SizeFormatter.ONE_PB).toFixed(2) + ' PB';
   }
 
-  // Same unit ladder as sizeFormat, expressed per-second.
   static speedFormat(bps: number | null | undefined): string {
     return SizeFormatter.sizeFormat(bps) + '/s';
   }

@@ -1,0 +1,490 @@
+import { useCallback, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import { keys } from '@/api/queryKeys';
+import { useNodesQuery } from '@/api/queries/useNodesQuery';
+import {
+  AgentNodeProvisionResultSchema,
+  type AgentNodeProvisionResult,
+} from '@/generated/zod';
+import type { RawInboundRow } from '@/lib/xray/inbound-form-adapter';
+import { HttpUtil, SizeFormatter } from '@/utils';
+import { parseMsg } from '@/utils/zodValidate';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Modal } from '@/components/ui/dialog';
+import { GlassCard, InnerTile } from '@/components/xmb/GlassCard';
+import { StatCard } from '@/components/xmb/StatCard';
+import {
+  Flag,
+  ProtoTag,
+  RoleBadge,
+  StatusDot,
+  nodeSyncBadge,
+  nodeTrafficUsed,
+} from '@/components/xmb/NodeBadges';
+import { NodeFormDrawer } from './NodeFormDrawer';
+import { NodeInstallModal } from './NodeInstallModal';
+import { NodeInboundDrawer } from './NodeInboundDrawer';
+
+interface InboundListItem extends RawInboundRow {
+  id: number;
+}
+
+function parseStreamLabel(raw: unknown): { network: string; security: string } {
+  if (!raw) return { network: 'tcp', security: 'none' };
+  try {
+    const obj = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
+      network?: string;
+      security?: string;
+    };
+    return {
+      network: obj?.network || 'tcp',
+      security: obj?.security || 'none',
+    };
+  } catch {
+    return { network: 'tcp', security: 'none' };
+  }
+}
+
+export default function NodeDetailPage() {
+  const { id, tab } = useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const nodeId = Number(id) || 0;
+
+  const { data: nodes = [] } = useNodesQuery();
+  const node = useMemo(() => nodes.find((n) => n.id === nodeId) ?? null, [nodes, nodeId]);
+  const localMasterId = useMemo(
+    () => nodes.find((n) => n.mode === 'local')?.id ?? 0,
+    [nodes],
+  );
+
+  const inboundsQuery = useQuery({
+    queryKey: ['inbounds', 'full-list'],
+    queryFn: async (): Promise<InboundListItem[]> => {
+      const msg = await HttpUtil.get<InboundListItem[]>('/panel/api/inbounds/list', undefined, {
+        silent: true,
+      });
+      if (!msg.success || !Array.isArray(msg.obj)) return [];
+      return msg.obj;
+    },
+    staleTime: 8000,
+    refetchInterval: 15000,
+  });
+
+  const nodeInbounds = useMemo(() => {
+    const all = inboundsQuery.data ?? [];
+    if (!node) return [];
+    const isLocal = node.mode === 'local';
+    return all.filter((ib) => {
+      if (ib.nodeId == null || ib.nodeId <= 0) {
+        return isLocal && node.id === localMasterId;
+      }
+      return ib.nodeId === node.id;
+    });
+  }, [inboundsQuery.data, node, localMasterId]);
+
+  const [editNodeOpen, setEditNodeOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [provisionInfo, setProvisionInfo] = useState<AgentNodeProvisionResult | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  const [inboundDrawerOpen, setInboundDrawerOpen] = useState(false);
+  const [editingInbound, setEditingInbound] = useState<InboundListItem | null>(null);
+  const [deletingInbound, setDeletingInbound] = useState<InboundListItem | null>(null);
+
+  const activeTab = tab || 'inbounds';
+
+  const refreshAll = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: keys.nodes.root() });
+    void queryClient.invalidateQueries({ queryKey: keys.inbounds.root() });
+    void queryClient.invalidateQueries({ queryKey: ['inbounds', 'full-list'] });
+  }, [queryClient]);
+
+  const handleSync = async () => {
+    if (!node) return;
+    setSyncing(true);
+    try {
+      const msg = await HttpUtil.post(`/panel/api/nodes/sync/${node.id}`);
+      if (msg?.success) refreshAll();
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const openInstall = async () => {
+    if (!node) return;
+    const msg = await HttpUtil.get(`/panel/api/nodes/installCommand/${node.id}`);
+    if (!msg?.success) return;
+    const parsed = parseMsg(msg, AgentNodeProvisionResultSchema, 'nodes/installCommand');
+    if (parsed.obj) {
+      setProvisionInfo(parsed.obj);
+      setInstallOpen(true);
+    }
+  };
+
+  const toggleInboundEnable = async (ib: InboundListItem, next: boolean) => {
+    const msg = await HttpUtil.post(`/panel/api/inbounds/setEnable/${ib.id}`, { enable: next });
+    if (msg?.success) refreshAll();
+  };
+
+  const resetInboundTraffic = async (ib: InboundListItem) => {
+    const msg = await HttpUtil.post(`/panel/api/inbounds/${ib.id}/resetTraffic`);
+    if (msg?.success) refreshAll();
+  };
+
+  const confirmDeleteInbound = async () => {
+    if (!deletingInbound) return;
+    const msg = await HttpUtil.post(`/panel/api/inbounds/del/${deletingInbound.id}`);
+    if (msg?.success) {
+      setDeletingInbound(null);
+      refreshAll();
+    }
+  };
+
+  if (!node) {
+    return (
+      <GlassCard className="space-y-3 py-12 text-center">
+        <p className="text-sm text-[color:var(--xmb-text-muted)]">正在加载节点或节点不存在</p>
+        <Button asChild variant="secondary" size="sm">
+          <Link to="/nodes">返回节点列表</Link>
+        </Button>
+      </GlassCard>
+    );
+  }
+
+  const isLocal = node.mode === 'local';
+  const used = nodeTrafficUsed(node);
+  const syncInfo = nodeSyncBadge(node);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button asChild variant="ghost" size="icon" aria-label="返回节点列表">
+            <Link to="/nodes">
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          </Button>
+          <StatusDot status={node.status} enable={node.enable} />
+          <Flag code={node.countryCode} />
+          <h1 className="text-lg font-bold text-[color:var(--xmb-text)]">{node.name}</h1>
+          <RoleBadge role={node.role} isLocal={isLocal} />
+          <Badge tone={syncInfo.tone}>{syncInfo.label}</Badge>
+          {node.os ? (
+            <span className="text-xs text-[color:var(--xmb-text-muted)]">· {node.os}</span>
+          ) : null}
+          {node.provider ? (
+            <span className="text-xs text-[color:var(--xmb-text-muted)]">· {node.provider}</span>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!isLocal ? (
+            <Button variant="secondary" size="sm" onClick={openInstall}>
+              <Terminal className="h-3.5 w-3.5" />
+              安装命令 / 令牌
+            </Button>
+          ) : null}
+          <Button variant="secondary" size="sm" disabled={syncing} onClick={handleSync}>
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            {isLocal ? '应用至本机 Xray' : '立即同步'}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setEditNodeOpen(true)}>
+            <Pencil className="h-3.5 w-3.5" />
+            节点属性
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <StatCard
+          label="周期已用流量"
+          value={SizeFormatter.sizeFormat(used)}
+          subtitle={
+            node.quotaBytes > 0
+              ? `额度 ${SizeFormatter.sizeFormat(node.quotaBytes)} · 每月 ${node.quotaResetDay || 1} 日重置`
+              : '未设月度限额'
+          }
+          accentVar="var(--xmb-traffic)"
+        />
+        <StatCard
+          label="实时速率"
+          value={SizeFormatter.speedFormat((node.liveUp || 0) + (node.liveDown || 0))}
+          subtitle={`↑ ${SizeFormatter.speedFormat(node.liveUp || 0)} · ↓ ${SizeFormatter.speedFormat(node.liveDown || 0)}`}
+          accentVar="var(--xmb-up)"
+        />
+        <StatCard
+          label="节点入站"
+          value={nodeInbounds.length}
+          unit="个"
+          subtitle="承载代理连接"
+          accentVar="var(--xmb-inbound)"
+        />
+        <StatCard
+          label="在线 / 关联用户"
+          value={`${node.onlineCount || 0}/${node.clientCount || 0}`}
+          subtitle={`活跃 ${node.activeCount || 0} · 耗尽 ${node.depletedCount || 0}`}
+          accentVar="var(--xmb-user)"
+        />
+        <StatCard
+          label="Xray 核心"
+          value={node.xrayVersion || '—'}
+          subtitle={
+            isLocal
+              ? `状态：${node.xrayState || 'running'}`
+              : `已应用 rev ${node.appliedRev}/${node.configRev}`
+          }
+          accentVar="var(--xmb-forward)"
+          className="col-span-2 sm:col-span-1"
+        />
+      </div>
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => navigate(`/nodes/${node.id}/${next}`, { replace: true })}
+      >
+        <TabsList>
+          <TabsTrigger value="inbounds">入站管理 ({nodeInbounds.length})</TabsTrigger>
+          <TabsTrigger value="overview">节点概览</TabsTrigger>
+          <TabsTrigger value="routing">出站与分流 (P2)</TabsTrigger>
+          <TabsTrigger value="firewall">防火墙 (P3)</TabsTrigger>
+          <TabsTrigger value="reality">REALITY 探测 (P2)</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="inbounds">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-[color:var(--xmb-text-muted)]">
+                在此节点创建入站后，前往「用户」页勾选该入站即可把客户端挂载上来并输出订阅链接
+              </p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setEditingInbound(null);
+                  setInboundDrawerOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                新建入站
+              </Button>
+            </div>
+
+            {nodeInbounds.length === 0 ? (
+              <GlassCard className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+                <p className="text-sm text-[color:var(--xmb-text-muted)]">
+                  该节点尚无入站配置
+                </p>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setEditingInbound(null);
+                    setInboundDrawerOpen(true);
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                  创建第一个入站
+                </Button>
+              </GlassCard>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {nodeInbounds.map((ib) => {
+                  const { network, security } = parseStreamLabel(ib.streamSettings);
+                  const ibTraffic = (ib.up || 0) + (ib.down || 0);
+                  const clientTotal = Array.isArray(ib.clientStats) ? ib.clientStats.length : 0;
+                  return (
+                    <GlassCard key={ib.id} className="flex flex-col justify-between gap-3 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-[color:var(--xmb-text)]">
+                              {ib.remark || ib.tag || `入站 #${ib.id}`}
+                            </span>
+                            <span className="rounded-md bg-[color:var(--xmb-card-inner)] px-1.5 py-0.5 font-mono text-xs tabular-nums text-[color:var(--xmb-text-muted)]">
+                              :{ib.port}
+                            </span>
+                          </div>
+                          <ProtoTag
+                            protocol={ib.protocol || 'vless'}
+                            network={network}
+                            security={security}
+                          />
+                        </div>
+                        <Switch
+                          checked={ib.enable ?? true}
+                          aria-label={`开关入站 ${ib.remark || ib.port}`}
+                          onCheckedChange={(checked) => {
+                            void toggleInboundEnable(ib, checked);
+                          }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <InnerTile className="flex items-center justify-between">
+                          <span className="text-[color:var(--xmb-text-muted)]">累计流量</span>
+                          <span className="font-medium tabular-nums">
+                            {SizeFormatter.sizeFormat(ibTraffic)}
+                          </span>
+                        </InnerTile>
+                        <InnerTile className="flex items-center justify-between">
+                          <span className="text-[color:var(--xmb-text-muted)]">挂载客户端</span>
+                          <span className="font-medium tabular-nums">{clientTotal} 个</span>
+                        </InnerTile>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1 border-t border-[color:var(--xmb-border-subtle)] pt-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            void resetInboundTraffic(ib);
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          清零流量
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setEditingInbound(ib);
+                            setInboundDrawerOpen(true);
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          编辑
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="删除入站"
+                          onClick={() => setDeletingInbound(ib)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-[color:var(--xmb-danger)]" />
+                        </Button>
+                      </div>
+                    </GlassCard>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+
+        <TabsContent value="overview">
+          <GlassCard className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <InnerTile>
+              <div className="text-xs text-[color:var(--xmb-text-muted)]">对外连接地址</div>
+              <div className="mt-1 font-mono text-sm">
+                {node.publicHost || node.address || node.remoteIp || (isLocal ? '主控本机' : '待上报')}
+              </div>
+            </InnerTile>
+            <InnerTile>
+              <div className="text-xs text-[color:var(--xmb-text-muted)]">远端握手 IP / 延迟</div>
+              <div className="mt-1 font-mono text-sm tabular-nums">
+                {isLocal
+                  ? '127.0.0.1（本机）'
+                  : `${node.remoteIp || '—'}${node.latencyMs > 0 ? ` · ${node.latencyMs} ms` : ''}`}
+              </div>
+            </InnerTile>
+            <InnerTile>
+              <div className="text-xs text-[color:var(--xmb-text-muted)]">防火墙后端</div>
+              <div className="mt-1 text-sm">{node.firewallBackend || '未上报'}</div>
+            </InnerTile>
+            <InnerTile>
+              <div className="text-xs text-[color:var(--xmb-text-muted)]">Agent 版本</div>
+              <div className="mt-1 font-mono text-sm">
+                {isLocal ? '内置 Local Runtime' : node.agentVersion || '—'}
+              </div>
+            </InnerTile>
+            <InnerTile className="sm:col-span-2">
+              <div className="text-xs text-[color:var(--xmb-text-muted)]">备注</div>
+              <div className="mt-1 text-sm">{node.remark || '无备注'}</div>
+            </InnerTile>
+          </GlassCard>
+        </TabsContent>
+
+        <TabsContent value="routing">
+          <GlassCard className="py-10 text-center text-sm text-[color:var(--xmb-text-muted)]">
+            按节点独立配置 SOCKS5 / WARP 出站与 AI 域名分流规则将在 P2 迭代开放。
+          </GlassCard>
+        </TabsContent>
+
+        <TabsContent value="firewall">
+          <GlassCard className="py-10 text-center text-sm text-[color:var(--xmb-text-muted)]">
+            基于 nftables 的节点防火墙编排与 60 秒防锁死自动回滚将在 P3 迭代开放。
+          </GlassCard>
+        </TabsContent>
+
+        <TabsContent value="reality">
+          <GlassCard className="py-10 text-center text-sm text-[color:var(--xmb-text-muted)]">
+            从当前节点本机视角发起的 REALITY 伪装目标扫描将在 P2 迭代开放。
+          </GlassCard>
+        </TabsContent>
+      </Tabs>
+
+      <NodeFormDrawer
+        open={editNodeOpen}
+        onOpenChange={setEditNodeOpen}
+        mode="edit"
+        node={node}
+        onSaved={() => refreshAll()}
+      />
+
+      <NodeInstallModal
+        open={installOpen}
+        onOpenChange={setInstallOpen}
+        nodeId={node.id}
+        info={provisionInfo}
+        onUpdatedInfo={(next) => {
+          setProvisionInfo(next);
+          refreshAll();
+        }}
+      />
+
+      <NodeInboundDrawer
+        open={inboundDrawerOpen}
+        onOpenChange={setInboundDrawerOpen}
+        nodeId={node.id}
+        isLocalNode={isLocal}
+        editingRow={editingInbound}
+        onSaved={refreshAll}
+      />
+
+      <Modal
+        open={deletingInbound != null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingInbound(null);
+        }}
+        title={`删除入站「${deletingInbound?.remark || deletingInbound?.port || ''}」`}
+        description="删除入站后，已挂载到该入站的用户链接将移除该节点入口。"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeletingInbound(null)}>
+              取消
+            </Button>
+            <Button variant="danger" onClick={confirmDeleteInbound}>
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs text-[color:var(--xmb-text-muted)]">
+          节点在线时会自动下发热更新同步。
+        </p>
+      </Modal>
+    </div>
+  );
+}
