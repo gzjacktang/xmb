@@ -203,3 +203,92 @@ func TestHubSessionLifecycleAndRPC(t *testing.T) {
 		t.Fatal("timed out waiting for OnOffline")
 	}
 }
+
+func TestHubRejectsLegacyV1Agent(t *testing.T) {
+	plain, _, hash, err := agentproto.GenerateToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var helloCalled atomic.Bool
+	var syncCalled atomic.Bool
+	offlineReasonCh := make(chan string, 1)
+
+	hub := NewHub(Hooks{
+		Authenticate: func(tok string) (*model.Node, error) {
+			if !agentproto.MatchTokenHash(tok, hash) {
+				return nil, errors.New("bad token")
+			}
+			return &model.Node{Id: 9, Name: "legacy-node", Enable: true, Mode: "agent"}, nil
+		},
+		OnHello: func(_ context.Context, _ int, _ string, _ int, _ agentproto.HelloPayload) {
+			helloCalled.Store(true)
+		},
+		OnOffline: func(nodeID int, reason string) {
+			if nodeID == 9 {
+				offlineReasonCh <- reason
+			}
+		},
+		SyncNode: func(_ context.Context, _ int) error {
+			syncCalled.Store(true)
+			return nil
+		},
+	})
+	t.Cleanup(func() { hub.Stop() })
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		node, authErr := hub.Authenticate(tok)
+		if authErr != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		conn, upErr := upgrader.Upgrade(w, r, nil)
+		if upErr != nil {
+			return
+		}
+		hub.ServeSession(node, conn, "198.51.100.22")
+	}))
+	t.Cleanup(srv.Close)
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+plain)
+	agentConn, _, err := websocket.DefaultDialer.Dial(wsURL, headers)
+	if err != nil {
+		t.Fatalf("Dial failed: %v", err)
+	}
+	defer agentConn.Close()
+
+	v1Frame, err := json.Marshal(agentproto.Envelope{
+		Version: 1,
+		Kind:    agentproto.KindHello,
+		Payload: json.RawMessage(`{"nodeGuid":"old-guid","agentVersion":"3.6.0"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agentConn.WriteMessage(websocket.TextMessage, v1Frame); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case reason := <-offlineReasonCh:
+		if reason != "Agent 需要升级" {
+			t.Fatalf("offline reason = %q, want Agent 需要升级", reason)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for legacy agent disconnect")
+	}
+
+	if helloCalled.Load() {
+		t.Fatal("OnHello must not be invoked for v1 agent")
+	}
+	if syncCalled.Load() {
+		t.Fatal("SyncNode must not be invoked for v1 agent")
+	}
+	if hub.IsOnline(9) {
+		t.Fatal("v1 agent must not remain online")
+	}
+}

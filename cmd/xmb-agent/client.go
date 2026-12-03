@@ -8,16 +8,15 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
-	gopsnet "github.com/shirou/gopsutil/v4/net"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
@@ -34,12 +33,7 @@ const (
 type AgentClient struct {
 	cfg        *AgentConfig
 	supervisor *XraySupervisor
-	startedAt  time.Time
-
-	netMu      sync.Mutex
-	lastNetAt  time.Time
-	lastBytesS uint64
-	lastBytesR uint64
+	hostOS     string
 
 	trafficMu     sync.Mutex
 	pendingSample *agentproto.TrafficSamplePayload
@@ -50,8 +44,53 @@ func NewAgentClient(cfg *AgentConfig, sup *XraySupervisor) *AgentClient {
 	return &AgentClient{
 		cfg:        cfg,
 		supervisor: sup,
-		startedAt:  time.Now(),
+		hostOS:     detectHostOS(),
 	}
+}
+
+func detectHostOS() string {
+	for _, path := range []string{"/etc/os-release", "/usr/lib/os-release"} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var pretty, id, version string
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+				pretty = strings.Trim(v, `"'`)
+			} else if v, ok := strings.CutPrefix(line, "ID="); ok {
+				id = strings.Trim(v, `"'`)
+			} else if v, ok := strings.CutPrefix(line, "VERSION_ID="); ok {
+				version = strings.Trim(v, `"'`)
+			}
+		}
+		if pretty != "" {
+			return pretty
+		}
+		if id != "" {
+			if version != "" {
+				return id + " " + version
+			}
+			return id
+		}
+	}
+	return runtime.GOOS + "/" + runtime.GOARCH
+}
+
+func detectFirewallBackend() string {
+	if ufwPath, err := exec.LookPath("ufw"); err == nil && ufwPath != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		out, cmdErr := exec.CommandContext(ctx, ufwPath, "status").Output()
+		cancel()
+		if cmdErr == nil && strings.Contains(strings.ToLower(string(out)), "status: active") {
+			return "ufw-active"
+		}
+	}
+	if nftPath, err := exec.LookPath("nft"); err == nil && nftPath != "" {
+		return "nftables"
+	}
+	return "none"
 }
 
 func (c *AgentClient) Run(ctx context.Context) error {
@@ -177,20 +216,16 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 
 func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 	guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
-	cpuPct, memPct, netUp, netDown, uptime := c.collectSystemMetrics()
 	hello := agentproto.HelloPayload{
-		NodeGuid:     guid,
-		AgentVersion: config.GetPanelVersion(),
-		XrayVersion:  xrayVer,
-		XrayState:    xrayState,
-		XrayError:    xrayErr,
-		AppliedRev:   rev,
-		InboundTags:  tags,
-		UptimeSecs:   uptime,
-		CpuPct:       cpuPct,
-		MemPct:       memPct,
-		NetUp:        netUp,
-		NetDown:      netDown,
+		NodeGuid:        guid,
+		AgentVersion:    config.GetPanelVersion(),
+		XrayVersion:     xrayVer,
+		XrayState:       xrayState,
+		XrayError:       xrayErr,
+		AppliedRev:      rev,
+		InboundTags:     tags,
+		OS:              c.hostOS,
+		FirewallBackend: detectFirewallBackend(),
 	}
 	wire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", hello)
 	if err != nil {
@@ -208,20 +243,16 @@ func (c *AgentClient) heartbeatLoop(ctx context.Context, writeFrame func([]byte)
 			return
 		case <-ticker.C:
 			guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
-			cpuPct, memPct, netUp, netDown, uptime := c.collectSystemMetrics()
 			hb := agentproto.HeartbeatPayload{
-				NodeGuid:     guid,
-				AgentVersion: config.GetPanelVersion(),
-				XrayVersion:  xrayVer,
-				XrayState:    xrayState,
-				XrayError:    xrayErr,
-				AppliedRev:   rev,
-				InboundTags:  tags,
-				UptimeSecs:   uptime,
-				CpuPct:       cpuPct,
-				MemPct:       memPct,
-				NetUp:        netUp,
-				NetDown:      netDown,
+				NodeGuid:        guid,
+				AgentVersion:    config.GetPanelVersion(),
+				XrayVersion:     xrayVer,
+				XrayState:       xrayState,
+				XrayError:       xrayErr,
+				AppliedRev:      rev,
+				InboundTags:     tags,
+				OS:              c.hostOS,
+				FirewallBackend: detectFirewallBackend(),
 			}
 			wire, err := agentproto.MarshalEnvelope(agentproto.KindHeartbeat, "", "", true, "", hb)
 			if err != nil {
@@ -327,50 +358,6 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 	default:
 		return nil, errors.New("unsupported method: " + method)
 	}
-}
-
-func (c *AgentClient) collectSystemMetrics() (cpuPct float64, memPct float64, netUp uint64, netDown uint64, uptimeSecs uint64) {
-	if pcts, err := cpu.Percent(0, false); err == nil && len(pcts) > 0 {
-		cpuPct = pcts[0]
-	}
-	if vm, err := mem.VirtualMemory(); err == nil && vm != nil {
-		memPct = vm.UsedPercent
-	}
-	if up, err := host.Uptime(); err == nil && up > 0 {
-		uptimeSecs = up
-	} else {
-		uptimeSecs = uint64(time.Since(c.startedAt).Seconds())
-	}
-
-	if counters, err := gopsnet.IOCounters(true); err == nil {
-		var totalSent, totalRecv uint64
-		for _, nic := range counters {
-			name := strings.ToLower(nic.Name)
-			if name == "lo" || strings.HasPrefix(name, "lo") || strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "veth") {
-				continue
-			}
-			totalSent += nic.BytesSent
-			totalRecv += nic.BytesRecv
-		}
-		now := time.Now()
-		c.netMu.Lock()
-		if !c.lastNetAt.IsZero() {
-			elapsed := now.Sub(c.lastNetAt).Seconds()
-			if elapsed > 0.2 {
-				if totalSent >= c.lastBytesS {
-					netUp = uint64(float64(totalSent-c.lastBytesS) / elapsed)
-				}
-				if totalRecv >= c.lastBytesR {
-					netDown = uint64(float64(totalRecv-c.lastBytesR) / elapsed)
-				}
-			}
-		}
-		c.lastNetAt = now
-		c.lastBytesS = totalSent
-		c.lastBytesR = totalRecv
-		c.netMu.Unlock()
-	}
-	return cpuPct, memPct, netUp, netDown, uptimeSecs
 }
 
 func (c *AgentClient) ackTrafficSample(sampleUUID string) {

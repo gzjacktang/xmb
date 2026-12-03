@@ -515,17 +515,19 @@ type Node struct {
 	// Heartbeat-updated fields. UpdatedAt advances on every probe even when
 	// the row is otherwise unchanged so the UI's "last seen" tooltip is
 	// truthful without us having to read LastHeartbeat separately.
-	Status        string  `json:"status" gorm:"default:unknown" example:"online"` // online|offline|unknown
-	LastHeartbeat int64   `json:"lastHeartbeat" example:"1700000000"`             // unix seconds, 0 = never
-	LatencyMs     int     `json:"latencyMs" example:"42"`
-	XrayVersion   string  `json:"xrayVersion" example:"25.10.31"`
-	PanelVersion  string  `json:"panelVersion" gorm:"column:panel_version" example:"v3.x.x"`
-	CpuPct        float64 `json:"cpuPct" example:"23.5"`
-	MemPct        float64 `json:"memPct" example:"45.1"`
-	UptimeSecs    uint64  `json:"uptimeSecs" example:"86400"`
-	NetUp         uint64  `json:"netUp" gorm:"column:net_up" example:"1048576"`
-	NetDown       uint64  `json:"netDown" gorm:"column:net_down" example:"2097152"`
-	LastError     string  `json:"lastError"`
+	Status          string  `json:"status" gorm:"default:unknown" example:"online"`
+	LastHeartbeat   int64   `json:"lastHeartbeat" example:"1700000000"`
+	LatencyMs       int     `json:"latencyMs" example:"42"`
+	XrayVersion     string  `json:"xrayVersion" example:"25.10.31"`
+	PanelVersion    string  `json:"panelVersion" gorm:"column:panel_version" example:"v3.x.x"`
+	OS              string  `json:"os,omitempty" gorm:"column:os"`
+	FirewallBackend string  `json:"firewallBackend,omitempty" gorm:"column:firewall_backend"`
+	CpuPct          float64 `json:"-" gorm:"column:cpu_pct"`
+	MemPct          float64 `json:"-" gorm:"column:mem_pct"`
+	UptimeSecs      uint64  `json:"-" gorm:"column:uptime_secs"`
+	NetUp           uint64  `json:"-" gorm:"column:net_up"`
+	NetDown         uint64  `json:"-" gorm:"column:net_down"`
+	LastError       string  `json:"lastError"`
 
 	// XrayState and XrayError are captured from the remote node's /panel/api/server/status
 	// during heartbeats. They let the central panel distinguish "panel API reachable"

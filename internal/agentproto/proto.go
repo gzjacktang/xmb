@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	ProtocolVersion = 1
+	ProtocolVersion = 2
 
 	KindHello      = "hello"
 	KindHeartbeat  = "heartbeat"
@@ -47,38 +47,41 @@ type Envelope struct {
 }
 
 type HelloPayload struct {
-	NodeGuid     string   `json:"nodeGuid"`
-	AgentVersion string   `json:"agentVersion"`
-	XrayVersion  string   `json:"xrayVersion"`
-	XrayState    string   `json:"xrayState"`
-	XrayError    string   `json:"xrayError,omitempty"`
-	AppliedRev   int64    `json:"appliedRev"`
-	InboundTags  []string `json:"inboundTags,omitempty"`
-	UptimeSecs   uint64   `json:"uptimeSecs"`
-	CpuPct       float64  `json:"cpuPct"`
-	MemPct       float64  `json:"memPct"`
-	NetUp        uint64   `json:"netUp"`
-	NetDown      uint64   `json:"netDown"`
+	NodeGuid        string   `json:"nodeGuid"`
+	AgentVersion    string   `json:"agentVersion"`
+	XrayVersion     string   `json:"xrayVersion"`
+	XrayState       string   `json:"xrayState"`
+	XrayError       string   `json:"xrayError,omitempty"`
+	AppliedRev      int64    `json:"appliedRev"`
+	InboundTags     []string `json:"inboundTags,omitempty"`
+	OS              string   `json:"os,omitempty"`
+	FirewallBackend string   `json:"firewallBackend,omitempty"`
+	FirewallHash    string   `json:"firewallHash,omitempty"`
 }
 
 type HeartbeatPayload struct {
-	NodeGuid     string   `json:"nodeGuid"`
-	AgentVersion string   `json:"agentVersion"`
-	XrayVersion  string   `json:"xrayVersion"`
-	XrayState    string   `json:"xrayState"`
-	XrayError    string   `json:"xrayError,omitempty"`
-	AppliedRev   int64    `json:"appliedRev"`
-	InboundTags  []string `json:"inboundTags,omitempty"`
-	UptimeSecs   uint64   `json:"uptimeSecs"`
-	CpuPct       float64  `json:"cpuPct"`
-	MemPct       float64  `json:"memPct"`
-	NetUp        uint64   `json:"netUp"`
-	NetDown      uint64   `json:"netDown"`
+	NodeGuid        string   `json:"nodeGuid"`
+	AgentVersion    string   `json:"agentVersion"`
+	XrayVersion     string   `json:"xrayVersion"`
+	XrayState       string   `json:"xrayState"`
+	XrayError       string   `json:"xrayError,omitempty"`
+	AppliedRev      int64    `json:"appliedRev"`
+	InboundTags     []string `json:"inboundTags,omitempty"`
+	OS              string   `json:"os,omitempty"`
+	FirewallBackend string   `json:"firewallBackend,omitempty"`
+	FirewallHash    string   `json:"firewallHash,omitempty"`
+}
+
+type ProbeTarget struct {
+	ForwardID int    `json:"forwardId"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
 }
 
 type SyncConfigRequest struct {
-	ConfigRev int64        `json:"configRev"`
-	Config    *xray.Config `json:"config"`
+	ConfigRev int64         `json:"configRev"`
+	Config    *xray.Config  `json:"config"`
+	Probes    []ProbeTarget `json:"probes,omitempty"`
 }
 
 type SyncConfigResult struct {

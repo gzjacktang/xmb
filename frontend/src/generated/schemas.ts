@@ -1030,10 +1030,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "format": "int64",
         "type": "integer"
       },
-      "cpuPct": {
-        "example": 23.5,
-        "type": "number"
-      },
       "createdAt": {
         "example": 1700000000,
         "format": "int64",
@@ -1050,6 +1046,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "enable": {
         "example": true,
         "type": "boolean"
+      },
+      "firewallBackend": {
+        "type": "string"
       },
       "guid": {
         "description": "Guid is the remote panel's stable self-identifier (its panelGuid),\nlearned from each heartbeat. It is the globally stable node identity used\nto attribute online clients/inbounds to the physical node across a chain\nof nodes (#4983); panel-local autoincrement ids don't survive a hop.\nObserved-state only — never user-edited.",
@@ -1080,7 +1079,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "string"
       },
       "lastHeartbeat": {
-        "description": "unix seconds, 0 = never",
         "example": 1700000000,
         "format": "int64",
         "type": "integer"
@@ -1088,10 +1086,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "latencyMs": {
         "example": 42,
         "type": "integer"
-      },
-      "memPct": {
-        "example": 45.1,
-        "type": "number"
       },
       "mode": {
         "example": "agent",
@@ -1101,19 +1095,12 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": "de-fra-1",
         "type": "string"
       },
-      "netDown": {
-        "example": 2097152,
-        "format": "int64",
-        "type": "integer"
-      },
-      "netUp": {
-        "example": 1048576,
-        "format": "int64",
-        "type": "integer"
-      },
       "onlineCount": {
         "example": 3,
         "type": "integer"
+      },
+      "os": {
+        "type": "string"
       },
       "outboundTag": {
         "type": "string"
@@ -1151,7 +1138,7 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "string"
       },
       "status": {
-        "description": "Heartbeat-updated fields. UpdatedAt advances on every probe even when\nthe row is otherwise unchanged so the UI's \"last seen\" tooltip is\ntruthful without us having to read LastHeartbeat separately.\nonline|offline|unknown",
+        "description": "Heartbeat-updated fields. UpdatedAt advances on every probe even when\nthe row is otherwise unchanged so the UI's \"last seen\" tooltip is\ntruthful without us having to read LastHeartbeat separately.",
         "example": "online",
         "type": "string"
       },
@@ -1168,11 +1155,6 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "updatedAt": {
         "example": 1700000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "uptimeSecs": {
-        "example": 86400,
         "format": "int64",
         "type": "integer"
       },
@@ -1199,7 +1181,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "configDirty",
       "configDirtyAt",
       "configRev",
-      "cpuPct",
       "createdAt",
       "depletedCount",
       "disabledCount",
@@ -1212,11 +1193,8 @@ export const SCHEMAS: Record<string, unknown> = {
       "lastError",
       "lastHeartbeat",
       "latencyMs",
-      "memPct",
       "mode",
       "name",
-      "netDown",
-      "netUp",
       "onlineCount",
       "outboundTag",
       "panelVersion",
@@ -1227,7 +1205,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "status",
       "tlsVerifyMode",
       "updatedAt",
-      "uptimeSecs",
       "xrayError",
       "xrayState",
       "xrayVersion"

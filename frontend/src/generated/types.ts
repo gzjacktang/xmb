@@ -252,11 +252,11 @@ export interface Node {
   configDirty: boolean;
   configDirtyAt: number;
   configRev: number;
-  cpuPct: number;
   createdAt: number;
   depletedCount: number;
   disabledCount: number;
   enable: boolean;
+  firewallBackend?: string;
   guid: string;
   id: number;
   inboundCount: number;
@@ -265,12 +265,10 @@ export interface Node {
   lastError: string;
   lastHeartbeat: number;
   latencyMs: number;
-  memPct: number;
   mode: string;
   name: string;
-  netDown: number;
-  netUp: number;
   onlineCount: number;
+  os?: string;
   outboundTag: string;
   panelVersion: string;
   parentGuid?: string;
@@ -283,7 +281,6 @@ export interface Node {
   tlsVerifyMode: string;
   transitive?: boolean;
   updatedAt: number;
-  uptimeSecs: number;
   xrayError: string;
   xrayState: string;
   xrayVersion: string;

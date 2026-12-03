@@ -386,22 +386,19 @@ func (s *NodeService) readMasterCertPin() string {
 func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP string, rttMs int, hello agentproto.HelloPayload) {
 	now := time.Now().Unix()
 	updates := map[string]any{
-		"status":         "online",
-		"last_heartbeat": now,
-		"latency_ms":     rttMs,
-		"agent_version":  hello.AgentVersion,
-		"panel_version":  hello.AgentVersion,
-		"xray_version":   hello.XrayVersion,
-		"xray_state":     hello.XrayState,
-		"xray_error":     hello.XrayError,
-		"applied_rev":    hello.AppliedRev,
-		"uptime_secs":    hello.UptimeSecs,
-		"cpu_pct":        hello.CpuPct,
-		"mem_pct":        hello.MemPct,
-		"net_up":         hello.NetUp,
-		"net_down":       hello.NetDown,
-		"remote_ip":      remoteIP,
-		"last_error":     "",
+		"status":           "online",
+		"last_heartbeat":   now,
+		"latency_ms":       rttMs,
+		"agent_version":    hello.AgentVersion,
+		"panel_version":    hello.AgentVersion,
+		"xray_version":     hello.XrayVersion,
+		"xray_state":       hello.XrayState,
+		"xray_error":       hello.XrayError,
+		"applied_rev":      hello.AppliedRev,
+		"os":               hello.OS,
+		"firewall_backend": hello.FirewallBackend,
+		"remote_ip":        remoteIP,
+		"last_error":       "",
 	}
 	if hello.NodeGuid != "" {
 		updates["guid"] = hello.NodeGuid
@@ -418,22 +415,19 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remoteIP string, rttMs int, hb agentproto.HeartbeatPayload) {
 	now := time.Now().Unix()
 	updates := map[string]any{
-		"status":         "online",
-		"last_heartbeat": now,
-		"latency_ms":     rttMs,
-		"agent_version":  hb.AgentVersion,
-		"panel_version":  hb.AgentVersion,
-		"xray_version":   hb.XrayVersion,
-		"xray_state":     hb.XrayState,
-		"xray_error":     hb.XrayError,
-		"applied_rev":    hb.AppliedRev,
-		"uptime_secs":    hb.UptimeSecs,
-		"cpu_pct":        hb.CpuPct,
-		"mem_pct":        hb.MemPct,
-		"net_up":         hb.NetUp,
-		"net_down":       hb.NetDown,
-		"remote_ip":      remoteIP,
-		"last_error":     "",
+		"status":           "online",
+		"last_heartbeat":   now,
+		"latency_ms":       rttMs,
+		"agent_version":    hb.AgentVersion,
+		"panel_version":    hb.AgentVersion,
+		"xray_version":     hb.XrayVersion,
+		"xray_state":       hb.XrayState,
+		"xray_error":       hb.XrayError,
+		"applied_rev":      hb.AppliedRev,
+		"os":               hb.OS,
+		"firewall_backend": hb.FirewallBackend,
+		"remote_ip":        remoteIP,
+		"last_error":       "",
 	}
 	if hb.NodeGuid != "" {
 		updates["guid"] = hb.NodeGuid
@@ -450,10 +444,14 @@ func (s *NodeService) HandleAgentOffline(nodeID int, reason string) {
 	clearAgentLiveTraffic(nodeID)
 	clearAgentOnlineUsers(nodeID)
 	(&InboundService{}).ClearNodeOnlineClients(nodeID)
+	status := "offline"
+	if reason == "Agent 需要升级" {
+		status = "upgrade_required"
+	}
 	err := database.GetDB().Model(model.Node{}).
 		Where("id = ?", nodeID).
 		Updates(map[string]any{
-			"status":     "offline",
+			"status":     status,
 			"last_error": reason,
 		}).Error
 	if err != nil {
