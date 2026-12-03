@@ -3,10 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -21,10 +24,12 @@ import { HttpUtil, SizeFormatter } from '@/utils';
 import { parseMsg } from '@/utils/zodValidate';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { NativeSelect } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Modal } from '@/components/ui/dialog';
 import { GlassCard, InnerTile } from '@/components/xmb/GlassCard';
+import { MetricBar } from '@/components/xmb/MetricBar';
 import { StatCard } from '@/components/xmb/StatCard';
 import {
   Flag,
@@ -37,6 +42,9 @@ import {
 import { NodeFormDrawer } from './NodeFormDrawer';
 import { NodeInstallModal } from './NodeInstallModal';
 import { NodeInboundDrawer } from './NodeInboundDrawer';
+import { NodeRoutingTab } from './NodeRoutingTab';
+import { NodeRealityTab, type RealityPresetSelection } from './NodeRealityTab';
+import { NodeAgentLogsTab } from './NodeAgentLogsTab';
 
 interface InboundListItem extends RawInboundRow {
   id: number;
@@ -65,7 +73,11 @@ export default function NodeDetailPage() {
   const nodeId = Number(id) || 0;
 
   const { data: nodes = [] } = useNodesQuery();
-  const node = useMemo(() => nodes.find((n) => n.id === nodeId) ?? null, [nodes, nodeId]);
+  const currentNodeIndex = useMemo(
+    () => nodes.findIndex((n) => n.id === nodeId),
+    [nodes, nodeId],
+  );
+  const node = currentNodeIndex >= 0 ? nodes[currentNodeIndex] : null;
   const localMasterId = useMemo(
     () => nodes.find((n) => n.mode === 'local')?.id ?? 0,
     [nodes],
@@ -96,22 +108,34 @@ export default function NodeDetailPage() {
     });
   }, [inboundsQuery.data, node, localMasterId]);
 
+  const rankedInbounds = useMemo(() => {
+    return [...nodeInbounds].sort(
+      (a, b) => (b.up || 0) + (b.down || 0) - ((a.up || 0) + (a.down || 0)),
+    );
+  }, [nodeInbounds]);
+
   const [editNodeOpen, setEditNodeOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [provisionInfo, setProvisionInfo] = useState<AgentNodeProvisionResult | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [restartingXray, setRestartingXray] = useState(false);
 
   const [inboundDrawerOpen, setInboundDrawerOpen] = useState(false);
   const [editingInbound, setEditingInbound] = useState<InboundListItem | null>(null);
+  const [realityPreset, setRealityPreset] = useState<RealityPresetSelection | null>(null);
   const [deletingInbound, setDeletingInbound] = useState<InboundListItem | null>(null);
 
-  const activeTab = tab || 'inbounds';
+  const activeTab = tab || 'overview';
 
   const refreshAll = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: keys.nodes.root() });
     void queryClient.invalidateQueries({ queryKey: keys.inbounds.root() });
     void queryClient.invalidateQueries({ queryKey: ['inbounds', 'full-list'] });
   }, [queryClient]);
+
+  const jumpToNode = (targetId: number) => {
+    navigate(`/nodes/${targetId}/${activeTab}`);
+  };
 
   const handleSync = async () => {
     if (!node) return;
@@ -124,6 +148,17 @@ export default function NodeDetailPage() {
     }
   };
 
+  const handleRestartXray = async () => {
+    if (!node) return;
+    setRestartingXray(true);
+    try {
+      const msg = await HttpUtil.post(`/panel/api/nodes/restartXray/${node.id}`);
+      if (msg?.success) refreshAll();
+    } finally {
+      setRestartingXray(false);
+    }
+  };
+
   const openInstall = async () => {
     if (!node) return;
     const msg = await HttpUtil.get(`/panel/api/nodes/installCommand/${node.id}`);
@@ -132,6 +167,18 @@ export default function NodeDetailPage() {
     if (parsed.obj) {
       setProvisionInfo(parsed.obj);
       setInstallOpen(true);
+    }
+  };
+
+  const handleRotateToken = async () => {
+    if (!node) return;
+    const msg = await HttpUtil.post(`/panel/api/nodes/rotateToken/${node.id}`);
+    if (!msg?.success) return;
+    const parsed = parseMsg(msg, AgentNodeProvisionResultSchema, 'nodes/rotateToken');
+    if (parsed.obj) {
+      setProvisionInfo(parsed.obj);
+      setInstallOpen(true);
+      refreshAll();
     }
   };
 
@@ -168,6 +215,8 @@ export default function NodeDetailPage() {
   const isLocal = node.mode === 'local';
   const used = nodeTrafficUsed(node);
   const syncInfo = nodeSyncBadge(node);
+  const quotaPct =
+    node.quotaBytes > 0 ? Math.min(100, Math.round((used / node.quotaBytes) * 100)) : 0;
 
   return (
     <div className="space-y-5">
@@ -192,16 +241,70 @@ export default function NodeDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {nodes.length > 1 ? (
+            <div className="flex items-center gap-1 rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] px-1 py-0.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                disabled={currentNodeIndex <= 0}
+                aria-label="上一个节点"
+                onClick={() => {
+                  if (currentNodeIndex > 0) jumpToNode(nodes[currentNodeIndex - 1].id);
+                }}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+              <NativeSelect
+                value={String(node.id)}
+                aria-label="切换节点"
+                onChange={(e) => jumpToNode(Number(e.target.value))}
+                className="h-7 w-36 border-none bg-transparent px-1.5 py-0 text-xs focus:ring-0"
+              >
+                {nodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                disabled={currentNodeIndex >= nodes.length - 1}
+                aria-label="下一个节点"
+                onClick={() => {
+                  if (currentNodeIndex < nodes.length - 1) {
+                    jumpToNode(nodes[currentNodeIndex + 1].id);
+                  }
+                }}
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : null}
+
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={restartingXray}
+            onClick={() => {
+              void handleRestartXray();
+            }}
+          >
+            <RotateCw className={`h-3.5 w-3.5 ${restartingXray ? 'animate-spin' : ''}`} />
+            重启 Xray
+          </Button>
+          <Button variant="secondary" size="sm" disabled={syncing} onClick={handleSync}>
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            {isLocal ? '应用本机' : '立即同步'}
+          </Button>
           {!isLocal ? (
             <Button variant="secondary" size="sm" onClick={openInstall}>
               <Terminal className="h-3.5 w-3.5" />
-              安装命令 / 令牌
+              安装命令
             </Button>
           ) : null}
-          <Button variant="secondary" size="sm" disabled={syncing} onClick={handleSync}>
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {isLocal ? '应用至本机 Xray' : '立即同步'}
-          </Button>
           <Button variant="secondary" size="sm" onClick={() => setEditNodeOpen(true)}>
             <Pencil className="h-3.5 w-3.5" />
             节点属性
@@ -215,7 +318,7 @@ export default function NodeDetailPage() {
           value={SizeFormatter.sizeFormat(used)}
           subtitle={
             node.quotaBytes > 0
-              ? `额度 ${SizeFormatter.sizeFormat(node.quotaBytes)} · 每月 ${node.quotaResetDay || 1} 日重置`
+              ? `额度 ${SizeFormatter.sizeFormat(node.quotaBytes)} (${quotaPct}%) · 每月 ${node.quotaResetDay || 1} 日重置`
               : '未设月度限额'
           }
           accentVar="var(--xmb-traffic)"
@@ -256,13 +359,124 @@ export default function NodeDetailPage() {
         value={activeTab}
         onValueChange={(next) => navigate(`/nodes/${node.id}/${next}`, { replace: true })}
       >
-        <TabsList>
-          <TabsTrigger value="inbounds">入站管理 ({nodeInbounds.length})</TabsTrigger>
-          <TabsTrigger value="overview">节点概览</TabsTrigger>
-          <TabsTrigger value="routing">出站与分流 (P2)</TabsTrigger>
-          <TabsTrigger value="firewall">防火墙 (P3)</TabsTrigger>
-          <TabsTrigger value="reality">REALITY 探测 (P2)</TabsTrigger>
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="overview">概览</TabsTrigger>
+          <TabsTrigger value="inbounds">入站 ({nodeInbounds.length})</TabsTrigger>
+          <TabsTrigger value="routing">出站与分流</TabsTrigger>
+          <TabsTrigger value="forwards">转发</TabsTrigger>
+          <TabsTrigger value="firewall">防火墙</TabsTrigger>
+          <TabsTrigger value="reality">REALITY 探测</TabsTrigger>
+          <TabsTrigger value="agent">日志/Agent</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="overview">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <GlassCard className="space-y-3 p-4 lg:col-span-7">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[color:var(--xmb-text)]">节点基础档案</h3>
+                <Button variant="ghost" size="sm" onClick={() => setEditNodeOpen(true)}>
+                  编辑属性
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <InnerTile>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">对外连接地址</div>
+                  <div className="mt-1 font-mono text-sm">
+                    {node.publicHost ||
+                      node.address ||
+                      node.remoteIp ||
+                      (isLocal ? '主控本机' : '待上报')}
+                  </div>
+                </InnerTile>
+                <InnerTile>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">
+                    远端握手 IP / 延迟
+                  </div>
+                  <div className="mt-1 font-mono text-sm tabular-nums">
+                    {isLocal
+                      ? '127.0.0.1（本机）'
+                      : `${node.remoteIp || '—'}${node.latencyMs > 0 ? ` · ${node.latencyMs} ms` : ''}`}
+                  </div>
+                </InnerTile>
+                <InnerTile>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">防火墙后端</div>
+                  <div className="mt-1 text-sm">{node.firewallBackend || '未上报'}</div>
+                </InnerTile>
+                <InnerTile>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">Agent 运行时</div>
+                  <div className="mt-1 font-mono text-sm">
+                    {isLocal ? '内置 Local Runtime' : node.agentVersion || '—'}
+                  </div>
+                </InnerTile>
+                {node.quotaBytes > 0 ? (
+                  <InnerTile className="sm:col-span-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[color:var(--xmb-text-muted)]">
+                        月度配额使用进度（每月 {node.quotaResetDay || 1} 日重置）
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {SizeFormatter.sizeFormat(used)} / {SizeFormatter.sizeFormat(node.quotaBytes)}
+                      </span>
+                    </div>
+                    <MetricBar used={used} total={node.quotaBytes} />
+                  </InnerTile>
+                ) : null}
+                <InnerTile className="sm:col-span-2">
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">备注</div>
+                  <div className="mt-1 text-sm">{node.remark || '无备注'}</div>
+                </InnerTile>
+              </div>
+            </GlassCard>
+
+            <GlassCard className="space-y-3 p-4 lg:col-span-5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[color:var(--xmb-text)]">
+                  本节点入站流量排行
+                </h3>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => navigate(`/nodes/${node.id}/inbounds`)}
+                >
+                  管理入站
+                </Button>
+              </div>
+
+              {rankedInbounds.length === 0 ? (
+                <InnerTile className="py-8 text-center text-xs text-[color:var(--xmb-text-muted)]">
+                  尚未创建入站
+                </InnerTile>
+              ) : (
+                <div className="space-y-2">
+                  {rankedInbounds.slice(0, 6).map((ib) => {
+                    const totalIb = (ib.up || 0) + (ib.down || 0);
+                    const { network, security } = parseStreamLabel(ib.streamSettings);
+                    return (
+                      <InnerTile
+                        key={ib.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="truncate font-medium text-[color:var(--xmb-text)]">
+                            {ib.remark || ib.tag || `:${ib.port}`}
+                          </div>
+                          <ProtoTag
+                            protocol={ib.protocol || 'vless'}
+                            network={network}
+                            security={security}
+                          />
+                        </div>
+                        <span className="shrink-0 font-mono font-medium tabular-nums text-[color:var(--xmb-text)]">
+                          {SizeFormatter.sizeFormat(totalIb)}
+                        </span>
+                      </InnerTile>
+                    );
+                  })}
+                </div>
+              )}
+            </GlassCard>
+          </div>
+        </TabsContent>
 
         <TabsContent value="inbounds">
           <div className="space-y-3">
@@ -274,6 +488,7 @@ export default function NodeDetailPage() {
                 size="sm"
                 onClick={() => {
                   setEditingInbound(null);
+                  setRealityPreset(null);
                   setInboundDrawerOpen(true);
                 }}
               >
@@ -291,6 +506,7 @@ export default function NodeDetailPage() {
                   size="sm"
                   onClick={() => {
                     setEditingInbound(null);
+                    setRealityPreset(null);
                     setInboundDrawerOpen(true);
                   }}
                 >
@@ -360,6 +576,7 @@ export default function NodeDetailPage() {
                           size="sm"
                           onClick={() => {
                             setEditingInbound(ib);
+                            setRealityPreset(null);
                             setInboundDrawerOpen(true);
                           }}
                         >
@@ -383,55 +600,55 @@ export default function NodeDetailPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="overview">
-          <GlassCard className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <InnerTile>
-              <div className="text-xs text-[color:var(--xmb-text-muted)]">对外连接地址</div>
-              <div className="mt-1 font-mono text-sm">
-                {node.publicHost || node.address || node.remoteIp || (isLocal ? '主控本机' : '待上报')}
-              </div>
-            </InnerTile>
-            <InnerTile>
-              <div className="text-xs text-[color:var(--xmb-text-muted)]">远端握手 IP / 延迟</div>
-              <div className="mt-1 font-mono text-sm tabular-nums">
-                {isLocal
-                  ? '127.0.0.1（本机）'
-                  : `${node.remoteIp || '—'}${node.latencyMs > 0 ? ` · ${node.latencyMs} ms` : ''}`}
-              </div>
-            </InnerTile>
-            <InnerTile>
-              <div className="text-xs text-[color:var(--xmb-text-muted)]">防火墙后端</div>
-              <div className="mt-1 text-sm">{node.firewallBackend || '未上报'}</div>
-            </InnerTile>
-            <InnerTile>
-              <div className="text-xs text-[color:var(--xmb-text-muted)]">Agent 版本</div>
-              <div className="mt-1 font-mono text-sm">
-                {isLocal ? '内置 Local Runtime' : node.agentVersion || '—'}
-              </div>
-            </InnerTile>
-            <InnerTile className="sm:col-span-2">
-              <div className="text-xs text-[color:var(--xmb-text-muted)]">备注</div>
-              <div className="mt-1 text-sm">{node.remark || '无备注'}</div>
-            </InnerTile>
-          </GlassCard>
+        <TabsContent value="routing">
+          <NodeRoutingTab nodeId={node.id} isLocalNode={isLocal} onSynced={refreshAll} />
         </TabsContent>
 
-        <TabsContent value="routing">
-          <GlassCard className="py-10 text-center text-sm text-[color:var(--xmb-text-muted)]">
-            按节点独立配置 SOCKS5 / WARP 出站与 AI 域名分流规则将在 P2 迭代开放。
+        <TabsContent value="forwards">
+          <GlassCard className="space-y-2 py-10 text-center">
+            <p className="text-sm font-medium text-[color:var(--xmb-text)]">
+              {node.role === 'relay' ? '中转转发端口列表' : '指向本落地节点的中转入口'}
+            </p>
+            <p className="text-xs text-[color:var(--xmb-text-muted)]">
+              已在此节点的 Xray 路由中内置 fwd-* 转发防劫持规则；可视化中转端口与拓扑连线管理将在 P4 迭代开放。
+            </p>
           </GlassCard>
         </TabsContent>
 
         <TabsContent value="firewall">
-          <GlassCard className="py-10 text-center text-sm text-[color:var(--xmb-text-muted)]">
-            基于 nftables 的节点防火墙编排与 60 秒防锁死自动回滚将在 P3 迭代开放。
+          <GlassCard className="space-y-2 py-10 text-center">
+            <p className="text-sm font-medium text-[color:var(--xmb-text)]">
+              节点 nftables 防火墙编排（当前后端：{node.firewallBackend || '待检测'}）
+            </p>
+            <p className="text-xs text-[color:var(--xmb-text-muted)]">
+              SSH 保底放行、入站端口自动联动、UFW 迁移导入与 60 秒防锁死自动回滚将在 P3 迭代开放。
+            </p>
           </GlassCard>
         </TabsContent>
 
         <TabsContent value="reality">
-          <GlassCard className="py-10 text-center text-sm text-[color:var(--xmb-text-muted)]">
-            从当前节点本机视角发起的 REALITY 伪装目标扫描将在 P2 迭代开放。
-          </GlassCard>
+          <NodeRealityTab
+            node={node}
+            onUseTargetForInbound={(preset) => {
+              setEditingInbound(null);
+              setRealityPreset(preset);
+              setInboundDrawerOpen(true);
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="agent">
+          <NodeAgentLogsTab
+            node={node}
+            onOpenInstallModal={() => {
+              void openInstall();
+            }}
+            onRotateToken={() => {
+              void handleRotateToken();
+            }}
+            onRestartXray={handleRestartXray}
+            restartingXray={restartingXray}
+          />
         </TabsContent>
       </Tabs>
 
@@ -460,6 +677,7 @@ export default function NodeDetailPage() {
         nodeId={node.id}
         isLocalNode={isLocal}
         editingRow={editingInbound}
+        realityPreset={realityPreset}
         onSaved={refreshAll}
       />
 
