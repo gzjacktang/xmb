@@ -50,20 +50,20 @@ func TestUpdateInbound_RegeneratesAutoTagOnPortChange(t *testing.T) {
 // the returned object) which is what the save would use.
 func TestUpdateInbound_NodeTagKeepsPrefixWhenNodeIdOmitted(t *testing.T) {
 	setupConflictDB(t)
-	seedInboundConflictNode(t, "n1-in-443-tcp", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{"clients":[]}`, new(1))
+	seedInboundConflictNode(t, "n11-in-443-tcp", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{"clients":[]}`, new(11))
 
 	var existing model.Inbound
-	if err := database.GetDB().Where("tag = ?", "n1-in-443-tcp").First(&existing).Error; err != nil {
+	if err := database.GetDB().Where("tag = ?", "n11-in-443-tcp").First(&existing).Error; err != nil {
 		t.Fatalf("read seeded row: %v", err)
 	}
 
 	svc := &InboundService{}
 	update := existing
 	update.Port = 8443
-	update.Tag = "n1-in-443-tcp"
+	update.Tag = "n11-in-443-tcp"
 	update.NodeID = nil
 	got, _, _ := svc.UpdateInbound(&update)
-	if got.Tag != "n1-in-8443-tcp" {
+	if got.Tag != "n11-in-8443-tcp" {
 		t.Fatalf("node prefix must survive a port change, got %q", got.Tag)
 	}
 }
@@ -73,10 +73,10 @@ func TestUpdateInbound_NodeTagKeepsPrefixWhenNodeIdOmitted(t *testing.T) {
 func TestUpdateInbound_NodeInboundNotBlockedByLocalSamePort(t *testing.T) {
 	setupConflictDB(t)
 	seedInboundConflict(t, "in-10000-tcp", "0.0.0.0", 10000, model.VLESS, `{"network":"tcp"}`, `{"clients":[]}`)
-	seedInboundConflictNode(t, "n1-in-10000-tcp", "0.0.0.0", 10000, model.VLESS, `{"network":"tcp"}`, `{"clients":[]}`, new(1))
+	seedInboundConflictNode(t, "n11-in-10000-tcp", "0.0.0.0", 10000, model.VLESS, `{"network":"tcp"}`, `{"clients":[]}`, new(11))
 
 	var nodeInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "n1-in-10000-tcp").First(&nodeInbound).Error; err != nil {
+	if err := database.GetDB().Where("tag = ?", "n11-in-10000-tcp").First(&nodeInbound).Error; err != nil {
 		t.Fatalf("read seeded node row: %v", err)
 	}
 

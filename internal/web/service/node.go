@@ -604,6 +604,13 @@ func (s *NodeService) Delete(id int) error {
 
 func (s *NodeService) SetEnable(id int, enable bool) error {
 	db := database.GetDB()
+	var existing model.Node
+	if err := db.Select("id, mode").Where("id = ?", id).First(&existing).Error; err != nil {
+		return err
+	}
+	if existing.IsLocal() && !enable {
+		return common.NewError("cannot disable local master node")
+	}
 	if err := db.Model(model.Node{}).Where("id = ?", id).Update("enable", enable).Error; err != nil {
 		return err
 	}

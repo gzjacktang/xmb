@@ -179,7 +179,6 @@ func (s *ClientService) DeleteOrphans() (int, error) {
 			emails = append(emails, rows[i].Email)
 		}
 	}
-	tombstoneClientEmails(emails)
 
 	if err := runSerializedTx(func(tx *gorm.DB) error {
 		for _, batch := range chunkInts(ids, sqlInChunk) {
