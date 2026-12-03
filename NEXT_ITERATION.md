@@ -23,8 +23,9 @@
 
 ## 四、开工状态
 
-- **P1 已全部完成**（2026-12-03）：遗留模块分批清理、Agent 协议 v2（移除探针指标）、主控本机节点化（`mode = local`）与 `nodes` 扩列、仅保留简体中文翻译、Tailwind CSS v4 + Radix UI 毛玻璃新面板（含登录/2FA、总览、节点与入站编排、用户与订阅、设置）均已落地并通过本地全套门禁。
-- **下一步**：从 [design/v2/P0.md](./design/v2/P0.md) 第 8 节的 **P2（节点详情：按节点独立出站与分流路由、节点侧 REALITY 探测、实时日志与远程 Xray 升级）** 开始施工。
+- **P1 已全部完成**（2026-12-03）：遗留模块分批清理、Agent 协议 v2（移除探针指标）、主控本机节点化（`mode = local`）与 `nodes` 扩列、仅保留简体中文翻译、Tailwind CSS v4 + Radix UI 毛玻璃新面板（含登录/2FA、总览、节点与入站编排、用户与订阅、设置）均已落地并通过 GitHub Actions CI。
+- **P2 已全部完成**（2026-12-03）：共享 `internal/realityscan` 与 `internal/xrayprobe` 包、Agent 侧 `test_config` / `test_outbound` / `scan_reality` / `tail_log` 四个 P2 RPC、`node_xray_settings` 表与 `BuildNodeXrayConfig` 系统前置保护规则注入（`api` 与 `fwd-*`）、前端节点详情 7 标签页工作台（分步入站抽屉、按节点出站与可拖拽分流规则编排 + 内置模板 + CodeMirror 6 JSON 高级模式、节点视角 REALITY 扫描、实时日志与远程 Xray 升级）均已落地并通过本地全套门禁。
+- **下一步**：从 [design/v2/P0.md](./design/v2/P0.md) 第 8 节的 **P3（防火墙：`internal/nftfw/` 共享包、Agent 防火墙应用与 60 秒断连/超时自动回滚、UFW 接管导入、前端防火墙标签页及清理旧 `service/firewall`）** 开始施工。
 
 ## 五、执行方式
 
