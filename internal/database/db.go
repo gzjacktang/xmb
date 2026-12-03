@@ -74,6 +74,7 @@ func allModels() []any {
 		&model.NodeClientIp{},
 		&model.ClientGlobalTraffic{},
 		&model.XrayTrafficReceipt{},
+		&model.NodeXraySetting{},
 	}
 }
 
@@ -1464,7 +1465,42 @@ func ensureLocalMasterNode() error {
 	if err := db.Model(&model.Inbound{}).Where("node_id IS NULL").Update("node_id", local.Id).Error; err != nil {
 		return err
 	}
-	return nil
+	return seedLocalNodeXraySettingFromTemplate(local.Id)
+}
+
+func seedLocalNodeXraySettingFromTemplate(nodeID int) error {
+	if db == nil || nodeID <= 0 {
+		return nil
+	}
+	var existingCount int64
+	if err := db.Model(&model.NodeXraySetting{}).Where("node_id = ?", nodeID).Count(&existingCount).Error; err != nil || existingCount > 0 {
+		return err
+	}
+	var tplRow model.Setting
+	err := db.Where("key = ?", "xrayTemplateConfig").First(&tplRow).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || strings.TrimSpace(tplRow.Value) == "" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var parsed map[string]json.RawMessage
+	if json.Unmarshal([]byte(tplRow.Value), &parsed) != nil || parsed == nil {
+		return nil
+	}
+	outbounds := strings.TrimSpace(string(parsed["outbounds"]))
+	routing := strings.TrimSpace(string(parsed["routing"]))
+	dns := strings.TrimSpace(string(parsed["dns"]))
+	if outbounds == "" && routing == "" {
+		return nil
+	}
+	seed := model.NodeXraySetting{
+		NodeID:    nodeID,
+		Outbounds: outbounds,
+		Routing:   routing,
+		DNS:       dns,
+	}
+	return db.Create(&seed).Error
 }
 
 func LocalNodeID() int {

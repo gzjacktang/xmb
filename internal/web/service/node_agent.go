@@ -627,6 +627,20 @@ func (s *NodeService) UpgradeAgentXray(ctx context.Context, nodeID int, version 
 	if !nodeXrayVersionRegex.MatchString(ver) {
 		return nil, common.NewError("invalid xray version:", version)
 	}
+	if targetNode, nErr := s.GetById(nodeID); nErr == nil && targetNode != nil && targetNode.IsLocal() {
+		if upErr := (&ServerService{}).UpdateXray(ver); upErr != nil {
+			return nil, upErr
+		}
+		updatedLocal, getErr := s.GetById(nodeID)
+		if getErr != nil {
+			return nil, getErr
+		}
+		if updatedLocal.InboundTags == nil {
+			updatedLocal.InboundTags = []string{}
+		}
+		s.BroadcastNodesIfConnected()
+		return updatedLocal, nil
+	}
 	hub := agenthub.GetGlobal()
 	if hub == nil || !hub.IsOnline(nodeID) {
 		return nil, common.NewError("node agent is offline")
@@ -774,6 +788,21 @@ func (s *NodeService) SyncAgentNode(ctx context.Context, nodeID int) error {
 }
 
 func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
+	var setting *model.NodeXraySetting
+	var stored model.NodeXraySetting
+	if err := database.GetDB().Where("node_id = ?", nodeID).First(&stored).Error; err == nil {
+		setting = &stored
+	} else {
+		setting = &model.NodeXraySetting{
+			NodeID:    nodeID,
+			Outbounds: defaultNodeOutboundsJSON,
+			Routing:   defaultNodeRoutingJSON,
+		}
+	}
+	return s.buildNodeXrayConfigWithSetting(nodeID, setting)
+}
+
+func (s *NodeService) buildNodeXrayConfigWithSetting(nodeID int, setting *model.NodeXraySetting) (*xray.Config, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
 	if err := db.Model(model.Inbound{}).
@@ -924,13 +953,16 @@ func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
 	}
 
 	cfg := &xray.Config{
-		LogConfig:       json_util.RawMessage(`{"loglevel":"warning"}`),
+		LogConfig:       json_util.RawMessage(`{"loglevel":"warning","access":"","error":""}`),
 		API:             ensureAPIServices(nil),
 		Policy:          ensureStatsPolicy(nil),
 		Stats:           json_util.RawMessage(`{}`),
 		InboundConfigs:  builtInbounds,
-		OutboundConfigs: json_util.RawMessage(`[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"blocked"}]`),
+		OutboundConfigs: json_util.RawMessage(defaultNodeOutboundsJSON),
 		RouterConfig:    json_util.RawMessage(`{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"},{"type":"field","ip":["geoip:private"],"outboundTag":"blocked"}]}`),
+	}
+	if err := applyNodeXraySettingToConfig(cfg, setting, builtInbounds); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }

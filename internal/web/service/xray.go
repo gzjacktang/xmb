@@ -117,6 +117,10 @@ func RemoveIndex(s []any, index int) []any {
 
 // GetXrayConfig retrieves and builds the Xray configuration from settings and inbounds.
 func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
+	return s.buildXrayConfigWithOverride(nil)
+}
+
+func (s *XrayService) buildXrayConfigWithOverride(override *model.NodeXraySetting) (*xray.Config, error) {
 	templateConfig, err := s.settingService.GetXrayConfigTemplate()
 	if err != nil {
 		return nil, err
@@ -324,6 +328,21 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 
 		inboundConfig := inbound.GenXrayInboundConfig()
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
+	}
+
+	effectiveNodeSetting := override
+	if effectiveNodeSetting == nil {
+		if lid := database.LocalNodeID(); lid > 0 {
+			var localRow model.NodeXraySetting
+			if db := database.GetDB(); db != nil && db.Where("node_id = ?", lid).First(&localRow).Error == nil {
+				effectiveNodeSetting = &localRow
+			}
+		}
+	}
+	if effectiveNodeSetting != nil {
+		if err := applyNodeXraySettingToConfig(xrayConfig, effectiveNodeSetting, xrayConfig.InboundConfigs); err != nil {
+			return nil, err
+		}
 	}
 
 	if egressTag, err := s.settingService.GetPanelOutbound(); err != nil {

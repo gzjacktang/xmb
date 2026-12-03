@@ -308,6 +308,11 @@ export interface Node {
   xrayVersion: string;
 }
 
+export interface NodeConfigTestResult {
+  ok: boolean;
+  output: string;
+}
+
 export interface NodeFormInput {
   address: string;
   countryCode: string;
@@ -322,6 +327,35 @@ export interface NodeFormInput {
   remark: string;
   role: string;
   sortOrder: number;
+}
+
+export interface NodeOutboundTestResult {
+  country?: string;
+  egressIp?: string;
+  error?: string;
+  latencyMs?: number;
+  ok: boolean;
+  status?: number;
+}
+
+export interface NodeTailLogResult {
+  lines: string[];
+  offline: boolean;
+}
+
+export interface NodeXraySaveResult {
+  configRev: number;
+  message: string;
+  setting?: NodeXraySetting | null;
+  synced: boolean;
+}
+
+export interface NodeXraySetting {
+  dns: unknown;
+  nodeId: number;
+  outbounds: unknown;
+  routing: unknown;
+  updatedAt: number;
 }
 
 export interface OutboundTraffics {

@@ -1310,6 +1310,21 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "NodeConfigTestResult": {
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "output": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ok",
+      "output"
+    ],
+    "type": "object"
+  },
   "NodeFormInput": {
     "properties": {
       "address": {
@@ -1367,6 +1382,103 @@ export const SCHEMAS: Record<string, unknown> = {
       "remark",
       "role",
       "sortOrder"
+    ],
+    "type": "object"
+  },
+  "NodeOutboundTestResult": {
+    "properties": {
+      "country": {
+        "type": "string"
+      },
+      "egressIp": {
+        "type": "string"
+      },
+      "error": {
+        "type": "string"
+      },
+      "latencyMs": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "status": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "type": "object"
+  },
+  "NodeTailLogResult": {
+    "properties": {
+      "lines": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "offline": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "lines",
+      "offline"
+    ],
+    "type": "object"
+  },
+  "NodeXraySaveResult": {
+    "properties": {
+      "configRev": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "message": {
+        "type": "string"
+      },
+      "setting": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NodeXraySetting"
+          }
+        ],
+        "nullable": true
+      },
+      "synced": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "configRev",
+      "message",
+      "synced"
+    ],
+    "type": "object"
+  },
+  "NodeXraySetting": {
+    "properties": {
+      "dns": {},
+      "nodeId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "outbounds": {},
+      "routing": {},
+      "updatedAt": {
+        "example": 1700000000,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "dns",
+      "nodeId",
+      "outbounds",
+      "routing",
+      "updatedAt"
     ],
     "type": "object"
   },

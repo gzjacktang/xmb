@@ -578,6 +578,48 @@ type Node struct {
 	UpdatedAt int64 `json:"updatedAt" gorm:"autoUpdateTime:milli" example:"1700000000"`
 }
 
+type NodeXraySetting struct {
+	NodeID    int    `json:"nodeId" gorm:"column:node_id;primaryKey;autoIncrement:false" example:"1"`
+	Outbounds string `json:"outbounds" gorm:"column:outbounds;type:text"`
+	Routing   string `json:"routing" gorm:"column:routing;type:text"`
+	DNS       string `json:"dns" gorm:"column:dns;type:text"`
+	UpdatedAt int64  `json:"updatedAt" gorm:"column:updated_at;autoUpdateTime:milli" example:"1700000000"`
+}
+
+func (s NodeXraySetting) MarshalJSON() ([]byte, error) {
+	type alias NodeXraySetting
+	return json.Marshal(struct {
+		alias
+		Outbounds json.RawMessage `json:"outbounds"`
+		Routing   json.RawMessage `json:"routing"`
+		DNS       json.RawMessage `json:"dns"`
+	}{
+		alias:     alias(s),
+		Outbounds: jsonStringFieldToRaw(s.Outbounds),
+		Routing:   jsonStringFieldToRaw(s.Routing),
+		DNS:       jsonStringFieldToRaw(s.DNS),
+	})
+}
+
+func (s *NodeXraySetting) UnmarshalJSON(data []byte) error {
+	type alias NodeXraySetting
+	aux := struct {
+		*alias
+		Outbounds json.RawMessage `json:"outbounds"`
+		Routing   json.RawMessage `json:"routing"`
+		DNS       json.RawMessage `json:"dns"`
+	}{
+		alias: (*alias)(s),
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	s.Outbounds = jsonStringFieldFromRaw(aux.Outbounds)
+	s.Routing = jsonStringFieldFromRaw(aux.Routing)
+	s.DNS = jsonStringFieldFromRaw(aux.DNS)
+	return nil
+}
+
 func (n *Node) IsLocal() bool {
 	return n != nil && n.Mode == "local"
 }

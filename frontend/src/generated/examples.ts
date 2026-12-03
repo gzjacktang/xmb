@@ -304,6 +304,10 @@ export const EXAMPLES: Record<string, unknown> = {
     "xrayState": "",
     "xrayVersion": "25.10.31"
   },
+  "NodeConfigTestResult": {
+    "ok": false,
+    "output": ""
+  },
   "NodeFormInput": {
     "address": "",
     "countryCode": "",
@@ -318,6 +322,33 @@ export const EXAMPLES: Record<string, unknown> = {
     "remark": "",
     "role": "",
     "sortOrder": 0
+  },
+  "NodeOutboundTestResult": {
+    "country": "",
+    "egressIp": "",
+    "error": "",
+    "latencyMs": 0,
+    "ok": false,
+    "status": 0
+  },
+  "NodeTailLogResult": {
+    "lines": [
+      ""
+    ],
+    "offline": false
+  },
+  "NodeXraySaveResult": {
+    "configRev": 0,
+    "message": "",
+    "setting": null,
+    "synced": false
+  },
+  "NodeXraySetting": {
+    "dns": null,
+    "nodeId": 1,
+    "outbounds": null,
+    "routing": null,
+    "updatedAt": 1700000000
   },
   "OutboundTraffics": {
     "down": 0,

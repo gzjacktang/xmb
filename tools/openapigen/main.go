@@ -33,6 +33,7 @@ func run(root, outDir string) error {
 				"HistoryOfSeeders",
 				"Setting",
 				"Node",
+				"NodeXraySetting",
 				"ClientReverse",
 				"Client",
 				"ClientRecord",
@@ -57,6 +58,11 @@ func run(root, outDir string) error {
 					{Field: "MuxParams", Kind: KindAny},
 					{Field: "SockoptParams", Kind: KindAny},
 				},
+				"NodeXraySetting": {
+					{Field: "Outbounds", Kind: KindAny},
+					{Field: "Routing", Kind: KindAny},
+					{Field: "DNS", Kind: KindAny},
+				},
 			},
 		},
 		{
@@ -79,7 +85,11 @@ func run(root, outDir string) error {
 			StructAllow: setOf(
 				"AgentNodeProvisionResult",
 				"InboundOption",
+				"NodeConfigTestResult",
 				"NodeFormInput",
+				"NodeOutboundTestResult",
+				"NodeTailLogResult",
+				"NodeXraySaveResult",
 			),
 		},
 		{

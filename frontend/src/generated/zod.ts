@@ -336,6 +336,12 @@ export const NodeSchema = z.object({
 });
 export type Node = z.infer<typeof NodeSchema>;
 
+export const NodeConfigTestResultSchema = z.object({
+  ok: z.boolean(),
+  output: z.string(),
+});
+export type NodeConfigTestResult = z.infer<typeof NodeConfigTestResultSchema>;
+
 export const NodeFormInputSchema = z.object({
   address: z.string(),
   countryCode: z.string(),
@@ -352,6 +358,39 @@ export const NodeFormInputSchema = z.object({
   sortOrder: z.number().int(),
 });
 export type NodeFormInput = z.infer<typeof NodeFormInputSchema>;
+
+export const NodeOutboundTestResultSchema = z.object({
+  country: z.string().optional(),
+  egressIp: z.string().optional(),
+  error: z.string().optional(),
+  latencyMs: z.number().int().optional(),
+  ok: z.boolean(),
+  status: z.number().int().optional(),
+});
+export type NodeOutboundTestResult = z.infer<typeof NodeOutboundTestResultSchema>;
+
+export const NodeTailLogResultSchema = z.object({
+  lines: z.array(z.string()),
+  offline: z.boolean(),
+});
+export type NodeTailLogResult = z.infer<typeof NodeTailLogResultSchema>;
+
+export const NodeXraySaveResultSchema = z.object({
+  configRev: z.number().int(),
+  message: z.string(),
+  setting: z.lazy(() => NodeXraySettingSchema).nullable().optional(),
+  synced: z.boolean(),
+});
+export type NodeXraySaveResult = z.infer<typeof NodeXraySaveResultSchema>;
+
+export const NodeXraySettingSchema = z.object({
+  dns: z.unknown(),
+  nodeId: z.number().int(),
+  outbounds: z.unknown(),
+  routing: z.unknown(),
+  updatedAt: z.number().int(),
+});
+export type NodeXraySetting = z.infer<typeof NodeXraySettingSchema>;
 
 export const OutboundTrafficsSchema = z.object({
   down: z.number().int(),
