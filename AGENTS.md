@@ -9,7 +9,7 @@
 3. [design/v2/P0.md](./design/v2/P0.md)：v2 技术设计和分期任务（按这里的顺序施工）
 4. [design/v2/UI.md](./design/v2/UI.md)：新面板设计
 5. [CLUSTER_DESIGN.md](./CLUSTER_DESIGN.md)：v1 的 Agent 集群架构（和 v2 冲突时以 v2 为准）
-6. `docs/architecture.md`：请求生命周期、定时任务、按症状找文件（按需查阅；P1 会移到 `design/`）
+6. [design/architecture.md](./design/architecture.md)：请求生命周期、定时任务、按症状找文件（按需查阅）
 
 ## 1. 隔离边界
 - 只在 `/Users/wl/Documents/xmb` 内工作。**严禁**读取或修改 `/Users/wl/Desktop/ai修图/3x-ui-lite`（`gzjacktang/3x-ui`）。
@@ -22,7 +22,7 @@
 - **Go 工具链**：用缓存的 Go 1.27.4：`/Users/wl/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.darwin-arm64/bin/go`。
 - **生成代码**：`frontend/src/generated/` 由 `tools/openapigen` 从 Go 结构体生成，不能手改。新暴露给前端的结构体要加进 `tools/openapigen/main.go` 的 `StructAllow`，然后执行 `cd frontend && npm run gen`。
 - **数据库**：模型改动必须在 `internal/database/db.go` 里写迁移。v2 期间旧列和旧表只停止使用，不删除。
-- **语言**：界面只有简体中文。新前端不用 i18n 框架，文案直接写中文。后端在 P1 后只保留 `internal/web/translation/zh-CN.json`；P1 完成前如果还要新增后端翻译 key，只加 zh-CN（en-US 将被删除）。
+- **语言**：界面只有简体中文。新前端不用 i18n 框架，文案直接写中文。后端只保留 `internal/web/translation/zh-CN.json`。
 - **提交规范**：conventional commits（`feat`、`fix`、`refactor`、`chore`、`docs`、`style`），格式为 `<area>: 简短祈使句`，正文写清原因。删除和重构的提交要和功能提交分开。
 - **需求变更**：新需求或改变已确认的决策时，先更新 `design/v2/PLAN.md` 的决策记录，再动代码。
 
@@ -31,7 +31,7 @@
 - **集群**：单主控面板 + 多个 `xmb-agent`（`cmd/xmb-agent/`）。Agent 通过 WSS 主动外连主控的 HTTPS 端口；协议定义在 `internal/agentproto/`，主控侧在 `internal/web/agenthub/` 和 `internal/web/runtime/agent.go`。
 - **存储**：默认 SQLite（Linux 上是 `/etc/x-ui/x-ui.db`），可选 PostgreSQL（`XUI_DB_TYPE` / `XUI_DB_DSN`）。CGo SQLite 驱动需要 C 编译器，面板二进制不能用 `CGO_ENABLED=0` 构建。
 - **前端 v2**：React 19 + Vite + TypeScript + **Tailwind CSS v4 + shadcn/ui（Radix）** + React Flow（`@xyflow/react`）+ Recharts + TanStack Query + react-hook-form + Zod。构建产物输出到 `internal/web/dist/`（gitignored），通过 `embed.FS` 嵌入。详细约定见 [frontend/AGENTS.md](./frontend/AGENTS.md)。
-- **v2 正在移除**（见 P0 第 2 节，删除完成前代码里仍然存在）：MTProto（`internal/mtproto/`、`mtg-multi`）、WireGuard 入站、LDAP、原版 mTLS 多面板节点（`runtime/remote.go`）、Ant Design 前端、en-US 翻译、探针指标。**不要再给这些功能新增代码。** Xray 出站里的 WireGuard（WARP）保留。
+- **v2 已移除 / 待移除**：P1 已移除 MTProto、WireGuard 入站、LDAP、NordVPN、原版 mTLS 多面板节点、Ant Design 前端、en-US 翻译和系统探针指标；旧版 UFW 防火墙（`internal/web/service/firewall/`）将在 P3 切换 nftables 时移除，**不要再给它新增代码**。Xray 出站里的 WireGuard（WARP）保留。
 
 ## 4. 目录速览
 - `main.go`：入口和 `x-ui` CLI（run、migrate、migrate-db、setting、cert）
@@ -63,7 +63,7 @@ gofmt -s -l .
 $GO vet ./...
 $GO build ./...
 $GO test -c -o /dev/null ./internal/web/service/
-cd frontend && npm run lint && npm run typecheck && npm run build
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 ```
 - `go test -c` 一次只能编译一个包。改了哪些包，就对哪些包逐个执行；只编译不运行。
 - `XUI_DEBUG=true` 时，HTML 来自启动时嵌入的文件，JS/CSS 从磁盘读取。所以 `npm run build` 之后必须重启 `go run .`，否则会白屏，并出现 404。

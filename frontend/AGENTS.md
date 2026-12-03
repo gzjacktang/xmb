@@ -3,9 +3,8 @@
 前端约定（v2）。总规则见根目录 [AGENTS.md](../AGENTS.md)，设计见 [design/v2/UI.md](../design/v2/UI.md)，目录骨架见 [design/v2/P0.md](../design/v2/P0.md) 第 7 节。
 
 ## 现状说明
-- `src/` 目前还是 v1 的 Ant Design 前端，v2 会**整体重写**，不在旧页面上混用 Tailwind 和 AntD。
-- 重写时可以迁移复用：`src/lib/xray/`（纯函数，有 golden 测试）、`src/schemas/`（Zod 模型）、`src/generated/`（生成物）。
-- 重写完成后删除 `antd`、`@ant-design/icons`、`i18next`、`react-i18next`、`persian-calendar-suite`、`uplot`，以及 storybook。
+- `src/` 已完成 v2 整体重写（Tailwind CSS v4 + Radix UI 玻璃态风格），旧版 Ant Design、`i18next`、`persian-calendar-suite`、`uplot` 与 Storybook 已全部移除。
+- 纯协议与链接工具位于 `src/lib/xray/`（附带 golden 与单元测试），Zod 校验位于 `src/schemas/`，后端结构生成物位于 `src/generated/`。
 
 ## 技术栈
 React 19、Vite（版本固定，不用 `^`；升级后要验证 `npm run dev` 和 `npm run build`）、TypeScript strict、Tailwind CSS v4、shadcn/ui（组件代码放在 `src/components/ui/`，可以修改）、`@xyflow/react`、Recharts、lucide-react、flag-icons、TanStack Query、react-hook-form、Zod、CodeMirror 6。
