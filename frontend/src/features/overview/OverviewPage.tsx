@@ -14,6 +14,7 @@ import {
   Waypoints,
 } from 'lucide-react';
 import { useNodesQuery } from '@/api/queries/useNodesQuery';
+import { useForwardsQuery } from '@/api/queries/useForwardsQuery';
 import { SizeFormatter } from '@/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,6 +28,7 @@ type FilterTab = 'all' | 'landing' | 'relay' | 'offline' | 'quota' | 'sync_error
 
 export default function OverviewPage() {
   const { data: nodes = [], isLoading } = useNodesQuery();
+  const { data: forwards = [] } = useForwardsQuery();
   const [filter, setFilter] = useState<FilterTab>('all');
   const [country, setCountry] = useState<string>('');
   const [search, setSearch] = useState('');
@@ -56,16 +58,32 @@ export default function OverviewPage() {
       liveDown += n.liveDown || 0;
     }
 
+    let activeForwards = 0;
+    let latSum = 0;
+    let latCount = 0;
+    for (const f of forwards) {
+      if (f.enable && !f.autoDisabled) {
+        activeForwards += 1;
+        if (f.latencyMs > 0 && f.consecutiveFails === 0) {
+          latSum += f.latencyMs;
+          latCount += 1;
+        }
+      }
+    }
+    const avgForwardLatency = latCount > 0 ? Math.round(latSum / latCount) : 0;
+
     return {
       landingOnline,
       landingTotal,
       relayTotal,
+      activeForwards,
+      avgForwardLatency,
       totalInbounds,
       totalTraffic,
       liveUp,
       liveDown,
     };
-  }, [nodes]);
+  }, [nodes, forwards]);
 
   const countries = useMemo(() => {
     const set = new Set<string>();
@@ -77,7 +95,8 @@ export default function OverviewPage() {
   }, [nodes]);
 
   const alerts = useMemo(() => {
-    const list: Array<{ id: string; level: 'danger' | 'warn'; text: string; nodeId: number }> = [];
+    const list: Array<{ id: string; level: 'danger' | 'warn'; text: string; to: string }> = [];
+    const now = Date.now();
     for (const n of nodes) {
       if (!n.enable) continue;
       if (n.status === 'upgrade_required') {
@@ -85,21 +104,21 @@ export default function OverviewPage() {
           id: `upg-${n.id}`,
           level: 'warn',
           text: `${n.name}：Agent 协议版本过旧，需要升级`,
-          nodeId: n.id,
+          to: `/nodes/${n.id}`,
         });
       } else if (n.mode !== 'local' && n.status !== 'online') {
         list.push({
           id: `off-${n.id}`,
           level: 'danger',
           text: `${n.name} 当前处于离线状态${n.lastError ? `（${n.lastError}）` : ''}`,
-          nodeId: n.id,
+          to: `/nodes/${n.id}`,
         });
       } else if (n.lastError) {
         list.push({
           id: `err-${n.id}`,
           level: 'danger',
           text: `${n.name} 同步失败：${n.lastError}`,
-          nodeId: n.id,
+          to: `/nodes/${n.id}`,
         });
       }
       if (n.quotaBytes > 0) {
@@ -109,13 +128,54 @@ export default function OverviewPage() {
             id: `quota-${n.id}`,
             level: pct >= 95 ? 'danger' : 'warn',
             text: `${n.name} 周期流量已达 ${pct}%`,
-            nodeId: n.id,
+            to: `/nodes/${n.id}`,
           });
         }
       }
     }
+    for (const f of forwards) {
+      if (!f.enable) continue;
+      const label = `${f.relayNodeName || `#${f.relayNodeId}`}:${f.listenPort}`;
+      if (f.autoDisabled) {
+        list.push({
+          id: `fwd-auto-${f.id}`,
+          level: 'warn',
+          text: `转发端口 ${label} 因流量超额或到期已自动停用`,
+          to: '/forwards',
+        });
+        continue;
+      }
+      if (f.consecutiveFails >= 3) {
+        list.push({
+          id: `fwd-fail-${f.id}`,
+          level: 'danger',
+          text: `转发线路 ${label} → ${f.landingNodeName || f.targetHost} 连续 ${f.consecutiveFails} 次探测不可达`,
+          to: '/topology',
+        });
+      }
+      if (f.totalBytes > 0) {
+        const pct = Math.round((((f.up || 0) + (f.down || 0)) / f.totalBytes) * 100);
+        if (pct >= 90) {
+          list.push({
+            id: `fwd-quota-${f.id}`,
+            level: pct >= 98 ? 'danger' : 'warn',
+            text: `转发端口 ${label} 流量已用 ${pct}%`,
+            to: '/forwards',
+          });
+        }
+      }
+      if (f.expiryTime > 0 && f.expiryTime - now <= 3 * 86400 * 1000 && f.expiryTime > now) {
+        const daysLeft = Math.max(1, Math.ceil((f.expiryTime - now) / (86400 * 1000)));
+        list.push({
+          id: `fwd-exp-${f.id}`,
+          level: 'warn',
+          text: `转发端口 ${label} 将在 ${daysLeft} 天内到期`,
+          to: '/forwards',
+        });
+      }
+    }
     return list;
-  }, [nodes]);
+  }, [nodes, forwards]);
 
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -167,7 +227,11 @@ export default function OverviewPage() {
           label="中转节点"
           value={kpi.relayTotal}
           unit="台"
-          subtitle="入口中转集群"
+          subtitle={
+            kpi.activeForwards > 0
+              ? `${kpi.activeForwards} 条转发${kpi.avgForwardLatency > 0 ? ` · 均 ${kpi.avgForwardLatency} ms` : ''}`
+              : '入口中转集群'
+          }
           icon={<Waypoints className="h-4 w-4" />}
           accentVar="var(--xmb-forward)"
         />
@@ -288,7 +352,7 @@ export default function OverviewPage() {
               {alerts.map((a) => (
                 <Link
                   key={a.id}
-                  to={`/nodes/${a.nodeId}`}
+                  to={a.to}
                   className="xmb-inner flex items-start gap-2 px-3 py-2 text-xs hover:bg-[color:var(--xmb-card-hover)]"
                 >
                   <AlertTriangle

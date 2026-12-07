@@ -25,6 +25,13 @@
   --xmb-warn: #F59E0B;
   --xmb-danger: #EF4444;
 
+  --xmb-relay-0: #8B5CF6;
+  --xmb-relay-1: #F59E0B;
+  --xmb-relay-2: #0EA5E9;
+  --xmb-relay-3: #10B981;
+  --xmb-relay-4: #EC4899;
+  --xmb-relay-5: #6366F1;
+
   --xmb-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
@@ -93,4 +100,18 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes xmb-edge-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.xmb-edge-animated {
+  stroke-dasharray: 6 6;
+  animation: xmb-edge-flow 0.9s linear infinite;
 }

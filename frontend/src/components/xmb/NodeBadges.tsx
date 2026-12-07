@@ -1,6 +1,6 @@
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { cn } from '@/components/ui/utils';
-import type { Node } from '@/generated/zod';
+import type { Forward, Node } from '@/generated/zod';
 
 export function StatusDot({
   status,
@@ -116,7 +116,45 @@ export function nodeTrafficUsed(node: Node): number {
   const mode = (node.quotaMode || 'both').toLowerCase();
   const up = node.periodUp > 0 || node.periodDown > 0 ? node.periodUp : node.inboundUp || 0;
   const down = node.periodUp > 0 || node.periodDown > 0 ? node.periodDown : node.inboundDown || 0;
-  if (mode === 'up') return up;
+  if (mode === 'up' || mode === 'out') return up;
   if (mode === 'down') return down;
+  if (mode === 'max') return Math.max(up, down);
   return up + down;
+}
+
+export function forwardStatusBadge(fwd: Forward): { label: string; tone: BadgeTone } {
+  if (!fwd.enable) {
+    return { label: '已停用', tone: 'neutral' };
+  }
+  if (fwd.autoDisabled) {
+    const now = Date.now();
+    if (fwd.expiryTime > 0 && fwd.expiryTime <= now) {
+      return { label: '到期停用', tone: 'red' };
+    }
+    return { label: '超额停用', tone: 'red' };
+  }
+  if (fwd.consecutiveFails >= 3) {
+    return { label: '探测异常', tone: 'amber' };
+  }
+  return { label: '转发中', tone: 'green' };
+}
+
+export function forwardLatencyBadge(fwd: Forward): { label: string; tone: BadgeTone } {
+  const samples = fwd.probeSamples || [];
+  if (!fwd.enable || fwd.autoDisabled) {
+    return { label: '—', tone: 'neutral' };
+  }
+  if (samples.length === 0) {
+    return { label: '待探测', tone: 'neutral' };
+  }
+  if (fwd.consecutiveFails > 0 || fwd.latencyMs <= 0) {
+    return { label: fwd.lossPct > 0 ? `丢包 ${fwd.lossPct}%` : '超时', tone: 'red' };
+  }
+  if (fwd.latencyMs < 50) {
+    return { label: `${fwd.latencyMs} ms`, tone: 'green' };
+  }
+  if (fwd.latencyMs <= 120) {
+    return { label: `${fwd.latencyMs} ms`, tone: 'amber' };
+  }
+  return { label: `${fwd.latencyMs} ms`, tone: 'red' };
 }

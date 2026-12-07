@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { keys } from '@/api/queryKeys';
+import { useForwardsQuery } from '@/api/queries/useForwardsQuery';
 import { useNodesQuery } from '@/api/queries/useNodesQuery';
 import {
   AgentNodeProvisionResultSchema,
@@ -46,6 +47,7 @@ import { NodeRoutingTab } from './NodeRoutingTab';
 import { NodeRealityTab, type RealityPresetSelection } from './NodeRealityTab';
 import { NodeAgentLogsTab } from './NodeAgentLogsTab';
 import { NodeFirewallTab } from './NodeFirewallTab';
+import { NodeForwardsTab } from './NodeForwardsTab';
 
 interface InboundListItem extends RawInboundRow {
   id: number;
@@ -74,11 +76,16 @@ export default function NodeDetailPage() {
   const nodeId = Number(id) || 0;
 
   const { data: nodes = [] } = useNodesQuery();
+  const { data: forwards = [] } = useForwardsQuery();
   const currentNodeIndex = useMemo(
     () => nodes.findIndex((n) => n.id === nodeId),
     [nodes, nodeId],
   );
   const node = currentNodeIndex >= 0 ? nodes[currentNodeIndex] : null;
+  const nodeForwardCount = useMemo(() => {
+    if (!node) return 0;
+    return forwards.filter((f) => f.relayNodeId === node.id || f.landingNodeId === node.id).length;
+  }, [forwards, node]);
   const localMasterId = useMemo(
     () => nodes.find((n) => n.mode === 'local')?.id ?? 0,
     [nodes],
@@ -132,6 +139,7 @@ export default function NodeDetailPage() {
     void queryClient.invalidateQueries({ queryKey: keys.nodes.root() });
     void queryClient.invalidateQueries({ queryKey: keys.inbounds.root() });
     void queryClient.invalidateQueries({ queryKey: ['inbounds', 'full-list'] });
+    void queryClient.invalidateQueries({ queryKey: keys.forwards.root() });
   }, [queryClient]);
 
   const jumpToNode = (targetId: number) => {
@@ -364,7 +372,7 @@ export default function NodeDetailPage() {
           <TabsTrigger value="overview">概览</TabsTrigger>
           <TabsTrigger value="inbounds">入站 ({nodeInbounds.length})</TabsTrigger>
           <TabsTrigger value="routing">出站与分流</TabsTrigger>
-          <TabsTrigger value="forwards">转发</TabsTrigger>
+          <TabsTrigger value="forwards">转发 ({nodeForwardCount})</TabsTrigger>
           <TabsTrigger value="firewall">防火墙</TabsTrigger>
           <TabsTrigger value="reality">REALITY 探测</TabsTrigger>
           <TabsTrigger value="agent">日志/Agent</TabsTrigger>
@@ -606,14 +614,7 @@ export default function NodeDetailPage() {
         </TabsContent>
 
         <TabsContent value="forwards">
-          <GlassCard className="space-y-2 py-10 text-center">
-            <p className="text-sm font-medium text-[color:var(--xmb-text)]">
-              {node.role === 'relay' ? '中转转发端口列表' : '指向本落地节点的中转入口'}
-            </p>
-            <p className="text-xs text-[color:var(--xmb-text-muted)]">
-              已在此节点的 Xray 路由中内置 fwd-* 转发防劫持规则；可视化中转端口与拓扑连线管理将在 P4 迭代开放。
-            </p>
-          </GlassCard>
+          <NodeForwardsTab node={node} nodes={nodes} onUpdated={refreshAll} />
         </TabsContent>
 
         <TabsContent value="firewall">

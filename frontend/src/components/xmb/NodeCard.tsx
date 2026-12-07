@@ -72,9 +72,11 @@ export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActi
         </InnerTile>
 
         <InnerTile className="flex items-center justify-between">
-          <span className="text-[11px] text-[color:var(--xmb-text-muted)]">入站数</span>
-          <span className="text-sm font-semibold text-[color:var(--xmb-inbound)] tabular-nums">
-            {node.inboundCount || 0}
+          <span className="text-[11px] text-[color:var(--xmb-text-muted)]">入站 / 转发</span>
+          <span className="text-sm font-semibold tabular-nums">
+            <span className="text-[color:var(--xmb-inbound)]">{node.inboundCount || 0}</span>
+            <span className="mx-1 text-xs font-normal text-[color:var(--xmb-text-muted)]">/</span>
+            <span className="text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span>
           </span>
         </InnerTile>
 
@@ -212,6 +214,7 @@ export function NodeRow({ node, actions }: { node: Node; actions?: NodeItemActio
       </td>
       <td className="px-3.5 py-3 text-xs tabular-nums">
         <span className="font-semibold text-[color:var(--xmb-inbound)]">{node.inboundCount || 0}</span> 入站 ·{' '}
+        <span className="font-semibold text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span> 转发 ·{' '}
         <span className="font-semibold text-[color:var(--xmb-user)]">{node.onlineCount || 0}</span>/{node.clientCount || 0} 在线
       </td>
       <td className="px-3.5 py-3 text-xs tabular-nums">
