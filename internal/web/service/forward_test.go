@@ -192,7 +192,8 @@ func TestForwardCRUDPortConflictConfigAndFirewall(t *testing.T) {
 		if fwErr != nil {
 			t.Fatalf("GetNodeFirewallView: %v", fwErr)
 		}
-		if !strings.Contains(fwView.DesiredRuleset, "meta l4proto { tcp, udp } th dport 30000 accept") {
+		if !strings.Contains(fwView.DesiredRuleset, "tcp dport 30000 accept") ||
+			!strings.Contains(fwView.DesiredRuleset, "udp dport 30000 accept") {
 			t.Fatalf("expected DesiredRuleset to allow forward port 30000 tcp+udp:\n%s", fwView.DesiredRuleset)
 		}
 
