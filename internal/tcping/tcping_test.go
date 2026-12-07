@@ -18,6 +18,7 @@ func TestProbeOnceAndBatch(t *testing.T) {
 	defer ln.Close()
 
 	var accepted atomic.Int32
+	acceptEvents := make(chan struct{}, 16)
 	go func() {
 		for {
 			conn, acceptErr := ln.Accept()
@@ -25,6 +26,10 @@ func TestProbeOnceAndBatch(t *testing.T) {
 				return
 			}
 			accepted.Add(1)
+			select {
+			case acceptEvents <- struct{}{}:
+			default:
+			}
 			_ = conn.Close()
 		}
 	}()
@@ -39,8 +44,13 @@ func TestProbeOnceAndBatch(t *testing.T) {
 		if ms < 1 {
 			t.Fatalf("expected latency >= 1ms, got %d", ms)
 		}
-		if got := accepted.Load(); got < 3 {
-			t.Fatalf("expected 3 TCP handshakes, got %d", got)
+		deadline := time.After(500 * time.Millisecond)
+		for accepted.Load() < 3 {
+			select {
+			case <-acceptEvents:
+			case <-deadline:
+				t.Fatalf("expected 3 TCP handshakes, got %d", accepted.Load())
+			}
 		}
 	})
 
