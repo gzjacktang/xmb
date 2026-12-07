@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -76,21 +75,6 @@ func detectHostOS() string {
 		}
 	}
 	return runtime.GOOS + "/" + runtime.GOARCH
-}
-
-func detectFirewallBackend() string {
-	if ufwPath, err := exec.LookPath("ufw"); err == nil && ufwPath != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		out, cmdErr := exec.CommandContext(ctx, ufwPath, "status").Output()
-		cancel()
-		if cmdErr == nil && strings.Contains(strings.ToLower(string(out)), "status: active") {
-			return "ufw-active"
-		}
-	}
-	if nftPath, err := exec.LookPath("nft"); err == nil && nftPath != "" {
-		return "nftables"
-	}
-	return "none"
 }
 
 func (c *AgentClient) Run(ctx context.Context) error {
@@ -216,6 +200,7 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 
 func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 	guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
+	fwBackend, fwHash := c.supervisor.FirewallBackendAndHash()
 	hello := agentproto.HelloPayload{
 		NodeGuid:        guid,
 		AgentVersion:    config.GetPanelVersion(),
@@ -225,7 +210,8 @@ func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 		AppliedRev:      rev,
 		InboundTags:     tags,
 		OS:              c.hostOS,
-		FirewallBackend: detectFirewallBackend(),
+		FirewallBackend: fwBackend,
+		FirewallHash:    fwHash,
 	}
 	wire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", hello)
 	if err != nil {
@@ -243,6 +229,7 @@ func (c *AgentClient) heartbeatLoop(ctx context.Context, writeFrame func([]byte)
 			return
 		case <-ticker.C:
 			guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
+			fwBackend, fwHash := c.supervisor.FirewallBackendAndHash()
 			hb := agentproto.HeartbeatPayload{
 				NodeGuid:        guid,
 				AgentVersion:    config.GetPanelVersion(),
@@ -252,7 +239,8 @@ func (c *AgentClient) heartbeatLoop(ctx context.Context, writeFrame func([]byte)
 				AppliedRev:      rev,
 				InboundTags:     tags,
 				OS:              c.hostOS,
-				FirewallBackend: detectFirewallBackend(),
+				FirewallBackend: fwBackend,
+				FirewallHash:    fwHash,
 			}
 			wire, err := agentproto.MarshalEnvelope(agentproto.KindHeartbeat, "", "", true, "", hb)
 			if err != nil {
@@ -383,6 +371,24 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 			}
 		}
 		return c.supervisor.TailLog(req)
+	case agentproto.MethodGetFirewall:
+		return c.supervisor.GetFirewall()
+	case agentproto.MethodApplyFirewall:
+		var req agentproto.ApplyFirewallRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return c.supervisor.ApplyFirewall(req)
+	case agentproto.MethodConfirmFirewall:
+		var req agentproto.ConfirmFirewallRequest
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+		}
+		return c.supervisor.ConfirmFirewall(req)
+	case agentproto.MethodRollbackFirewall:
+		return c.supervisor.RollbackFirewall()
 	default:
 		return nil, errors.New("unsupported method: " + method)
 	}

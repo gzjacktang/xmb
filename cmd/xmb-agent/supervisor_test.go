@@ -2,6 +2,8 @@ package main
 
 import (
 	"archive/zip"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/nftfw"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -181,5 +184,63 @@ func TestSupervisorTestConfigAndScanReality(t *testing.T) {
 	}
 	if len(scanRes.Results) != 1 || scanRes.Results[0].Feasible {
 		t.Fatalf("expected loopback scan to be blocked, got %+v", scanRes.Results)
+	}
+}
+
+func TestSupervisorFirewallApplyConfirmAndBootPersistence(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	sup := NewXraySupervisor(&AgentConfig{
+		XrayBin:        filepath.Join(dir, "xray"),
+		XrayConfigPath: filepath.Join(dir, "config.json"),
+		StatePath:      statePath,
+	}, PersistedState{NodeGuid: "guid-fw-1"})
+	defer sup.Stop()
+
+	sup.ensureFirewallManager().SetHooksForTest(
+		func(_ context.Context, _ string, _ ...string) (string, error) {
+			return "", nil
+		},
+		func(file string) (string, error) {
+			if file == "nft" {
+				return "/usr/sbin/nft", nil
+			}
+			return "", os.ErrNotExist
+		},
+	)
+
+	rs, hash, err := nftfw.BuildRuleset(nftfw.BuildOptions{
+		Enabled:    true,
+		IncludeSSH: true,
+		SSHPort:    22,
+	})
+	if err != nil {
+		t.Fatalf("BuildRuleset: %v", err)
+	}
+
+	appRes, err := sup.ApplyFirewall(agentproto.ApplyFirewallRequest{
+		Ruleset:      rs,
+		Hash:         hash,
+		Enabled:      true,
+		RollbackSecs: 60,
+	})
+	if err != nil || !appRes.OK {
+		t.Fatalf("ApplyFirewall failed: %+v, %v", appRes, err)
+	}
+
+	if _, err := sup.ConfirmFirewall(agentproto.ConfirmFirewallRequest{Hash: hash}); err != nil {
+		t.Fatalf("ConfirmFirewall failed: %v", err)
+	}
+
+	rawState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read state.json: %v", err)
+	}
+	var persisted PersistedState
+	if err := json.Unmarshal(rawState, &persisted); err != nil {
+		t.Fatalf("unmarshal state.json: %v", err)
+	}
+	if !persisted.FwEnabled || persisted.FwHash != hash {
+		t.Fatalf("expected persisted FwEnabled=true and FwHash=%s, got %+v", hash, persisted)
 	}
 }

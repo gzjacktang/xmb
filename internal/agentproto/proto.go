@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/nftfw"
 	"github.com/mhsanaei/3x-ui/v3/internal/realityscan"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -23,22 +24,26 @@ const (
 	KindTrafficAck = "traffic_ack"
 	KindClientIPs  = "client_ips"
 
-	MethodSyncConfig    = "sync_config"
-	MethodAddInbound    = "add_inbound"
-	MethodDelInbound    = "del_inbound"
-	MethodUpdateInbound = "update_inbound"
-	MethodAddUser       = "add_user"
-	MethodRemoveUser    = "remove_user"
-	MethodUpdateUser    = "update_user"
-	MethodDropUsers     = "drop_users"
-	MethodKickUsers     = "kick_users"
-	MethodUpgradeXray   = "upgrade_xray"
-	MethodRestartXray   = "restart_xray"
-	MethodListTags      = "list_tags"
-	MethodTestConfig    = "test_config"
-	MethodTestOutbound  = "test_outbound"
-	MethodScanReality   = "scan_reality"
-	MethodTailLog       = "tail_log"
+	MethodSyncConfig       = "sync_config"
+	MethodAddInbound       = "add_inbound"
+	MethodDelInbound       = "del_inbound"
+	MethodUpdateInbound    = "update_inbound"
+	MethodAddUser          = "add_user"
+	MethodRemoveUser       = "remove_user"
+	MethodUpdateUser       = "update_user"
+	MethodDropUsers        = "drop_users"
+	MethodKickUsers        = "kick_users"
+	MethodUpgradeXray      = "upgrade_xray"
+	MethodRestartXray      = "restart_xray"
+	MethodListTags         = "list_tags"
+	MethodTestConfig       = "test_config"
+	MethodTestOutbound     = "test_outbound"
+	MethodScanReality      = "scan_reality"
+	MethodTailLog          = "tail_log"
+	MethodApplyFirewall    = "apply_firewall"
+	MethodConfirmFirewall  = "confirm_firewall"
+	MethodRollbackFirewall = "rollback_firewall"
+	MethodGetFirewall      = "get_firewall"
 )
 
 type Envelope struct {
@@ -221,6 +226,26 @@ type TailLogRequest struct {
 type TailLogResult struct {
 	Lines []string `json:"lines"`
 }
+
+type ApplyFirewallRequest struct {
+	Ruleset      string `json:"ruleset"`
+	Hash         string `json:"hash"`
+	Enabled      bool   `json:"enabled"`
+	RollbackSecs int    `json:"rollbackSecs,omitempty"`
+	DisableUFW   bool   `json:"disableUfw,omitempty"`
+}
+
+type ApplyFirewallResult = nftfw.ApplyResult
+
+type ConfirmFirewallRequest struct {
+	Hash string `json:"hash"`
+}
+
+type ConfirmFirewallResult = nftfw.ConfirmResult
+
+type RollbackFirewallResult = nftfw.RollbackResult
+
+type GetFirewallResult = nftfw.StatusSnapshot
 
 func HashToken(plain string) string {
 	trimmed := strings.TrimSpace(plain)

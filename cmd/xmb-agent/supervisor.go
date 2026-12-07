@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
+	"github.com/mhsanaei/3x-ui/v3/internal/nftfw"
 	"github.com/mhsanaei/3x-ui/v3/internal/realityscan"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netpolicy"
@@ -43,6 +44,8 @@ var xraySemverTagRegex = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 type PersistedState struct {
 	NodeGuid   string `json:"nodeGuid"`
 	AppliedRev int64  `json:"appliedRev"`
+	FwEnabled  bool   `json:"fwEnabled,omitempty"`
+	FwHash     string `json:"fwHash,omitempty"`
 }
 
 type XraySupervisor struct {
@@ -65,10 +68,11 @@ type XraySupervisor struct {
 	statsMu  sync.Mutex
 	statsAPI xray.XrayAPI
 	logRing  supervisorLogRing
+	fwMgr    *nftfw.Manager
 }
 
 func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySupervisor {
-	return &XraySupervisor{
+	sup := &XraySupervisor{
 		xrayBin:    cfg.XrayBin,
 		assetDir:   cfg.AssetDir,
 		configPath: cfg.XrayConfigPath,
@@ -77,9 +81,30 @@ func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySuper
 		apiPort:    cfg.APIPort,
 		xrayState:  "stopped",
 	}
+	sup.fwMgr = nftfw.NewManager(filepath.Dir(cfg.StatePath), sup.persistConfirmedFirewallState)
+	return sup
+}
+
+func (s *XraySupervisor) persistConfirmedFirewallState(enabled bool, hash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.FwEnabled = enabled
+	s.state.FwHash = hash
+	if s.statePath != "" {
+		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	}
 }
 
 func (s *XraySupervisor) Bootstrap(ctx context.Context) error {
+	s.mu.Lock()
+	fwEnabled := s.state.FwEnabled
+	s.mu.Unlock()
+	if s.fwMgr != nil && fwEnabled {
+		if err := s.fwMgr.RestoreConfirmed(true); err != nil {
+			s.logRing.AppendLine(fmt.Sprintf("%s [Warning] [xmb-agent] restore boot firewall failed: %s", time.Now().Format("2006/01/02 15:04:05"), err.Error()))
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -111,11 +136,58 @@ func (s *XraySupervisor) Bootstrap(ctx context.Context) error {
 }
 
 func (s *XraySupervisor) Stop() {
+	if s.fwMgr != nil {
+		s.fwMgr.Stop()
+	}
 	s.mu.Lock()
 	s.stopping = true
 	err := s.stopLocked()
 	s.mu.Unlock()
 	_ = err
+}
+
+func (s *XraySupervisor) ensureFirewallManager() *nftfw.Manager {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fwMgr == nil {
+		dir := filepath.Dir(s.statePath)
+		if dir == "" || dir == "." {
+			dir = filepath.Dir(s.configPath)
+		}
+		s.fwMgr = nftfw.NewManager(dir, s.persistConfirmedFirewallState)
+	}
+	return s.fwMgr
+}
+
+func (s *XraySupervisor) FirewallBackendAndHash() (string, string) {
+	mgr := s.ensureFirewallManager()
+	return mgr.CurrentBackendAndHash()
+}
+
+func (s *XraySupervisor) GetFirewall() (*agentproto.GetFirewallResult, error) {
+	st := s.ensureFirewallManager().Status()
+	return &st, nil
+}
+
+func (s *XraySupervisor) ApplyFirewall(req agentproto.ApplyFirewallRequest) (*agentproto.ApplyFirewallResult, error) {
+	s.mu.Lock()
+	wasEnabled := s.state.FwEnabled
+	s.mu.Unlock()
+	return s.ensureFirewallManager().Apply(nftfw.ApplyRequest{
+		Ruleset:      req.Ruleset,
+		Hash:         req.Hash,
+		Enabled:      req.Enabled,
+		RollbackSecs: req.RollbackSecs,
+		DisableUFW:   req.DisableUFW,
+	}, wasEnabled)
+}
+
+func (s *XraySupervisor) ConfirmFirewall(req agentproto.ConfirmFirewallRequest) (*agentproto.ConfirmFirewallResult, error) {
+	return s.ensureFirewallManager().Confirm(req.Hash)
+}
+
+func (s *XraySupervisor) RollbackFirewall() (*agentproto.RollbackFirewallResult, error) {
+	return s.ensureFirewallManager().RollbackNow()
 }
 
 func (s *XraySupervisor) SnapshotStatus() (guid string, appliedRev int64, xrayVer string, xrayState string, xrayErr string, tags []string) {
