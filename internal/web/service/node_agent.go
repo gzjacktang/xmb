@@ -189,6 +189,9 @@ func (s *NodeService) CreateAgentNode(in NodeFormInput, reqHost string, reqTLS b
 		QuotaResetDay:    in.QuotaResetDay,
 		QuotaAction:      in.QuotaAction,
 		FwSshPort:        22,
+		FwSshEnabled:     true,
+		FwAutoEnabled:    true,
+		FwCustomEnabled:  true,
 		Enable:           enable,
 		Mode:             "agent",
 		Scheme:           "https",
@@ -483,6 +486,9 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 		"remote_ip":        remoteIP,
 		"last_error":       "",
 	}
+	if hello.FirewallHash != "" {
+		updates["fw_applied_hash"] = hello.FirewallHash
+	}
 	if hello.NodeGuid != "" {
 		updates["guid"] = hello.NodeGuid
 		s.warnOnDuplicateGuid(nodeID, hello.NodeGuid)
@@ -514,6 +520,9 @@ func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remote
 		"firewall_backend": hb.FirewallBackend,
 		"remote_ip":        remoteIP,
 		"last_error":       "",
+	}
+	if hb.FirewallHash != "" {
+		updates["fw_applied_hash"] = hb.FirewallHash
 	}
 	if hb.NodeGuid != "" {
 		updates["guid"] = hb.NodeGuid

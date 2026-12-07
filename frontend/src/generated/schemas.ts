@@ -308,6 +308,33 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "ApplyResult": {
+    "properties": {
+      "appliedHash": {
+        "example": "e3b0c442",
+        "type": "string"
+      },
+      "ok": {
+        "example": true,
+        "type": "boolean"
+      },
+      "previousHash": {
+        "type": "string"
+      },
+      "rollbackDeadline": {
+        "example": 1700000060000,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "appliedHash",
+      "ok",
+      "previousHash",
+      "rollbackDeadline"
+    ],
+    "type": "object"
+  },
   "Client": {
     "description": "Client represents a client configuration for Xray inbounds with traffic limits and settings.",
     "properties": {
@@ -656,6 +683,23 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "ConfirmResult": {
+    "properties": {
+      "appliedHash": {
+        "example": "e3b0c442",
+        "type": "string"
+      },
+      "ok": {
+        "example": true,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "appliedHash",
+      "ok"
+    ],
+    "type": "object"
+  },
   "FallbackParentInfo": {
     "description": "FallbackParentInfo carries everything the frontend needs to rewrite a\nchild inbound's client link: where to connect (the master's address\nand port) and which path matched on the master's fallbacks array.\nThe frontend already has the master inbound in its dbInbounds list,\nso we only ship identifiers + the match path here.",
     "properties": {
@@ -668,6 +712,74 @@ export const SCHEMAS: Record<string, unknown> = {
     },
     "required": [
       "masterId"
+    ],
+    "type": "object"
+  },
+  "FirewallRule": {
+    "properties": {
+      "action": {
+        "example": "accept",
+        "type": "string"
+      },
+      "createdAt": {
+        "example": 1700000000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "enable": {
+        "example": true,
+        "type": "boolean"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "nodeId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "portFrom": {
+        "example": 8080,
+        "type": "integer"
+      },
+      "portTo": {
+        "example": 8080,
+        "type": "integer"
+      },
+      "proto": {
+        "example": "tcp",
+        "type": "string"
+      },
+      "remark": {
+        "example": "反代回源",
+        "type": "string"
+      },
+      "sortOrder": {
+        "example": 0,
+        "type": "integer"
+      },
+      "source": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "example": 1700000000,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "action",
+      "createdAt",
+      "enable",
+      "id",
+      "nodeId",
+      "portFrom",
+      "portTo",
+      "proto",
+      "remark",
+      "sortOrder",
+      "source",
+      "updatedAt"
     ],
     "type": "object"
   },
@@ -1057,7 +1169,16 @@ export const SCHEMAS: Record<string, unknown> = {
       "fwAppliedHash": {
         "type": "string"
       },
+      "fwAutoEnabled": {
+        "type": "boolean"
+      },
+      "fwCustomEnabled": {
+        "type": "boolean"
+      },
       "fwEnabled": {
+        "type": "boolean"
+      },
+      "fwSshEnabled": {
         "type": "boolean"
       },
       "fwSshPort": {
@@ -1266,7 +1387,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "depletedCount",
       "disabledCount",
       "enable",
+      "fwAutoEnabled",
+      "fwCustomEnabled",
       "fwEnabled",
+      "fwSshEnabled",
       "fwSshPort",
       "guid",
       "id",
@@ -1322,6 +1446,112 @@ export const SCHEMAS: Record<string, unknown> = {
     "required": [
       "ok",
       "output"
+    ],
+    "type": "object"
+  },
+  "NodeFirewallView": {
+    "properties": {
+      "appliedHash": {
+        "type": "string"
+      },
+      "appliedRuleset": {
+        "type": "string"
+      },
+      "autoRules": {
+        "items": {
+          "$ref": "#/components/schemas/RuleEntry"
+        },
+        "type": "array"
+      },
+      "backend": {
+        "type": "string"
+      },
+      "customRules": {
+        "items": {
+          "$ref": "#/components/schemas/FirewallRule"
+        },
+        "type": "array"
+      },
+      "desiredHash": {
+        "type": "string"
+      },
+      "desiredRuleset": {
+        "type": "string"
+      },
+      "fwAutoEnabled": {
+        "type": "boolean"
+      },
+      "fwCustomEnabled": {
+        "type": "boolean"
+      },
+      "fwEnabled": {
+        "type": "boolean"
+      },
+      "fwSshEnabled": {
+        "type": "boolean"
+      },
+      "fwSshPort": {
+        "type": "integer"
+      },
+      "hasDiff": {
+        "type": "boolean"
+      },
+      "nftInstalled": {
+        "type": "boolean"
+      },
+      "nodeId": {
+        "type": "integer"
+      },
+      "offline": {
+        "type": "boolean"
+      },
+      "pending": {
+        "type": "boolean"
+      },
+      "pendingHash": {
+        "type": "string"
+      },
+      "rollbackDeadline": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "safetyRules": {
+        "items": {
+          "$ref": "#/components/schemas/RuleEntry"
+        },
+        "type": "array"
+      },
+      "ufwActive": {
+        "type": "boolean"
+      },
+      "ufwRules": {
+        "items": {
+          "$ref": "#/components/schemas/UFWParsedRule"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "appliedHash",
+      "appliedRuleset",
+      "autoRules",
+      "backend",
+      "customRules",
+      "desiredHash",
+      "desiredRuleset",
+      "fwAutoEnabled",
+      "fwCustomEnabled",
+      "fwEnabled",
+      "fwSshEnabled",
+      "fwSshPort",
+      "hasDiff",
+      "nftInstalled",
+      "nodeId",
+      "offline",
+      "pending",
+      "safetyRules",
+      "ufwActive",
+      "ufwRules"
     ],
     "type": "object"
   },
@@ -1640,6 +1870,56 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "RollbackResult": {
+    "properties": {
+      "ok": {
+        "example": true,
+        "type": "boolean"
+      },
+      "restoredHash": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ok",
+      "restoredHash"
+    ],
+    "type": "object"
+  },
+  "RuleEntry": {
+    "properties": {
+      "action": {
+        "example": "accept",
+        "type": "string"
+      },
+      "portFrom": {
+        "example": 443,
+        "type": "integer"
+      },
+      "portTo": {
+        "example": 443,
+        "type": "integer"
+      },
+      "proto": {
+        "example": "tcp",
+        "type": "string"
+      },
+      "remark": {
+        "example": "VLESS-443",
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "action",
+      "portFrom",
+      "portTo",
+      "proto"
+    ],
+    "type": "object"
+  },
   "Setting": {
     "description": "Setting stores key-value configuration settings for the 3x-ui panel.",
     "properties": {
@@ -1657,6 +1937,50 @@ export const SCHEMAS: Record<string, unknown> = {
       "id",
       "key",
       "value"
+    ],
+    "type": "object"
+  },
+  "UFWParsedRule": {
+    "properties": {
+      "action": {
+        "example": "accept",
+        "type": "string"
+      },
+      "number": {
+        "example": 1,
+        "type": "integer"
+      },
+      "portFrom": {
+        "example": 22,
+        "type": "integer"
+      },
+      "portTo": {
+        "example": 22,
+        "type": "integer"
+      },
+      "proto": {
+        "example": "tcp",
+        "type": "string"
+      },
+      "raw": {
+        "example": "[ 1] 22/tcp ALLOW IN Anywhere",
+        "type": "string"
+      },
+      "remark": {
+        "example": "UFW 导入",
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "action",
+      "number",
+      "portFrom",
+      "portTo",
+      "proto",
+      "raw"
     ],
     "type": "object"
   },

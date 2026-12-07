@@ -1,0 +1,212 @@
+package service
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/nftfw"
+)
+
+func setupNodeFirewallTestDB(t *testing.T) {
+	t.Helper()
+	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() {
+		localFwMgrMu.Lock()
+		if localFwMgr != nil {
+			localFwMgr.Stop()
+			localFwMgr = nil
+		}
+		localFwMgrMu.Unlock()
+		_ = database.CloseDB()
+	})
+}
+
+func TestNodeFirewallRulesetGenerationAndCustomRuleCRUD(t *testing.T) {
+	setupNodeFirewallTestDB(t)
+	db := database.GetDB()
+	nodeSvc := &NodeService{}
+
+	prov, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:    "sg-landing-1",
+		Address: "sg1.example.com",
+		Role:    "landing",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("CreateAgentNode: %v", err)
+	}
+	nodeID := prov.Node.Id
+
+	vlessIb := model.Inbound{
+		NodeID:   &nodeID,
+		Tag:      "n-vless-443",
+		Port:     443,
+		Protocol: model.VLESS,
+		Enable:   true,
+	}
+	hyIb := model.Inbound{
+		NodeID:   &nodeID,
+		Tag:      "n-hy2-8443",
+		Port:     8443,
+		Protocol: model.Hysteria,
+		Enable:   true,
+	}
+	if err := db.Create(&vlessIb).Error; err != nil {
+		t.Fatalf("create vless inbound: %v", err)
+	}
+	if err := db.Create(&hyIb).Error; err != nil {
+		t.Fatalf("create hysteria inbound: %v", err)
+	}
+
+	r1, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "accept",
+		Proto:    "tcp",
+		PortFrom: 9000,
+		PortTo:   9010,
+		Source:   "198.51.100.0/24",
+		Remark:   "监控采集",
+	})
+	if err != nil {
+		t.Fatalf("AddFirewallRule r1: %v", err)
+	}
+	r2, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "drop",
+		Proto:    "udp",
+		PortFrom: 1900,
+		PortTo:   1900,
+		Remark:   "屏蔽 SSDP",
+	})
+	if err != nil {
+		t.Fatalf("AddFirewallRule r2: %v", err)
+	}
+
+	if err := nodeSvc.ReorderFirewallRules(nodeID, []int{r2.Id, r1.Id}); err != nil {
+		t.Fatalf("ReorderFirewallRules: %v", err)
+	}
+
+	en := true
+	sshPort := 22022
+	if _, err := nodeSvc.UpdateNodeFirewallSettings(nodeID, NodeFirewallSettingsInput{
+		FwEnabled: &en,
+		FwSshPort: &sshPort,
+	}); err != nil {
+		t.Fatalf("UpdateNodeFirewallSettings: %v", err)
+	}
+
+	view, err := nodeSvc.GetNodeFirewallView(context.Background(), nodeID)
+	if err != nil {
+		t.Fatalf("GetNodeFirewallView: %v", err)
+	}
+	if !view.Offline {
+		t.Fatalf("expected offline=true for unconnected agent node")
+	}
+	for _, want := range []string{
+		"tcp dport 22022 accept",
+		"tcp dport 443 accept",
+		"udp dport 8443 accept",
+		"udp dport 1900 drop",
+		"ip saddr 198.51.100.0/24 tcp dport 9000-9010 accept",
+	} {
+		if !strings.Contains(view.DesiredRuleset, want) {
+			t.Errorf("DesiredRuleset missing %q:\n%s", want, view.DesiredRuleset)
+		}
+	}
+
+	sshOff := false
+	if _, err := nodeSvc.UpdateNodeFirewallSettings(nodeID, NodeFirewallSettingsInput{
+		FwSshEnabled: &sshOff,
+	}); err != nil {
+		t.Fatalf("disable ssh protection: %v", err)
+	}
+	viewNoSSH, err := nodeSvc.GetNodeFirewallView(context.Background(), nodeID)
+	if err != nil {
+		t.Fatalf("GetNodeFirewallView after ssh off: %v", err)
+	}
+	if strings.Contains(viewNoSSH.DesiredRuleset, "tcp dport 22022 accept") {
+		t.Fatalf("expected SSH port to be omitted when FwSshEnabled=false:\n%s", viewNoSSH.DesiredRuleset)
+	}
+}
+
+func TestLocalNodeUFWTakeoverAndConfirmFlow(t *testing.T) {
+	setupNodeFirewallTestDB(t)
+	nodeSvc := &NodeService{}
+	localID := database.LocalNodeID()
+
+	localFwMgrMu.Lock()
+	localFwMgr = nftfw.NewManager(t.TempDir(), func(confirmedEnabled bool, confirmedHash string) {
+		_ = database.GetDB().Model(&model.Node{}).Where("id = ?", localID).Updates(map[string]any{
+			"fw_enabled":      confirmedEnabled,
+			"fw_applied_hash": confirmedHash,
+		}).Error
+	})
+	mgr := localFwMgr
+	localFwMgrMu.Unlock()
+
+	ufwDisabled := false
+	mgr.SetHooksForTest(
+		func(_ context.Context, name string, args ...string) (string, error) {
+			if name == "ufw" && len(args) >= 1 && args[0] == "status" {
+				if ufwDisabled {
+					return "Status: inactive\n", nil
+				}
+				return "Status: active\n\n[ 1] 22/tcp ALLOW IN Anywhere\n[ 2] 51820/udp ALLOW IN Anywhere\n", nil
+			}
+			if name == "ufw" && len(args) >= 2 && args[1] == "disable" {
+				ufwDisabled = true
+				return "Firewall stopped and disabled on system startup\n", nil
+			}
+			return "", nil
+		},
+		func(file string) (string, error) {
+			if file == "nft" || file == "ufw" {
+				return "/usr/sbin/" + file, nil
+			}
+			return "", os.ErrNotExist
+		},
+	)
+
+	en := true
+	if _, err := nodeSvc.UpdateNodeFirewallSettings(localID, NodeFirewallSettingsInput{FwEnabled: &en}); err != nil {
+		t.Fatalf("enable draft: %v", err)
+	}
+	if _, err := nodeSvc.ApplyNodeFirewall(context.Background(), localID, 60, false); err == nil {
+		t.Fatalf("expected ApplyNodeFirewall without takeover to fail while UFW is active")
+	}
+
+	appRes, err := nodeSvc.TakeoverNodeUFW(context.Background(), localID, 60)
+	if err != nil {
+		t.Fatalf("TakeoverNodeUFW: %v", err)
+	}
+	if !ufwDisabled {
+		t.Fatalf("expected UFW to be disabled during takeover")
+	}
+	if !appRes.OK || appRes.RollbackDeadline <= 0 {
+		t.Fatalf("expected active confirmation deadline after takeover, got %+v", appRes)
+	}
+
+	imported, err := nodeSvc.ListNodeFirewallRules(localID)
+	if err != nil {
+		t.Fatalf("ListNodeFirewallRules: %v", err)
+	}
+	if len(imported) != 1 || imported[0].PortFrom != 51820 || imported[0].Proto != "udp" {
+		t.Fatalf("expected 51820/udp imported (and 22/tcp deduplicated against SSH), got %+v", imported)
+	}
+
+	if _, err := nodeSvc.ConfirmNodeFirewall(context.Background(), localID, appRes.AppliedHash); err != nil {
+		t.Fatalf("ConfirmNodeFirewall: %v", err)
+	}
+
+	afterView, err := nodeSvc.GetNodeFirewallView(context.Background(), localID)
+	if err != nil {
+		t.Fatalf("GetNodeFirewallView after confirm: %v", err)
+	}
+	if afterView.Pending || afterView.HasDiff {
+		t.Fatalf("expected confirmed view with Pending=false and HasDiff=false, got Pending=%v HasDiff=%v", afterView.Pending, afterView.HasDiff)
+	}
+}

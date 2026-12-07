@@ -80,6 +80,13 @@ export interface ApiTokenView {
   token?: string;
 }
 
+export interface ApplyResult {
+  appliedHash: string;
+  ok: boolean;
+  previousHash: string;
+  rollbackDeadline: number;
+}
+
 export interface Client {
   adTag?: string;
   allowedIPs?: string[];
@@ -163,9 +170,29 @@ export interface ClientTraffic {
   uuid: string;
 }
 
+export interface ConfirmResult {
+  appliedHash: string;
+  ok: boolean;
+}
+
 export interface FallbackParentInfo {
   masterId: number;
   path?: string;
+}
+
+export interface FirewallRule {
+  action: string;
+  createdAt: number;
+  enable: boolean;
+  id: number;
+  nodeId: number;
+  portFrom: number;
+  portTo: number;
+  proto: string;
+  remark: string;
+  sortOrder: number;
+  source: string;
+  updatedAt: number;
 }
 
 export interface HistoryOfSeeders {
@@ -259,7 +286,10 @@ export interface Node {
   enable: boolean;
   firewallBackend?: string;
   fwAppliedHash?: string;
+  fwAutoEnabled: boolean;
+  fwCustomEnabled: boolean;
   fwEnabled: boolean;
+  fwSshEnabled: boolean;
   fwSshPort: number;
   guid: string;
   id: number;
@@ -311,6 +341,31 @@ export interface Node {
 export interface NodeConfigTestResult {
   ok: boolean;
   output: string;
+}
+
+export interface NodeFirewallView {
+  appliedHash: string;
+  appliedRuleset: string;
+  autoRules: RuleEntry[];
+  backend: string;
+  customRules: FirewallRule[];
+  desiredHash: string;
+  desiredRuleset: string;
+  fwAutoEnabled: boolean;
+  fwCustomEnabled: boolean;
+  fwEnabled: boolean;
+  fwSshEnabled: boolean;
+  fwSshPort: number;
+  hasDiff: boolean;
+  nftInstalled: boolean;
+  nodeId: number;
+  offline: boolean;
+  pending: boolean;
+  pendingHash?: string;
+  rollbackDeadline?: number;
+  safetyRules: RuleEntry[];
+  ufwActive: boolean;
+  ufwRules: UFWParsedRule[];
 }
 
 export interface NodeFormInput {
@@ -394,10 +449,35 @@ export interface RealityScanResult {
   x25519: boolean;
 }
 
+export interface RollbackResult {
+  ok: boolean;
+  restoredHash: string;
+}
+
+export interface RuleEntry {
+  action: string;
+  portFrom: number;
+  portTo: number;
+  proto: string;
+  remark?: string;
+  source?: string;
+}
+
 export interface Setting {
   id: number;
   key: string;
   value: string;
+}
+
+export interface UFWParsedRule {
+  action: string;
+  number: number;
+  portFrom: number;
+  portTo: number;
+  proto: string;
+  raw: string;
+  remark?: string;
+  source?: string;
 }
 
 export interface User {

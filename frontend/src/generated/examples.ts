@@ -70,6 +70,12 @@ export const EXAMPLES: Record<string, unknown> = {
     "name": "central-panel-a",
     "token": "new-token-string"
   },
+  "ApplyResult": {
+    "appliedHash": "e3b0c442",
+    "ok": true,
+    "previousHash": "",
+    "rollbackDeadline": 1700000060000
+  },
   "Client": {
     "adTag": "0123456789abcdef0123456789abcdef",
     "allowedIPs": [
@@ -150,9 +156,27 @@ export const EXAMPLES: Record<string, unknown> = {
     "up": 1048576,
     "uuid": "e18c9a96-71bf-48d4-933f-8b9a46d4290c"
   },
+  "ConfirmResult": {
+    "appliedHash": "e3b0c442",
+    "ok": true
+  },
   "FallbackParentInfo": {
     "masterId": 0,
     "path": ""
+  },
+  "FirewallRule": {
+    "action": "accept",
+    "createdAt": 1700000000,
+    "enable": true,
+    "id": 1,
+    "nodeId": 1,
+    "portFrom": 8080,
+    "portTo": 8080,
+    "proto": "tcp",
+    "remark": "反代回源",
+    "sortOrder": 0,
+    "source": "",
+    "updatedAt": 1700000000
   },
   "HistoryOfSeeders": {
     "id": 0,
@@ -254,7 +278,10 @@ export const EXAMPLES: Record<string, unknown> = {
     "enable": true,
     "firewallBackend": "",
     "fwAppliedHash": "",
+    "fwAutoEnabled": false,
+    "fwCustomEnabled": false,
     "fwEnabled": false,
+    "fwSshEnabled": false,
     "fwSshPort": 0,
     "guid": "",
     "id": 1,
@@ -307,6 +334,74 @@ export const EXAMPLES: Record<string, unknown> = {
   "NodeConfigTestResult": {
     "ok": false,
     "output": ""
+  },
+  "NodeFirewallView": {
+    "appliedHash": "",
+    "appliedRuleset": "",
+    "autoRules": [
+      {
+        "action": "accept",
+        "portFrom": 443,
+        "portTo": 443,
+        "proto": "tcp",
+        "remark": "VLESS-443",
+        "source": ""
+      }
+    ],
+    "backend": "",
+    "customRules": [
+      {
+        "action": "accept",
+        "createdAt": 1700000000,
+        "enable": true,
+        "id": 1,
+        "nodeId": 1,
+        "portFrom": 8080,
+        "portTo": 8080,
+        "proto": "tcp",
+        "remark": "反代回源",
+        "sortOrder": 0,
+        "source": "",
+        "updatedAt": 1700000000
+      }
+    ],
+    "desiredHash": "",
+    "desiredRuleset": "",
+    "fwAutoEnabled": false,
+    "fwCustomEnabled": false,
+    "fwEnabled": false,
+    "fwSshEnabled": false,
+    "fwSshPort": 0,
+    "hasDiff": false,
+    "nftInstalled": false,
+    "nodeId": 0,
+    "offline": false,
+    "pending": false,
+    "pendingHash": "",
+    "rollbackDeadline": 0,
+    "safetyRules": [
+      {
+        "action": "accept",
+        "portFrom": 443,
+        "portTo": 443,
+        "proto": "tcp",
+        "remark": "VLESS-443",
+        "source": ""
+      }
+    ],
+    "ufwActive": false,
+    "ufwRules": [
+      {
+        "action": "accept",
+        "number": 1,
+        "portFrom": 22,
+        "portTo": 22,
+        "proto": "tcp",
+        "raw": "[ 1] 22/tcp ALLOW IN Anywhere",
+        "remark": "UFW 导入",
+        "source": ""
+      }
+    ]
   },
   "NodeFormInput": {
     "address": "",
@@ -385,10 +480,32 @@ export const EXAMPLES: Record<string, unknown> = {
     "tlsVersion": "1.3",
     "x25519": true
   },
+  "RollbackResult": {
+    "ok": true,
+    "restoredHash": ""
+  },
+  "RuleEntry": {
+    "action": "accept",
+    "portFrom": 443,
+    "portTo": 443,
+    "proto": "tcp",
+    "remark": "VLESS-443",
+    "source": ""
+  },
   "Setting": {
     "id": 0,
     "key": "",
     "value": ""
+  },
+  "UFWParsedRule": {
+    "action": "accept",
+    "number": 1,
+    "portFrom": 22,
+    "portTo": 22,
+    "proto": "tcp",
+    "raw": "[ 1] 22/tcp ALLOW IN Anywhere",
+    "remark": "UFW 导入",
+    "source": ""
   },
   "User": {
     "id": 0,

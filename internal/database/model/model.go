@@ -515,6 +515,9 @@ type Node struct {
 	QuotaExceeded       bool     `json:"quotaExceeded" gorm:"column:quota_exceeded;default:false"`
 	FwEnabled           bool     `json:"fwEnabled" form:"fwEnabled" gorm:"column:fw_enabled;default:false"`
 	FwSshPort           int      `json:"fwSshPort" form:"fwSshPort" gorm:"column:fw_ssh_port;default:22"`
+	FwSshEnabled        bool     `json:"fwSshEnabled" form:"fwSshEnabled" gorm:"column:fw_ssh_enabled;default:true"`
+	FwAutoEnabled       bool     `json:"fwAutoEnabled" form:"fwAutoEnabled" gorm:"column:fw_auto_enabled;default:true"`
+	FwCustomEnabled     bool     `json:"fwCustomEnabled" form:"fwCustomEnabled" gorm:"column:fw_custom_enabled;default:true"`
 	FwAppliedHash       string   `json:"fwAppliedHash,omitempty" gorm:"column:fw_applied_hash"`
 	AgentTokenHash      string   `json:"-" gorm:"column:agent_token_hash;index"`
 	AgentTokenPrefix    string   `json:"agentTokenPrefix,omitempty" gorm:"column:agent_token_prefix" example:"xmbt_a1b2"`
@@ -618,6 +621,21 @@ func (s *NodeXraySetting) UnmarshalJSON(data []byte) error {
 	s.Routing = jsonStringFieldFromRaw(aux.Routing)
 	s.DNS = jsonStringFieldFromRaw(aux.DNS)
 	return nil
+}
+
+type FirewallRule struct {
+	Id        int    `json:"id" form:"id" gorm:"primaryKey;autoIncrement" example:"1"`
+	NodeID    int    `json:"nodeId" form:"nodeId" gorm:"column:node_id;index" example:"1"`
+	Action    string `json:"action" form:"action" gorm:"column:action;default:accept" example:"accept"`
+	Proto     string `json:"proto" form:"proto" gorm:"column:proto;default:tcp" example:"tcp"`
+	PortFrom  int    `json:"portFrom" form:"portFrom" gorm:"column:port_from" example:"8080"`
+	PortTo    int    `json:"portTo" form:"portTo" gorm:"column:port_to" example:"8080"`
+	Source    string `json:"source" form:"source" gorm:"column:source" example:""`
+	Remark    string `json:"remark" form:"remark" gorm:"column:remark" example:"反代回源"`
+	Enable    bool   `json:"enable" form:"enable" gorm:"column:enable;default:true" example:"true"`
+	SortOrder int    `json:"sortOrder" form:"sortOrder" gorm:"column:sort_order;default:0" example:"0"`
+	CreatedAt int64  `json:"createdAt" gorm:"autoCreateTime:milli" example:"1700000000"`
+	UpdatedAt int64  `json:"updatedAt" gorm:"autoUpdateTime:milli" example:"1700000000"`
 }
 
 func (n *Node) IsLocal() bool {

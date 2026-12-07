@@ -75,6 +75,7 @@ func allModels() []any {
 		&model.ClientGlobalTraffic{},
 		&model.XrayTrafficReceipt{},
 		&model.NodeXraySetting{},
+		&model.FirewallRule{},
 	}
 }
 
@@ -1450,6 +1451,9 @@ func ensureLocalMasterNode() error {
 			QuotaResetDay:   1,
 			QuotaAction:     "alert",
 			FwSshPort:       22,
+			FwSshEnabled:    true,
+			FwAutoEnabled:   true,
+			FwCustomEnabled: true,
 		}
 		if err := db.Create(&local).Error; err != nil {
 			return err

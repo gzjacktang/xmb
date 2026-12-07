@@ -95,6 +95,14 @@ export const ApiTokenViewSchema = z.object({
 });
 export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
 
+export const ApplyResultSchema = z.object({
+  appliedHash: z.string(),
+  ok: z.boolean(),
+  previousHash: z.string(),
+  rollbackDeadline: z.number().int(),
+});
+export type ApplyResult = z.infer<typeof ApplyResultSchema>;
+
 export const ClientSchema = z.object({
   adTag: z.string().optional(),
   allowedIPs: z.array(z.string()).optional(),
@@ -183,11 +191,33 @@ export const ClientTrafficSchema = z.object({
 });
 export type ClientTraffic = z.infer<typeof ClientTrafficSchema>;
 
+export const ConfirmResultSchema = z.object({
+  appliedHash: z.string(),
+  ok: z.boolean(),
+});
+export type ConfirmResult = z.infer<typeof ConfirmResultSchema>;
+
 export const FallbackParentInfoSchema = z.object({
   masterId: z.number().int(),
   path: z.string().optional(),
 });
 export type FallbackParentInfo = z.infer<typeof FallbackParentInfoSchema>;
+
+export const FirewallRuleSchema = z.object({
+  action: z.string(),
+  createdAt: z.number().int(),
+  enable: z.boolean(),
+  id: z.number().int(),
+  nodeId: z.number().int(),
+  portFrom: z.number().int(),
+  portTo: z.number().int(),
+  proto: z.string(),
+  remark: z.string(),
+  sortOrder: z.number().int(),
+  source: z.string(),
+  updatedAt: z.number().int(),
+});
+export type FirewallRule = z.infer<typeof FirewallRuleSchema>;
 
 export const HistoryOfSeedersSchema = z.object({
   id: z.number().int(),
@@ -286,7 +316,10 @@ export const NodeSchema = z.object({
   enable: z.boolean(),
   firewallBackend: z.string().optional(),
   fwAppliedHash: z.string().optional(),
+  fwAutoEnabled: z.boolean(),
+  fwCustomEnabled: z.boolean(),
   fwEnabled: z.boolean(),
+  fwSshEnabled: z.boolean(),
   fwSshPort: z.number().int(),
   guid: z.string(),
   id: z.number().int(),
@@ -341,6 +374,32 @@ export const NodeConfigTestResultSchema = z.object({
   output: z.string(),
 });
 export type NodeConfigTestResult = z.infer<typeof NodeConfigTestResultSchema>;
+
+export const NodeFirewallViewSchema = z.object({
+  appliedHash: z.string(),
+  appliedRuleset: z.string(),
+  autoRules: z.array(z.lazy(() => RuleEntrySchema)),
+  backend: z.string(),
+  customRules: z.array(z.lazy(() => FirewallRuleSchema)),
+  desiredHash: z.string(),
+  desiredRuleset: z.string(),
+  fwAutoEnabled: z.boolean(),
+  fwCustomEnabled: z.boolean(),
+  fwEnabled: z.boolean(),
+  fwSshEnabled: z.boolean(),
+  fwSshPort: z.number().int(),
+  hasDiff: z.boolean(),
+  nftInstalled: z.boolean(),
+  nodeId: z.number().int(),
+  offline: z.boolean(),
+  pending: z.boolean(),
+  pendingHash: z.string().optional(),
+  rollbackDeadline: z.number().int().optional(),
+  safetyRules: z.array(z.lazy(() => RuleEntrySchema)),
+  ufwActive: z.boolean(),
+  ufwRules: z.array(z.lazy(() => UFWParsedRuleSchema)),
+});
+export type NodeFirewallView = z.infer<typeof NodeFirewallViewSchema>;
 
 export const NodeFormInputSchema = z.object({
   address: z.string(),
@@ -431,12 +490,40 @@ export const RealityScanResultSchema = z.object({
 });
 export type RealityScanResult = z.infer<typeof RealityScanResultSchema>;
 
+export const RollbackResultSchema = z.object({
+  ok: z.boolean(),
+  restoredHash: z.string(),
+});
+export type RollbackResult = z.infer<typeof RollbackResultSchema>;
+
+export const RuleEntrySchema = z.object({
+  action: z.string(),
+  portFrom: z.number().int(),
+  portTo: z.number().int(),
+  proto: z.string(),
+  remark: z.string().optional(),
+  source: z.string().optional(),
+});
+export type RuleEntry = z.infer<typeof RuleEntrySchema>;
+
 export const SettingSchema = z.object({
   id: z.number().int(),
   key: z.string(),
   value: z.string(),
 });
 export type Setting = z.infer<typeof SettingSchema>;
+
+export const UFWParsedRuleSchema = z.object({
+  action: z.string(),
+  number: z.number().int(),
+  portFrom: z.number().int(),
+  portTo: z.number().int(),
+  proto: z.string(),
+  raw: z.string(),
+  remark: z.string().optional(),
+  source: z.string().optional(),
+});
+export type UFWParsedRule = z.infer<typeof UFWParsedRuleSchema>;
 
 export const UserSchema = z.object({
   id: z.number().int(),

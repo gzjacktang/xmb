@@ -412,6 +412,7 @@ func (s *Server) start(restartXray bool) (err error) {
 		SyncNode:     s.nodeService.SyncAgentNode,
 	})
 	agenthub.SetGlobal(s.agentHub)
+	s.nodeService.RestoreLocalMasterFirewallOnBoot()
 
 	mgr := runtime.NewManager(s.xrayService.LocalRuntimeDeps())
 	mgr.SetAgentDispatcher(s.agentHub)
