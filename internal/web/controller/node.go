@@ -48,6 +48,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/testOutbound/:id", a.testNodeOutbound)
 	g.POST("/scanReality/:id", a.scanNodeReality)
 	g.POST("/restartXray/:id", a.restartNodeXray)
+	g.POST("/resetPeriodTraffic/:id", a.resetNodePeriodTraffic)
 	g.POST("/firewall/settings/:id", a.saveNodeFirewallSettings)
 	g.POST("/firewall/rules/add/:id", a.addNodeFirewallRule)
 	g.POST("/firewall/rules/update/:id/:ruleId", a.updateNodeFirewallRule)
@@ -398,6 +399,22 @@ func (a *NodeController) restartNodeXray(c *gin.Context) {
 		return
 	}
 	jsonMsg(c, "Xray 已重启", nil)
+}
+
+func (a *NodeController) resetNodePeriodTraffic(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	defer cancel()
+	updated, err := a.nodeService.ResetNodePeriodTraffic(ctx, id)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsgObj(c, "已重置节点本周期流量统计", updated, nil)
 }
 
 func (a *NodeController) getNodeFirewall(c *gin.Context) {

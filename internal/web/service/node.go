@@ -52,8 +52,10 @@ func normalizeNodeRole(role string) string {
 
 func normalizeQuotaMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "out":
+	case "out", "up":
 		return "out"
+	case "down":
+		return "down"
 	case "max":
 		return "max"
 	default:
@@ -65,6 +67,8 @@ func normalizeQuotaAction(action string) string {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "disable":
 		return "disable"
+	case "warn", "alert":
+		return "alert"
 	default:
 		return "alert"
 	}

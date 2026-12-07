@@ -12,6 +12,10 @@ export const keys = {
     list: () => ['forwards', 'list'] as const,
     links: (id: number) => ['forwards', 'links', id] as const,
   },
+  alerts: {
+    root: () => ['alerts'] as const,
+    list: () => ['alerts', 'list'] as const,
+  },
   hosts: {
     root: () => ['hosts'] as const,
     list: () => ['hosts', 'list'] as const,

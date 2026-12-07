@@ -61,7 +61,9 @@ export function NodeFormDrawer({
           ? String(Math.round((node.quotaBytes / ONE_GB) * 100) / 100)
           : '0',
       );
-      setQuotaMode(node.quotaMode || 'both');
+      setQuotaMode(
+        node.quotaMode === 'up' ? 'out' : node.quotaMode || 'both',
+      );
       setQuotaResetDay(String(node.quotaResetDay || 1));
       setQuotaAction(node.quotaAction || 'alert');
       setSortOrder(String(node.sortOrder || 0));
@@ -233,7 +235,8 @@ export function NodeFormDrawer({
               <span className="text-xs text-[color:var(--xmb-text-muted)]">计费统计口径</span>
               <NativeSelect value={quotaMode} onChange={(e) => setQuotaMode(e.target.value)}>
                 <option value="both">双向累加（上行 + 下行）</option>
-                <option value="up">仅计上行（出站方向）</option>
+                <option value="out">仅计出站（上行方向）</option>
+                <option value="max">单向取较大值（max）</option>
                 <option value="down">仅计下行</option>
               </NativeSelect>
             </label>

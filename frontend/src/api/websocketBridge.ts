@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getSharedWebSocketClient } from '@/api/websocket';
 import { keys } from '@/api/queryKeys';
 import { isRecentLocalInvalidate } from '@/api/invalidationTracker';
-import type { Forward, ForwardProbeSnapshot } from '@/generated/zod';
+import type { Forward, ForwardProbeSnapshot, PanelAlert } from '@/generated/zod';
 
 type Handler = (payload: unknown) => void;
 
@@ -18,7 +18,15 @@ export function useWebSocketBridge() {
 
     const onInvalidate: Handler = (payload) => {
       const p = payload as { type?: string } | undefined;
-      if (!p || (p.type !== 'inbounds' && p.type !== 'clients' && p.type !== 'forwards')) return;
+      if (
+        !p ||
+        (p.type !== 'inbounds' &&
+          p.type !== 'clients' &&
+          p.type !== 'forwards' &&
+          p.type !== 'alerts')
+      ) {
+        return;
+      }
       if (invalidateTimer != null) clearTimeout(invalidateTimer);
       invalidateTimer = window.setTimeout(() => {
         invalidateTimer = null;
@@ -27,6 +35,8 @@ export function useWebSocketBridge() {
           void queryClient.invalidateQueries({ queryKey: ['inbounds'] });
         } else if (p.type === 'forwards') {
           void queryClient.invalidateQueries({ queryKey: keys.forwards.root() });
+        } else if (p.type === 'alerts') {
+          void queryClient.invalidateQueries({ queryKey: keys.alerts.root() });
         } else {
           void queryClient.invalidateQueries({ queryKey: ['clients'] });
         }
@@ -51,6 +61,11 @@ export function useWebSocketBridge() {
     const onForwards: Handler = (payload) => {
       if (!Array.isArray(payload)) return;
       queryClient.setQueryData(keys.forwards.list(), payload as Forward[]);
+    };
+
+    const onAlerts: Handler = (payload) => {
+      if (!Array.isArray(payload)) return;
+      queryClient.setQueryData(keys.alerts.list(), payload as PanelAlert[]);
     };
 
     const onForwardProbes: Handler = (payload) => {
@@ -85,6 +100,7 @@ export function useWebSocketBridge() {
     client.on('inbounds', onInbounds);
     client.on('forwards', onForwards);
     client.on('forward_probes', onForwardProbes);
+    client.on('alerts', onAlerts);
     client.connect();
 
     return () => {
@@ -94,6 +110,7 @@ export function useWebSocketBridge() {
       client.off('inbounds', onInbounds);
       client.off('forwards', onForwards);
       client.off('forward_probes', onForwardProbes);
+      client.off('alerts', onAlerts);
       if (invalidateTimer != null) {
         clearTimeout(invalidateTimer);
         invalidateTimer = null;

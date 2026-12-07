@@ -518,6 +518,14 @@ export interface OutboundTraffics {
   up: number;
 }
 
+export interface PanelAlert {
+  category: string;
+  id: string;
+  level: string;
+  text: string;
+  to: string;
+}
+
 export interface PanelUpdateStatus {
   exitCode: number;
   finishedAt: number;

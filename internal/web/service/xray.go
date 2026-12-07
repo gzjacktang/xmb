@@ -147,9 +147,14 @@ func (s *XrayService) buildXrayConfigWithOverride(override *model.NodeXraySettin
 
 	_, _, _ = s.inboundService.AddTraffic(nil, nil)
 
-	inbounds, err := s.inboundService.GetAllInbounds()
-	if err != nil {
-		return nil, err
+	localNodeID := database.LocalNodeID()
+	localQuotaSuspended := localNodeID > 0 && IsNodeQuotaSuspended(localNodeID)
+	var inbounds []*model.Inbound
+	if !localQuotaSuspended {
+		inbounds, err = s.inboundService.GetAllInbounds()
+		if err != nil {
+			return nil, err
+		}
 	}
 	excludedClients, excludedInbounds := 0, 0
 	for _, inbound := range inbounds {
@@ -330,10 +335,10 @@ func (s *XrayService) buildXrayConfigWithOverride(override *model.NodeXraySettin
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
 	}
 
-	if lid := database.LocalNodeID(); lid > 0 {
+	if localNodeID > 0 && !localQuotaSuspended {
 		if db := database.GetDB(); db != nil {
 			var localForwards []model.Forward
-			if fErr := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", lid, true, false).
+			if fErr := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", localNodeID, true, false).
 				Order("id asc").
 				Find(&localForwards).Error; fErr == nil {
 				for i := range localForwards {

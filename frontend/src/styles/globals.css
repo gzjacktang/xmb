@@ -115,3 +115,21 @@
   stroke-dasharray: 6 6;
   animation: xmb-edge-flow 0.9s linear infinite;
 }
+
+.react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--xmb-border);
+  box-shadow: var(--xmb-shadow);
+}
+
+.react-flow__controls-button {
+  background: var(--xmb-card-solid);
+  color: var(--xmb-text);
+  fill: currentColor;
+  border-bottom: 1px solid var(--xmb-border-subtle);
+}
+
+.react-flow__controls-button:hover {
+  background: var(--xmb-card-hover);
+}

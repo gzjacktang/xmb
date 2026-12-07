@@ -148,6 +148,7 @@ func RecordForwardProbes(nodeID int, results []agentproto.ProbeResultItem) []For
 
 	if len(snapshots) > 0 && websocket.HasClients() {
 		websocket.BroadcastForwardProbes(snapshots)
+		BroadcastAlertsIfConnected()
 	}
 	return snapshots
 }
@@ -157,7 +158,7 @@ func (s *NodeService) HandleAgentProbe(_ context.Context, nodeID int, results []
 }
 
 func (s *ForwardService) BuildNodeProbeTargets(nodeID int) []agentproto.ProbeTarget {
-	if nodeID <= 0 {
+	if nodeID <= 0 || IsNodeQuotaSuspended(nodeID) {
 		return []agentproto.ProbeTarget{}
 	}
 	db := database.GetDB()

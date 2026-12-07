@@ -1049,11 +1049,12 @@ func (s *ForwardService) BroadcastForwardsIfConnected() {
 		return
 	}
 	websocket.BroadcastForwards(list)
+	BroadcastAlertsIfConnected()
 }
 
 func (s *ForwardService) applyRelayInboundUpsert(ctx context.Context, relayNodeID int, fwd *model.Forward) {
 	node, err := (&NodeService{}).GetById(relayNodeID)
-	if err != nil || node == nil {
+	if err != nil || node == nil || node.QuotaExceeded {
 		return
 	}
 	if node.IsLocal() {
@@ -1081,7 +1082,7 @@ func (s *ForwardService) applyRelayInboundUpsert(ctx context.Context, relayNodeI
 
 func (s *ForwardService) applyRelayInboundUpdate(ctx context.Context, relayNodeID int, oldTag string, fwd *model.Forward) {
 	node, err := (&NodeService{}).GetById(relayNodeID)
-	if err != nil || node == nil {
+	if err != nil || node == nil || node.QuotaExceeded {
 		return
 	}
 	if node.IsLocal() {

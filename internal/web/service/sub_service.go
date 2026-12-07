@@ -128,7 +128,11 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		}
 	}
 
+	localID := database.LocalNodeID()
 	nodeIDSet := make(map[int]struct{})
+	if localID > 0 {
+		nodeIDSet[localID] = struct{}{}
+	}
 	activeInboundIDs := make([]int, 0, len(inbounds))
 	for _, ib := range inbounds {
 		activeInboundIDs = append(activeInboundIDs, ib.Id)
@@ -190,12 +194,20 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 	for _, ib := range inbounds {
 		var node *model.Node
 		hostOverride := ""
-		if ib.NodeID != nil {
+		if ib.NodeID != nil && *ib.NodeID > 0 {
 			node = nodesByID[*ib.NodeID]
-			if node == nil || !node.Enable {
+			if node == nil || !node.Enable || node.QuotaExceeded {
 				continue
 			}
 			hostOverride = node.EffectivePublicHost()
+		} else if localID > 0 {
+			node = nodesByID[localID]
+			if node != nil && node.QuotaExceeded {
+				continue
+			}
+			if node != nil {
+				hostOverride = node.EffectivePublicHost()
+			}
 		}
 
 		client := *rec.ToClient()
@@ -255,7 +267,7 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 				continue
 			}
 			relayNode := nodesByID[fwd.RelayNodeID]
-			if relayNode == nil || !relayNode.Enable {
+			if relayNode == nil || !relayNode.Enable || relayNode.QuotaExceeded {
 				continue
 			}
 			relayHost := relayNode.EffectivePublicHost()

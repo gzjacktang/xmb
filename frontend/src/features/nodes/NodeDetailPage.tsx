@@ -127,6 +127,7 @@ export default function NodeDetailPage() {
   const [provisionInfo, setProvisionInfo] = useState<AgentNodeProvisionResult | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [restartingXray, setRestartingXray] = useState(false);
+  const [resettingPeriod, setResettingPeriod] = useState(false);
 
   const [inboundDrawerOpen, setInboundDrawerOpen] = useState(false);
   const [editingInbound, setEditingInbound] = useState<InboundListItem | null>(null);
@@ -140,6 +141,7 @@ export default function NodeDetailPage() {
     void queryClient.invalidateQueries({ queryKey: keys.inbounds.root() });
     void queryClient.invalidateQueries({ queryKey: ['inbounds', 'full-list'] });
     void queryClient.invalidateQueries({ queryKey: keys.forwards.root() });
+    void queryClient.invalidateQueries({ queryKey: keys.alerts.root() });
   }, [queryClient]);
 
   const jumpToNode = (targetId: number) => {
@@ -165,6 +167,17 @@ export default function NodeDetailPage() {
       if (msg?.success) refreshAll();
     } finally {
       setRestartingXray(false);
+    }
+  };
+
+  const handleResetPeriodTraffic = async () => {
+    if (!node) return;
+    setResettingPeriod(true);
+    try {
+      const msg = await HttpUtil.post(`/panel/api/nodes/resetPeriodTraffic/${node.id}`);
+      if (msg?.success) refreshAll();
+    } finally {
+      setResettingPeriod(false);
     }
   };
 
@@ -417,19 +430,42 @@ export default function NodeDetailPage() {
                     {isLocal ? '内置 Local Runtime' : node.agentVersion || '—'}
                   </div>
                 </InnerTile>
-                {node.quotaBytes > 0 ? (
-                  <InnerTile className="sm:col-span-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[color:var(--xmb-text-muted)]">
-                        月度配额使用进度（每月 {node.quotaResetDay || 1} 日重置）
-                      </span>
+                <InnerTile className="sm:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[color:var(--xmb-text-muted)]">
+                      月度流量统计（每月 {node.quotaResetDay || 1} 日自动清零
+                      {node.quotaBytes > 0
+                        ? ` · 超额动作：${node.quotaAction === 'disable' ? '自动停用入站与转发' : '仅面板告警'}`
+                        : ''}
+                      ）
+                    </span>
+                    <div className="flex items-center gap-2">
                       <span className="font-mono tabular-nums">
-                        {SizeFormatter.sizeFormat(used)} / {SizeFormatter.sizeFormat(node.quotaBytes)}
+                        {SizeFormatter.sizeFormat(used)}
+                        {node.quotaBytes > 0
+                          ? ` / ${SizeFormatter.sizeFormat(node.quotaBytes)}`
+                          : ' / 不限'}
                       </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={resettingPeriod}
+                        onClick={() => void handleResetPeriodTraffic()}
+                      >
+                        <RotateCcw
+                          className={`h-3 w-3 ${resettingPeriod ? 'animate-spin' : ''}`}
+                        />
+                        重置周期流量
+                      </Button>
                     </div>
-                    <MetricBar used={used} total={node.quotaBytes} />
-                  </InnerTile>
-                ) : null}
+                  </div>
+                  {node.quotaBytes > 0 ? <MetricBar used={used} total={node.quotaBytes} /> : null}
+                  {node.quotaExceeded ? (
+                    <div className="rounded-lg bg-[color:var(--xmb-danger)]/10 px-2.5 py-1.5 text-xs text-[color:var(--xmb-danger)]">
+                      该节点因达到月度流量配额已暂停全部入站与转发，可点击「重置周期流量」或调高配额立即恢复。
+                    </div>
+                  ) : null}
+                </InnerTile>
                 <InnerTile className="sm:col-span-2">
                   <div className="text-xs text-[color:var(--xmb-text-muted)]">备注</div>
                   <div className="mt-1 text-sm">{node.remark || '无备注'}</div>

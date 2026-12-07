@@ -101,6 +101,7 @@ func run(root, outDir string) error {
 				"NodeTailLogResult",
 				"NodeTopoPositionItem",
 				"NodeXraySaveResult",
+				"PanelAlert",
 			),
 		},
 		{

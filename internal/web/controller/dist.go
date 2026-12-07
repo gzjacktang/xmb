@@ -61,6 +61,7 @@ func serveDistPage(c *gin.Context, name string) {
 	nonceAttr := ""
 	if nonce := c.GetString("csp_nonce"); nonce != "" {
 		nonceAttr = ` nonce="` + htmlpkg.EscapeString(nonce) + `"`
+		body = bytes.Replace(body, []byte("<script>"), []byte("<script"+nonceAttr+">"), 1)
 	}
 	script := `<script data-cfasync="false"` + nonceAttr + `>window.X_UI_BASE_PATH="` + escapedBase + `"`
 	if name != "login.html" {

@@ -559,6 +559,13 @@ export const EXAMPLES: Record<string, unknown> = {
     "total": 0,
     "up": 0
   },
+  "PanelAlert": {
+    "category": "node",
+    "id": "node-off-2",
+    "level": "danger",
+    "text": "JP-20 当前处于离线状态",
+    "to": "/nodes/2"
+  },
   "PanelUpdateStatus": {
     "exitCode": 0,
     "finishedAt": 1735689612,

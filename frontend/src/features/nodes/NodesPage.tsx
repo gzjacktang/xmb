@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { LayoutGrid, List, Plus, RefreshCw, Search } from 'lucide-react';
 import { keys } from '@/api/queryKeys';
@@ -20,6 +21,7 @@ import { NodeInstallModal } from './NodeInstallModal';
 
 export default function NodesPage() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { data: nodes = [], isLoading } = useNodesQuery();
 
   const [search, setSearch] = useState('');
@@ -60,11 +62,20 @@ export default function NodesPage() {
     });
   }, [nodes, roleFilter, search]);
 
-  const openAdd = () => {
+  const openAdd = useCallback(() => {
     setDrawerMode('add');
     setEditingNode(null);
     setDrawerOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'add') {
+      openAdd();
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, openAdd]);
 
   const openEdit = useCallback((node: Node) => {
     setDrawerMode('edit');

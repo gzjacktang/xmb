@@ -566,6 +566,15 @@ export const OutboundTrafficsSchema = z.object({
 });
 export type OutboundTraffics = z.infer<typeof OutboundTrafficsSchema>;
 
+export const PanelAlertSchema = z.object({
+  category: z.string(),
+  id: z.string(),
+  level: z.string(),
+  text: z.string(),
+  to: z.string(),
+});
+export type PanelAlert = z.infer<typeof PanelAlertSchema>;
+
 export const PanelUpdateStatusSchema = z.object({
   exitCode: z.number().int(),
   finishedAt: z.number().int(),

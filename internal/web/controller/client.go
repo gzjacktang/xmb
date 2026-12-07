@@ -14,6 +14,7 @@ import (
 
 func notifyClientsChanged() {
 	websocket.BroadcastInvalidate(websocket.MessageTypeClients)
+	service.BroadcastAlertsIfConnected()
 }
 
 func parseInboundIdsQuery(raw string) []int {

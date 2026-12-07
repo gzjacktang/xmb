@@ -229,6 +229,7 @@ func (s *NodeService) CreateAgentNode(in NodeFormInput, reqHost string, reqTLS b
 		QuotaMode:        in.QuotaMode,
 		QuotaResetDay:    in.QuotaResetDay,
 		QuotaAction:      in.QuotaAction,
+		PeriodStart:      time.Now().Unix(),
 		FwSshPort:        22,
 		FwSshEnabled:     true,
 		FwAutoEnabled:    true,
@@ -355,6 +356,14 @@ func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, er
 	nextEffectiveHost := updated.EffectivePublicHost()
 	if nextEffectiveHost != "" && nextEffectiveHost != prevEffectiveHost {
 		SyncLandingNodeForwardsTargetHost(context.Background(), id, nextEffectiveHost)
+	}
+	if _, _, qErr := s.ReconcileNodeQuotas(context.Background()); qErr == nil {
+		if refreshed, rErr := s.GetById(id); rErr == nil && refreshed != nil {
+			if refreshed.InboundTags == nil {
+				refreshed.InboundTags = []string{}
+			}
+			updated = refreshed
+		}
 	}
 	s.BroadcastNodesIfConnected()
 	return updated, nil
@@ -766,6 +775,7 @@ func (s *NodeService) BroadcastNodesIfConnected() {
 		return
 	}
 	websocket.BroadcastNodes(nodes)
+	BroadcastAlertsIfConnected()
 }
 
 func (s *NodeService) TriggerDirtyAgentSyncs() {
@@ -867,13 +877,16 @@ func (s *NodeService) BuildNodeXrayConfig(nodeID int) (*xray.Config, error) {
 
 func (s *NodeService) buildNodeXrayConfigWithSetting(nodeID int, setting *model.NodeXraySetting) (*xray.Config, error) {
 	db := database.GetDB()
+	quotaSuspended := IsNodeQuotaSuspended(nodeID)
 	var inbounds []*model.Inbound
-	if err := db.Model(model.Inbound{}).
-		Preload("ClientStats").
-		Where("node_id = ? AND enable = ?", nodeID, true).
-		Order("id asc").
-		Find(&inbounds).Error; err != nil {
-		return nil, err
+	if !quotaSuspended {
+		if err := db.Model(model.Inbound{}).
+			Preload("ClientStats").
+			Where("node_id = ? AND enable = ?", nodeID, true).
+			Order("id asc").
+			Find(&inbounds).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	inboundSvc := InboundService{}
@@ -1015,14 +1028,16 @@ func (s *NodeService) buildNodeXrayConfigWithSetting(nodeID int, setting *model.
 		builtInbounds = append(builtInbounds, *clone.GenXrayInboundConfig())
 	}
 
-	var activeForwards []model.Forward
-	if err := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", nodeID, true, false).
-		Order("id asc").
-		Find(&activeForwards).Error; err != nil {
-		return nil, err
-	}
-	for i := range activeForwards {
-		builtInbounds = append(builtInbounds, *activeForwards[i].GenXrayInboundConfig())
+	if !quotaSuspended {
+		var activeForwards []model.Forward
+		if err := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", nodeID, true, false).
+			Order("id asc").
+			Find(&activeForwards).Error; err != nil {
+			return nil, err
+		}
+		for i := range activeForwards {
+			builtInbounds = append(builtInbounds, *activeForwards[i].GenXrayInboundConfig())
+		}
 	}
 
 	cfg := &xray.Config{

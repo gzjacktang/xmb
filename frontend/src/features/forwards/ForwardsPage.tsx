@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
@@ -46,6 +46,7 @@ const GB_BYTES = 1073741824;
 
 export default function ForwardsPage() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { data: forwards = [], isLoading } = useForwardsQuery();
   const { data: nodes = [] } = useNodesQuery();
   const { data: inboundOptions = [] } = useInboundOptions();
@@ -68,6 +69,16 @@ export default function ForwardsPage() {
   const [migrateAutoPort, setMigrateAutoPort] = useState<boolean>(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'add') {
+      setEditingForward(null);
+      setDrawerOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const relayNodes = useMemo(
     () => nodes.filter((n) => n.role === 'relay' || n.role === 'both' || n.forwardCount > 0),

@@ -46,11 +46,17 @@ func (s *InboundService) runtimeFor(ib *model.Inbound) (runtime.Runtime, error) 
 
 func (s *InboundService) nodePushPlan(ib *model.Inbound) (runtime.Runtime, bool, bool, error) {
 	if isLocalInboundNode(ib.NodeID) {
+		if IsNodeQuotaSuspended(database.LocalNodeID()) {
+			return nil, false, false, nil
+		}
 		rt, err := s.runtimeFor(ib)
 		if err != nil {
 			return nil, false, false, nil
 		}
 		return rt, true, false, nil
+	}
+	if IsNodeQuotaSuspended(*ib.NodeID) {
+		return nil, false, true, nil
 	}
 	nodeSvc := NodeService{}
 	enabled, status, _, _, err := nodeSvc.NodeSyncState(*ib.NodeID)

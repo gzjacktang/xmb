@@ -97,6 +97,9 @@ export function ProtoTag({ protocol, network, security }: { protocol: string; ne
 }
 
 export function nodeSyncBadge(node: Node): { label: string; tone: BadgeTone } {
+  if (node.quotaExceeded) {
+    return { label: '超额停用', tone: 'red' };
+  }
   if (node.mode === 'local') {
     return { label: '本机直管', tone: 'purple' };
   }
@@ -114,8 +117,10 @@ export function nodeSyncBadge(node: Node): { label: string; tone: BadgeTone } {
 
 export function nodeTrafficUsed(node: Node): number {
   const mode = (node.quotaMode || 'both').toLowerCase();
-  const up = node.periodUp > 0 || node.periodDown > 0 ? node.periodUp : node.inboundUp || 0;
-  const down = node.periodUp > 0 || node.periodDown > 0 ? node.periodDown : node.inboundDown || 0;
+  const hasPeriodTracking =
+    (node.periodStart || 0) > 0 || node.periodUp > 0 || node.periodDown > 0;
+  const up = hasPeriodTracking ? node.periodUp : node.inboundUp || 0;
+  const down = hasPeriodTracking ? node.periodDown : node.inboundDown || 0;
   if (mode === 'up' || mode === 'out') return up;
   if (mode === 'down') return down;
   if (mode === 'max') return Math.max(up, down);

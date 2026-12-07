@@ -125,3 +125,9 @@ func BroadcastForwardProbes(probes any) {
 		hub.Broadcast(MessageTypeForwardProbes, probes)
 	}
 }
+
+func BroadcastAlerts(alerts any) {
+	if hub := GetHub(); hub != nil {
+		hub.Broadcast(MessageTypeAlerts, alerts)
+	}
+}

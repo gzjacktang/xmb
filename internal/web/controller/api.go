@@ -17,6 +17,7 @@ type APIController struct {
 	inboundController     *InboundController
 	nodeController        *NodeController
 	forwardController     *ForwardController
+	alertController       *AlertController
 	serverController      *ServerController
 	settingController     *SettingController
 	xraySettingController *XraySettingController
@@ -70,6 +71,8 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 
 	forwards := api.Group("/forwards")
 	a.forwardController = NewForwardController(forwards)
+
+	a.alertController = NewAlertController(api)
 
 	clients := api.Group("/clients")
 	NewClientController(clients)

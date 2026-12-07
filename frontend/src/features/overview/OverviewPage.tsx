@@ -15,20 +15,24 @@ import {
 } from 'lucide-react';
 import { useNodesQuery } from '@/api/queries/useNodesQuery';
 import { useForwardsQuery } from '@/api/queries/useForwardsQuery';
+import { useAlertsQuery } from '@/api/queries/useAlertsQuery';
+import type { PanelAlert } from '@/generated/zod';
 import { SizeFormatter } from '@/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { GlassCard, InnerTile } from '@/components/xmb/GlassCard';
+import { GlassCard } from '@/components/xmb/GlassCard';
 import { StatCard } from '@/components/xmb/StatCard';
 import { NodeCard, NodeRow } from '@/components/xmb/NodeCard';
-import { Flag, StatusDot, nodeTrafficUsed } from '@/components/xmb/NodeBadges';
+import { Flag, nodeTrafficUsed } from '@/components/xmb/NodeBadges';
+import { MiniTopology } from './MiniTopology';
 
 type FilterTab = 'all' | 'landing' | 'relay' | 'offline' | 'quota' | 'sync_error';
 
 export default function OverviewPage() {
   const { data: nodes = [], isLoading } = useNodesQuery();
   const { data: forwards = [] } = useForwardsQuery();
+  const alertsQuery = useAlertsQuery();
   const [filter, setFilter] = useState<FilterTab>('all');
   const [country, setCountry] = useState<string>('');
   const [search, setSearch] = useState('');
@@ -94,40 +98,55 @@ export default function OverviewPage() {
     return Array.from(set).sort();
   }, [nodes]);
 
-  const alerts = useMemo(() => {
-    const list: Array<{ id: string; level: 'danger' | 'warn'; text: string; to: string }> = [];
+  const fallbackAlerts = useMemo<PanelAlert[]>(() => {
+    const list: PanelAlert[] = [];
     const now = Date.now();
     for (const n of nodes) {
       if (!n.enable) continue;
       if (n.status === 'upgrade_required') {
         list.push({
-          id: `upg-${n.id}`,
+          id: `node-upg-${n.id}`,
           level: 'warn',
-          text: `${n.name}：Agent 协议版本过旧，需要升级`,
-          to: `/nodes/${n.id}`,
+          category: 'node',
+          text: `${n.name}：Agent 协议版本过旧，需要重装升级`,
+          to: `/nodes/${n.id}/logs`,
         });
       } else if (n.mode !== 'local' && n.status !== 'online') {
         list.push({
-          id: `off-${n.id}`,
+          id: `node-off-${n.id}`,
           level: 'danger',
+          category: 'node',
           text: `${n.name} 当前处于离线状态${n.lastError ? `（${n.lastError}）` : ''}`,
           to: `/nodes/${n.id}`,
         });
       } else if (n.lastError) {
         list.push({
-          id: `err-${n.id}`,
+          id: `node-sync-${n.id}`,
           level: 'danger',
+          category: 'node',
           text: `${n.name} 同步失败：${n.lastError}`,
           to: `/nodes/${n.id}`,
         });
       }
       if (n.quotaBytes > 0) {
-        const pct = Math.round((nodeTrafficUsed(n) / n.quotaBytes) * 100);
-        if (pct >= 80) {
+        const used = nodeTrafficUsed(n);
+        const pct = Math.floor((used * 100) / n.quotaBytes);
+        if (n.quotaExceeded || used >= n.quotaBytes) {
           list.push({
-            id: `quota-${n.id}`,
+            id: `node-quota-${n.id}`,
+            level: 'danger',
+            category: 'node',
+            text: n.quotaExceeded
+              ? `${n.name} 月流量已达 ${Math.max(100, pct)}%，已自动停用该节点入站与转发`
+              : `${n.name} 月流量已达 ${Math.max(100, pct)}%（已触及 100% 额度上限）`,
+            to: `/nodes/${n.id}`,
+          });
+        } else if (pct >= 80) {
+          list.push({
+            id: `node-quota-${n.id}`,
             level: pct >= 95 ? 'danger' : 'warn',
-            text: `${n.name} 周期流量已达 ${pct}%`,
+            category: 'node',
+            text: `${n.name} 月流量已达 ${pct}%`,
             to: `/nodes/${n.id}`,
           });
         }
@@ -140,6 +159,7 @@ export default function OverviewPage() {
         list.push({
           id: `fwd-auto-${f.id}`,
           level: 'warn',
+          category: 'forward',
           text: `转发端口 ${label} 因流量超额或到期已自动停用`,
           to: '/forwards',
         });
@@ -147,18 +167,20 @@ export default function OverviewPage() {
       }
       if (f.consecutiveFails >= 3) {
         list.push({
-          id: `fwd-fail-${f.id}`,
+          id: `fwd-probe-${f.id}`,
           level: 'danger',
-          text: `转发线路 ${label} → ${f.landingNodeName || f.targetHost} 连续 ${f.consecutiveFails} 次探测不可达`,
+          category: 'probe',
+          text: `转发线路 ${label} → ${f.landingNodeName || f.targetHost} 连续 ${f.consecutiveFails} 次探测失败`,
           to: '/topology',
         });
       }
       if (f.totalBytes > 0) {
-        const pct = Math.round((((f.up || 0) + (f.down || 0)) / f.totalBytes) * 100);
+        const pct = Math.floor((((f.up || 0) + (f.down || 0)) * 100) / f.totalBytes);
         if (pct >= 90) {
           list.push({
             id: `fwd-quota-${f.id}`,
             level: pct >= 98 ? 'danger' : 'warn',
+            category: 'forward',
             text: `转发端口 ${label} 流量已用 ${pct}%`,
             to: '/forwards',
           });
@@ -169,6 +191,7 @@ export default function OverviewPage() {
         list.push({
           id: `fwd-exp-${f.id}`,
           level: 'warn',
+          category: 'forward',
           text: `转发端口 ${label} 将在 ${daysLeft} 天内到期`,
           to: '/forwards',
         });
@@ -176,6 +199,8 @@ export default function OverviewPage() {
     }
     return list;
   }, [nodes, forwards]);
+
+  const alerts = alertsQuery.data ?? fallbackAlerts;
 
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -185,7 +210,9 @@ export default function OverviewPage() {
       if (filter === 'relay' && role !== 'relay' && role !== 'both') return false;
       if (filter === 'offline' && (n.mode === 'local' || !n.enable || n.status === 'online')) return false;
       if (filter === 'quota') {
-        if (!n.quotaBytes || nodeTrafficUsed(n) / n.quotaBytes < 0.8) return false;
+        if (!n.quotaExceeded && (!n.quotaBytes || nodeTrafficUsed(n) / n.quotaBytes < 0.8)) {
+          return false;
+        }
       }
       if (filter === 'sync_error') {
         if (!n.lastError && n.status !== 'upgrade_required') return false;
@@ -204,13 +231,9 @@ export default function OverviewPage() {
     });
   }, [nodes, filter, country, search]);
 
-  const relayPreview = useMemo(
-    () => nodes.filter((n) => n.role === 'relay' || n.role === 'both').slice(0, 4),
-    [nodes],
-  );
-  const landingPreview = useMemo(
-    () => nodes.filter((n) => (n.role || 'landing') === 'landing').slice(0, 4),
-    [nodes],
+  const hasDangerAlert = useMemo(
+    () => alerts.some((a) => a.level === 'danger'),
+    [alerts],
   );
 
   return (
@@ -277,65 +300,13 @@ export default function OverviewPage() {
             </Button>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 py-1">
-            <InnerTile className="space-y-2 p-3">
-              <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">中转列</div>
-              {relayPreview.length === 0 ? (
-                <div className="py-4 text-center text-xs text-[color:var(--xmb-text-muted)]">
-                  暂无中转节点，可在节点页添加角色为「中转」的机器
-                </div>
-              ) : (
-                relayPreview.map((n) => (
-                  <Link
-                    key={n.id}
-                    to={`/nodes/${n.id}`}
-                    className="flex items-center justify-between rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5 text-xs hover:brightness-98"
-                  >
-                    <span className="flex items-center gap-1.5 truncate font-medium">
-                      <StatusDot status={n.status} enable={n.enable} />
-                      <Flag code={n.countryCode} />
-                      {n.name}
-                    </span>
-                    <span className="text-[color:var(--xmb-text-muted)] tabular-nums">
-                      {n.publicHost || n.address || '待连接'}
-                    </span>
-                  </Link>
-                ))
-              )}
-            </InnerTile>
-
-            <InnerTile className="space-y-2 p-3">
-              <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">落地列</div>
-              {landingPreview.length === 0 ? (
-                <div className="py-4 text-center text-xs text-[color:var(--xmb-text-muted)]">
-                  暂无落地节点
-                </div>
-              ) : (
-                landingPreview.map((n) => (
-                  <Link
-                    key={n.id}
-                    to={`/nodes/${n.id}`}
-                    className="flex items-center justify-between rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5 text-xs hover:brightness-98"
-                  >
-                    <span className="flex items-center gap-1.5 truncate font-medium">
-                      <StatusDot status={n.status} enable={n.enable} />
-                      <Flag code={n.countryCode} />
-                      {n.name}
-                    </span>
-                    <span className="text-[color:var(--xmb-inbound)] tabular-nums">
-                      {n.inboundCount || 0} 入站
-                    </span>
-                  </Link>
-                ))
-              )}
-            </InnerTile>
-          </div>
+          <MiniTopology nodes={nodes} forwards={forwards} />
         </GlassCard>
 
         <GlassCard className="flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[color:var(--xmb-text)]">实时状态告警</h2>
-            <Badge tone={alerts.length > 0 ? 'amber' : 'green'}>
+            <Badge tone={alerts.length === 0 ? 'green' : hasDangerAlert ? 'red' : 'amber'}>
               {alerts.length > 0 ? `${alerts.length} 条异常` : '运行正常'}
             </Badge>
           </div>

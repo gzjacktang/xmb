@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Copy,
   Pencil,
@@ -68,6 +69,7 @@ export default function UsersPage() {
 
   const [shareClient, setShareClient] = useState<ClientRecord | null>(null);
   const [deletingClient, setDeletingClient] = useState<ClientRecord | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const applyFilter = (nextFilter: string, nextSearch = searchInput) => {
     setStatusFilter(nextFilter);
@@ -79,12 +81,35 @@ export default function UsersPage() {
     });
   };
 
-  const openAdd = () => {
+  const openAdd = useCallback(() => {
     setDrawerMode('add');
     setEditingClient(null);
     setHydratedClient(null);
     setDrawerOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    const actionParam = searchParams.get('action');
+    const searchParam = searchParams.get('search');
+    if (actionParam === 'add') {
+      openAdd();
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+      return;
+    }
+    if (searchParam !== null) {
+      setSearchInput(searchParam);
+      setQuery({
+        ...query,
+        page: 1,
+        search: searchParam.trim() || undefined,
+      });
+      const next = new URLSearchParams(searchParams);
+      next.delete('search');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, openAdd, query, setQuery]);
 
   const openEdit = async (c: ClientRecord) => {
     const full = await hydrate(c.email);

@@ -25,6 +25,7 @@ const (
 	MessageTypeClients       MessageType = "clients"
 	MessageTypeForwards      MessageType = "forwards"
 	MessageTypeForwardProbes MessageType = "forward_probes"
+	MessageTypeAlerts        MessageType = "alerts"
 	MessageTypeInvalidate    MessageType = "invalidate"
 	maxMessageSize                       = 10 * 1024 * 1024
 
@@ -101,6 +102,7 @@ var throttledMessageTypes = map[MessageType]struct{}{
 	MessageTypeOutbounds:   {},
 	MessageTypeTraffic:     {},
 	MessageTypeClientStats: {},
+	MessageTypeAlerts:      {},
 }
 
 func (h *Hub) shouldThrottle(msgType MessageType) bool {

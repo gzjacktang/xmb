@@ -738,6 +738,24 @@ func (n *Node) EffectivePublicHost() string {
 	return strings.TrimSpace(n.RemoteIP)
 }
 
+func (n *Node) PeriodTrafficUsed() int64 {
+	if n == nil {
+		return 0
+	}
+	up := max(int64(0), n.PeriodUp)
+	down := max(int64(0), n.PeriodDown)
+	switch strings.ToLower(strings.TrimSpace(n.QuotaMode)) {
+	case "out", "up":
+		return up
+	case "down":
+		return down
+	case "max":
+		return max(up, down)
+	default:
+		return up + down
+	}
+}
+
 // NodeSummary is the read-only identity of a node as published one hop up: the
 // view a panel exposes about the nodes it directly manages, so a master can
 // surface transitive sub-nodes in a chained topology (#4983). Counts are
