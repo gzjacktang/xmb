@@ -1,26 +1,36 @@
-# XMB
+# XMB v2
 
-XMB 是面向个人多机场景的**轻量多节点 [Xray-core](https://github.com/XTLS/Xray-core) 编排面板**，采用「**单主控面板 + 轻量 `xmb-agent` 反向 WSS 集群**」架构，与原有单机仓库 `gzjacktang/3x-ui` 完全隔离、互不覆盖。
+XMB 是面向个人与团队多机场景的**以节点和线路为中心的 [Xray-core](https://github.com/XTLS/Xray-core) 集群控制台**，采用「**单主控面板 + 轻量 `xmb-agent` 反向 WSS 集群**」架构，与原有单机仓库 `gzjacktang/3x-ui` 完全隔离、互不覆盖。
 
-主控本机作为受保护的本地节点（`mode = local`）统一纳入节点列表管理；被控节点仅部署静态单二进制 `xmb-agent`（独立使用 `/usr/local/xmb-agent`、`/etc/xmb-agent` 与 `xmb-agent.service`），通过主控现有 HTTPS 端口主动建立反向 WSS 长连接，被控端零监听管理端口，断网期间本地 Xray 自治运行。
+主控本机作为受保护的本地节点（`mode = local`）统一纳入节点列表与拓扑管理；被控节点仅部署静态单二进制 `xmb-agent`（独立使用 `/usr/local/xmb-agent`、`/etc/xmb-agent` 与 `xmb-agent.service`），通过主控现有 HTTPS 端口主动建立反向 WSS 长连接，被控端零监听管理端口，断网期间本地 Xray 与防火墙自治运行。
 
-面板仅提供**简体中文**界面，采用 Komari 风格的毛玻璃（Glassmorphism）设计（默认浅色，支持深色切换），专注代理节点、流量配额与订阅编排，**不包含 CPU / 内存 / 硬盘等主机探针监控**。
+面板仅提供**简体中文**界面，采用 Komari 风格的毛玻璃（Glassmorphism）设计（默认浅色，支持深色切换），专注代理节点、中转隧道、防火墙、流量配额与订阅编排，**不包含 CPU / 内存 / 硬盘等主机探针监控**。
 
 > [!IMPORTANT]
 > 本项目仅供个人学习与研究使用，请勿用于任何违法违规用途。
 
+## 界面预览
+
+| 总览仪表盘（浅色 · 迷你拓扑与实时告警） | 总览仪表盘（深色） |
+|---|---|
+| ![总览仪表盘（浅色）](media/01-overview-light.png) | ![总览仪表盘（深色）](media/01-overview-dark.png) |
+
+| 中转与落地拓扑画布（浅色） | 中转与落地拓扑画布（深色） |
+|---|---|
+| ![拓扑画布（浅色）](media/02-topology-light.png) | ![拓扑画布（深色）](media/02-topology-dark.png) |
+
+| 节点 7 标签页工作台 | `⌘K` 全局命令面板 |
+|---|---|
+| ![节点详情工作台](media/03-node-detail-light.png) | ![全局命令面板](media/04-command-palette-light.png) |
+
 ## 核心特性
 
-- **统一节点模型**：主控本机与远端 `xmb-agent` 节点共享统一的节点卡片、角色标记（落地 / 中转 / 混合）、地区国旗、月度流量额度与同步状态追踪。
-- **主流协议与传输**：支持 VLESS、VMess、Trojan、Shadowsocks（含 2022）、Hysteria2 入站，搭配 TCP、WebSocket、gRPC、HTTPUpgrade、XHTTP（SplitHTTP）以及 TLS / REALITY（支持一键生成 X25519 密钥对）。
-- **跨节点全局用户与订阅**：单个用户自动持有统一 UUID、密码与 `SubID`，可同时挂载到任意多台节点的入站；Agent 按 `(nodeGuid, sampleUuid)` 两阶段幂等上报流量，跨节点合并配额、到期时间与全局 `limitIp` 在线限制。
-- **聚合订阅分发**：复用主控端口提供 `GET /s/:subId` 订阅接口，附带 `Subscription-Userinfo` 流量与到期响应头，并支持二维码与单节点分享链接一键复制。
-- **v2 演进路线**（详见 [`design/v2/PLAN.md`](design/v2/PLAN.md) 与 [`design/v2/P0.md`](design/v2/P0.md)）：
-  - **P1（已完成）**：裁剪冗余功能、Agent 协议 v2、主控本机节点化、Tailwind CSS v4 + Radix UI 新面板。
-  - **P2**：按节点独立配置出站与分流路由（如 SOCKS5 / WARP AI 域名分流）、节点本机视角 REALITY 目标探测、实时日志与远程 Xray 升级。
-  - **P3**：基于 `nftables`（`inet xmb` 表）的节点防火墙管理与 60 秒断连/超时自动回滚防锁死机制。
-  - **P4**：中转到落地的 `dokodemo-door` 端口转发、React Flow 拓扑画布拖线建转发、中转线路 TCPing 延迟火柴条与订阅自动展开。
-  - **P5**：节点月度配额定时重置、面板实时告警流打磨与 `v2.0.0` 正式版发布。
+- **统一节点模型与月度额度**：主控本机与远端 `xmb-agent` 节点共享统一的节点卡片、角色标记（落地 / 中转 / 混合）、地区国旗、同步状态追踪及月度流量额度（支持双向累加、仅计出站、单向取较大值三种口径，支持按重置日自动清零及超额告警或自动停用入站与转发）。
+- **可视化拓扑与中转隧道编排**：基于 React Flow 的中转 → 落地双列拓扑画布，从中转节点拖线到目标落地入站即可热下发 Xray `tunnel` 端口转发并自动注入 `fwd-* → direct` 前置保护规则；Agent 每 30 秒执行三次 TCP 握手取中位数上报延迟与丢包火柴条。
+- **单节点独立出站分流与远端 REALITY 探测**：每台节点拥有独立的出站列表、可拖拽排序分流规则（内置 AI 域名走 SOCKS5、国内直连、广告屏蔽模板与 CodeMirror 6 JSON 高级模式）、节点本机 `-test` 预检、回环出站连通性实测，以及由节点本机发起的 TLS 1.3 / H2 REALITY 目标批量扫描。
+- **`nftables` 原子防火墙与防锁死回滚**：仅操作独立表 `table inet xmb`（SSH 保底组 + 入站/转发端口自动联动组 + 自定义规则组），支持一键导入并接管 UFW 现有放行规则，提供行级 Diff 预览与 60 秒超时/断连自动回滚防锁死保护。
+- **跨节点全局用户与订阅自动展开**：单个用户持有统一凭证与 `SubID`，可挂载任意多台落地入站；`GET /s/:subId` 订阅接口在输出直连落地链接的同时，自动展开关联中转端口生成 `<中转名> → <落地名>` 链接，跨节点合并流量配额、到期时间与全局 `limitIp` 限制。
+- **实时告警流与 `⌘K` 命令面板**：通过单条 WebSocket 实时推送节点离线、配置同步失败、节点月额度 80%/95%/100%、转发配额与连续探测失败、客户端临期告警；全局 `⌘K` 面板支持搜节点、搜用户及一键新增节点、新增转发、热重启节点 Xray。
 
 ## 支持平台
 
@@ -49,7 +59,7 @@ XUI_NONINTERACTIVE=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktan
 ### 2. 接入 `xmb-agent` 被控节点
 
 1. 登录主控面板（强烈建议先在「系统设置 → 面板与网络」配置域名与 TLS 证书）。
-2. 进入「节点 → 新增节点」，填写名称、角色（落地 / 中转）与地区代码，点击保存。
+2. 进入「节点 → 新增节点」（或按 `⌘K` 选择「新增被控节点」），填写名称、角色（落地 / 中转 / 混合）、地区代码与月流量配额，点击保存。
 3. 复制弹出的一键安装命令，在目标 Debian / Ubuntu 服务器上以 `root` 执行：
 
 ```bash
@@ -59,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.s
   --pin '<SHA256_BASE64>'
 ```
 
-节点上线后即可进入节点详情创建入站，并在「用户」页勾选挂载、复制订阅地址。
+节点上线后即可进入节点详情配置入站、出站分流与 `nftables` 防火墙，或在「拓扑」画布拖线建立中转转发，并在「用户」页勾选挂载、复制聚合订阅链接。
 
 ## 存储配置
 
@@ -84,7 +94,7 @@ XUI_DB_DSN=postgres://xui:password@127.0.0.1:5432/xui?sslmode=disable
 
 ```bash
 cd frontend && npm ci && npm run lint && npm run typecheck && npm test && npm run build
-cd .. && go vet ./... && go build ./...
+cd .. && go run ./tools/openapigen && gofmt -s -l . && go vet ./... && go build ./...
 ```
 
 ## 许可证
