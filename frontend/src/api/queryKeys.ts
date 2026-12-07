@@ -2,7 +2,6 @@ export const keys = {
   server: {
     status: () => ['server', 'status'] as const,
     fail2banStatus: () => ['server', 'fail2banStatus'] as const,
-    firewallStatus: () => ['server', 'firewallStatus'] as const,
   },
   nodes: {
     root: () => ['nodes'] as const,
