@@ -45,6 +45,7 @@ import { NodeInboundDrawer } from './NodeInboundDrawer';
 import { NodeRoutingTab } from './NodeRoutingTab';
 import { NodeRealityTab, type RealityPresetSelection } from './NodeRealityTab';
 import { NodeAgentLogsTab } from './NodeAgentLogsTab';
+import { NodeFirewallTab } from './NodeFirewallTab';
 
 interface InboundListItem extends RawInboundRow {
   id: number;
@@ -616,14 +617,7 @@ export default function NodeDetailPage() {
         </TabsContent>
 
         <TabsContent value="firewall">
-          <GlassCard className="space-y-2 py-10 text-center">
-            <p className="text-sm font-medium text-[color:var(--xmb-text)]">
-              节点 nftables 防火墙编排（当前后端：{node.firewallBackend || '待检测'}）
-            </p>
-            <p className="text-xs text-[color:var(--xmb-text-muted)]">
-              SSH 保底放行、入站端口自动联动、UFW 迁移导入与 60 秒防锁死自动回滚将在 P3 迭代开放。
-            </p>
-          </GlassCard>
+          <NodeFirewallTab node={node} onUpdated={refreshAll} />
         </TabsContent>
 
         <TabsContent value="reality">
