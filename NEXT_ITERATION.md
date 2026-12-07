@@ -25,7 +25,8 @@
 
 - **P1 已全部完成**（2026-12-03）：遗留模块分批清理、Agent 协议 v2（移除探针指标）、主控本机节点化（`mode = local`）与 `nodes` 扩列、仅保留简体中文翻译、Tailwind CSS v4 + Radix UI 毛玻璃新面板（含登录/2FA、总览、节点与入站编排、用户与订阅、设置）均已落地并通过 GitHub Actions CI。
 - **P2 已全部完成**（2026-12-03）：共享 `internal/realityscan` 与 `internal/xrayprobe` 包、Agent 侧 `test_config` / `test_outbound` / `scan_reality` / `tail_log` 四个 P2 RPC、`node_xray_settings` 表与 `BuildNodeXrayConfig` 系统前置保护规则注入（`api` 与 `fwd-*`）、前端节点详情 7 标签页工作台（分步入站抽屉、按节点出站与可拖拽分流规则编排 + 内置模板 + CodeMirror 6 JSON 高级模式、节点视角 REALITY 扫描、实时日志与远程 Xray 升级）均已落地并通过本地全套门禁。
-- **下一步**：从 [design/v2/P0.md](./design/v2/P0.md) 第 8 节的 **P3（防火墙：`internal/nftfw/` 共享包、Agent 防火墙应用与 60 秒断连/超时自动回滚、UFW 接管导入、前端防火墙标签页及清理旧 `service/firewall`）** 开始施工。
+- **P3 已全部完成**（2026-12-07）：共享 `internal/nftfw/` 包（`table inet xmb` 规则集生成、`nft -c -f` 预检与原子应用、60 秒防锁死超时/断连自动回滚、开机持久化恢复、UFW 规则导入接管）、`firewall_rules` 表与节点级三组规则 API、前端防火墙标签页（保底/自动/自定义三组开关、UFW 接管横幅、行级 Diff 对比、60 秒确认倒计时横幅）及旧版 `service/firewall` UFW 模块清理均已完成并通过本地全套门禁。
+- **下一步**：从 [design/v2/P0.md](./design/v2/P0.md) 第 8 节的 **P4（转发端口 + 拓扑：`forwards` 表与 tunnel 入站热更新、流量统计与配额任务、Agent TCPing `probe` 上报与 WS 推送、React Flow 拓扑画布、转发汇总页与订阅展开）** 开始施工。
 
 ## 五、执行方式
 
