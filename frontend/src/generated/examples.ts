@@ -178,6 +178,107 @@ export const EXAMPLES: Record<string, unknown> = {
     "source": "",
     "updatedAt": 1700000000
   },
+  "Forward": {
+    "autoDisabled": false,
+    "clientEmail": "",
+    "clientId": null,
+    "consecutiveFails": 0,
+    "createdAt": 1700000000,
+    "down": 0,
+    "enable": true,
+    "expiryTime": 0,
+    "id": 1,
+    "landingCountryCode": "",
+    "landingNodeId": 0,
+    "landingNodeName": "",
+    "latencyMs": 0,
+    "listenPort": 30012,
+    "liveDown": 0,
+    "liveUp": 0,
+    "lossPct": 0,
+    "network": "tcp,udp",
+    "probeSamples": [
+      {
+        "latencyMs": 38,
+        "ok": true,
+        "timestamp": 1700000000000
+      }
+    ],
+    "relayCountryCode": "",
+    "relayNodeId": 2,
+    "relayNodeName": "",
+    "relayPublicHost": "",
+    "remark": "专线转发",
+    "tag": "fwd-1",
+    "targetHost": "jp1.example.com",
+    "targetInboundId": null,
+    "targetInboundProtocol": "",
+    "targetInboundRemark": "",
+    "targetPort": 443,
+    "totalBytes": 0,
+    "up": 0,
+    "updatedAt": 1700000000
+  },
+  "ForwardBulkInput": {
+    "action": "renew",
+    "addBytes": 0,
+    "addDays": 0,
+    "autoReassignPort": false,
+    "ids": [
+      0
+    ],
+    "targetRelayNodeId": 0
+  },
+  "ForwardBulkResult": {
+    "skipped": [
+      {
+        "id": 1,
+        "reason": "端口冲突"
+      }
+    ],
+    "updated": 3
+  },
+  "ForwardBulkSkip": {
+    "id": 1,
+    "reason": "端口冲突"
+  },
+  "ForwardFormInput": {
+    "clientId": null,
+    "enable": null,
+    "expiryTime": 0,
+    "listenPort": 30012,
+    "network": "tcp,udp",
+    "relayNodeId": 2,
+    "remark": "专线转发",
+    "targetHost": "jp1.example.com",
+    "targetInboundId": null,
+    "targetPort": 443,
+    "totalBytes": 0
+  },
+  "ForwardProbeSample": {
+    "latencyMs": 38,
+    "ok": true,
+    "timestamp": 1700000000000
+  },
+  "ForwardProbeSnapshot": {
+    "consecutiveFails": 0,
+    "forwardId": 1,
+    "latencyMs": 38,
+    "lossPct": 0,
+    "probeSamples": [
+      {
+        "latencyMs": 38,
+        "ok": true,
+        "timestamp": 1700000000000
+      }
+    ]
+  },
+  "ForwardShareLink": {
+    "clientEmail": "alice@example.com",
+    "clientId": 1,
+    "link": "vless://...",
+    "remark": "RFC → JP-20"
+  },
   "HistoryOfSeeders": {
     "id": 0,
     "seederName": ""
@@ -277,6 +378,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "disabledCount": 3,
     "enable": true,
     "firewallBackend": "",
+    "forwardCount": 2,
     "fwAppliedHash": "",
     "fwAutoEnabled": false,
     "fwCustomEnabled": false,
@@ -431,6 +533,11 @@ export const EXAMPLES: Record<string, unknown> = {
       ""
     ],
     "offline": false
+  },
+  "NodeTopoPositionItem": {
+    "id": 1,
+    "topoX": null,
+    "topoY": null
   },
   "NodeXraySaveResult": {
     "configRev": 0,

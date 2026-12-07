@@ -95,6 +95,7 @@ func (j *XrayTrafficJob) Run() {
 	var clientTraffics []*xray.ClientTraffic
 	if sample != nil {
 		traffics, clientTraffics = sample.traffics, sample.clients
+		service.RecordLocalLiveTraffic(traffics)
 		if clientsDisabled {
 			restartOnDisable, settingErr := j.settingService.GetRestartXrayOnClientDisable()
 			if settingErr != nil {
@@ -246,6 +247,12 @@ func (j *XrayTrafficJob) Run() {
 			websocket.BroadcastOutbounds(updatedOutbounds)
 		} else if err != nil {
 			logger.Warning("get all outbounds for websocket failed:", err)
+		}
+		for _, tr := range traffics {
+			if tr != nil && tr.IsInbound && len(tr.Tag) > 4 && tr.Tag[:4] == "fwd-" && (tr.Up > 0 || tr.Down > 0) {
+				(&service.ForwardService{}).BroadcastForwardsIfConnected()
+				break
+			}
 		}
 	}
 }

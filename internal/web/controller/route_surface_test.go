@@ -20,6 +20,7 @@ func TestLiteAPIRouteSurface(t *testing.T) {
 		"/panel/api/inbounds/list",
 		"/panel/api/nodes/list",
 		"/panel/api/nodes/firewall/:id",
+		"/panel/api/forwards/list",
 		"/panel/api/clients/list/paged",
 		"/panel/api/xray/",
 		"/panel/api/xray/routeTest",

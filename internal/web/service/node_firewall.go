@@ -190,7 +190,41 @@ func computeNodeAutoFirewallRules(node *model.Node) ([]nftfw.RuleEntry, error) {
 			Remark:   "入站联动 · " + label,
 		})
 	}
+
+	var forwards []model.Forward
+	if err := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", node.Id, true, false).
+		Order("id asc").
+		Find(&forwards).Error; err != nil {
+		return nil, err
+	}
+	for _, fwd := range forwards {
+		if fwd.ListenPort < 1 || fwd.ListenPort > 65535 {
+			continue
+		}
+		label := strings.TrimSpace(fwd.Remark)
+		if label == "" {
+			label = fwd.InboundTag() + " → " + fwd.TargetHost + ":" + strconv.Itoa(fwd.TargetPort)
+		}
+		out = append(out, nftfw.RuleEntry{
+			Action:   nftfw.ActionAccept,
+			Proto:    inferForwardFirewallProto(fwd.Network),
+			PortFrom: fwd.ListenPort,
+			PortTo:   fwd.ListenPort,
+			Remark:   "转发联动 · " + label,
+		})
+	}
 	return out, nil
+}
+
+func inferForwardFirewallProto(network string) string {
+	switch strings.ToLower(strings.TrimSpace(network)) {
+	case "tcp":
+		return nftfw.ProtoTCP
+	case "udp":
+		return nftfw.ProtoUDP
+	default:
+		return nftfw.ProtoBoth
+	}
 }
 
 func inferInboundFirewallProto(ib *model.Inbound) string {
@@ -209,7 +243,10 @@ func inferInboundFirewallProto(ib *model.Inbound) string {
 	if ib.Protocol == model.Shadowsocks || ib.Protocol == model.Tunnel {
 		var st map[string]any
 		if json.Unmarshal([]byte(ib.Settings), &st) == nil {
-			netField, _ := st["network"].(string)
+			netField, _ := st["allowedNetwork"].(string)
+			if netField == "" {
+				netField, _ = st["network"].(string)
+			}
 			switch strings.ToLower(strings.TrimSpace(netField)) {
 			case "tcp":
 				return nftfw.ProtoTCP

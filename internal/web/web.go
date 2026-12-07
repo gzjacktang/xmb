@@ -121,6 +121,7 @@ type Server struct {
 	xrayService    service.XrayService
 	settingService service.SettingService
 	nodeService    service.NodeService
+	forwardService service.ForwardService
 	wsHub          *websocket.Hub
 	agentHub       *agenthub.Hub
 
@@ -305,8 +306,10 @@ const (
 	cadenceXrayRunning  = "@every 1s"
 	cadenceAgentSync    = "@every 3s"
 	cadenceXrayRestart  = "@every 30s"
+	cadenceLocalProbe   = "@every 30s"
 	cadenceXrayTraffic  = "@every 5s"
 	cadenceClientIPScan = "@every 10s"
+	cadenceForwardQuota = "@every 1m"
 	cadenceXrayLogPrune = "@every 10m"
 )
 
@@ -336,6 +339,10 @@ func (s *Server) startTask(restartXray bool) {
 	}()
 
 	_, _ = s.cron.AddJob(cadenceClientIPScan, job.NewCheckClientIpJob())
+	_, _ = s.cron.AddJob(cadenceForwardQuota, job.NewForwardQuotaJob())
+	_, _ = s.cron.AddFunc(cadenceLocalProbe, func() {
+		s.forwardService.ProbeLocalRelayForwards(s.ctx)
+	})
 
 	// check client ips from log file every day
 	_, _ = s.cron.AddJob("@daily", job.NewClearLogsJob())
@@ -408,6 +415,7 @@ func (s *Server) start(restartXray bool) (err error) {
 		OnHello:      s.nodeService.HandleAgentHello,
 		OnHeartbeat:  s.nodeService.HandleAgentHeartbeat,
 		OnTraffic:    s.nodeService.HandleAgentTraffic,
+		OnProbe:      s.nodeService.HandleAgentProbe,
 		OnOffline:    s.nodeService.HandleAgentOffline,
 		SyncNode:     s.nodeService.SyncAgentNode,
 	})

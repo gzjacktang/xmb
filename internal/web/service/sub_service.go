@@ -129,9 +129,30 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 	}
 
 	nodeIDSet := make(map[int]struct{})
+	activeInboundIDs := make([]int, 0, len(inbounds))
 	for _, ib := range inbounds {
+		activeInboundIDs = append(activeInboundIDs, ib.Id)
 		if ib.NodeID != nil && *ib.NodeID > 0 {
 			nodeIDSet[*ib.NodeID] = struct{}{}
+		}
+	}
+
+	var forwards []model.Forward
+	if len(activeInboundIDs) > 0 {
+		_ = db.Where("target_inbound_id IN ? AND enable = ? AND auto_disabled = ? AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
+			activeInboundIDs, true, false, rec.Id).
+			Order("id ASC").
+			Find(&forwards).Error
+		for i := range forwards {
+			if forwards[i].RelayNodeID > 0 {
+				nodeIDSet[forwards[i].RelayNodeID] = struct{}{}
+			}
+		}
+	}
+	forwardsByInbound := make(map[int][]model.Forward, len(activeInboundIDs))
+	for _, fwd := range forwards {
+		if fwd.TargetInboundID != nil && *fwd.TargetInboundID > 0 {
+			forwardsByInbound[*fwd.TargetInboundID] = append(forwardsByInbound[*fwd.TargetInboundID], fwd)
 		}
 	}
 	nodesByID := make(map[int]*model.Node, len(nodeIDSet))
@@ -228,6 +249,27 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		for _, link := range buildSubLinksForInbound(ib, client, remark, hostOverride, fallbackHost) {
 			appendURI(link)
 		}
+
+		for _, fwd := range forwardsByInbound[ib.Id] {
+			if shouldAutoDisableForward(fwd.TotalBytes, fwd.Up, fwd.Down, fwd.ExpiryTime, nowMs) {
+				continue
+			}
+			relayNode := nodesByID[fwd.RelayNodeID]
+			if relayNode == nil || !relayNode.Enable {
+				continue
+			}
+			relayHost := relayNode.EffectivePublicHost()
+			if relayHost == "" && relayNode.IsLocal() {
+				relayHost = fallbackHost
+			}
+			if relayHost == "" {
+				continue
+			}
+			fwdRemark := composeRelaySubRemark(relayNode.Name, node, ib)
+			if relayLink := buildRelaySubLinkForInbound(ib, client, relayHost, fwd.ListenPort, fwdRemark); relayLink != "" {
+				appendURI(relayLink)
+			}
+		}
 	}
 
 	var extLinks []model.ClientExternalLink
@@ -248,6 +290,42 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		UserInfo: userInfo,
 		Email:    rec.Email,
 	}, nil
+}
+
+func composeRelaySubRemark(relayName string, landingNode *model.Node, ib *model.Inbound) string {
+	rName := strings.TrimSpace(relayName)
+	if rName == "" {
+		rName = "中转"
+	}
+	lName := ""
+	if landingNode != nil && strings.TrimSpace(landingNode.Name) != "" {
+		lName = strings.TrimSpace(landingNode.Name)
+	} else if ib != nil && strings.TrimSpace(ib.Remark) != "" {
+		lName = strings.TrimSpace(ib.Remark)
+	} else if ib != nil {
+		lName = ib.Tag
+	}
+	if lName == "" {
+		return rName
+	}
+	return rName + " → " + lName
+}
+
+func buildRelaySubLinkForInbound(ib *model.Inbound, client model.Client, relayHost string, relayPort int, remark string) string {
+	if ib == nil || relayHost == "" || relayPort < 1 || relayPort > 65535 {
+		return ""
+	}
+	var settings map[string]any
+	_ = json.Unmarshal([]byte(ib.Settings), &settings)
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	var stream map[string]any
+	_ = json.Unmarshal([]byte(ib.StreamSettings), &stream)
+	if stream == nil {
+		stream = map[string]any{}
+	}
+	return buildSingleProtocolSubLink(ib, settings, stream, client, relayHost, relayPort, "same", remark, nil)
 }
 
 func buildSubLinksForInbound(ib *model.Inbound, client model.Client, remark, hostOverride, fallbackHost string) []string {

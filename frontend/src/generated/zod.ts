@@ -219,6 +219,104 @@ export const FirewallRuleSchema = z.object({
 });
 export type FirewallRule = z.infer<typeof FirewallRuleSchema>;
 
+export const ForwardSchema = z.object({
+  autoDisabled: z.boolean(),
+  clientEmail: z.string().optional(),
+  clientId: z.number().int().nullable().optional(),
+  consecutiveFails: z.number().int(),
+  createdAt: z.number().int(),
+  down: z.number().int(),
+  enable: z.boolean(),
+  expiryTime: z.number().int(),
+  id: z.number().int(),
+  landingCountryCode: z.string().optional(),
+  landingNodeId: z.number().int().optional(),
+  landingNodeName: z.string().optional(),
+  latencyMs: z.number().int(),
+  listenPort: z.number().int(),
+  liveDown: z.number().int(),
+  liveUp: z.number().int(),
+  lossPct: z.number().int(),
+  network: z.string(),
+  probeSamples: z.array(z.lazy(() => ForwardProbeSampleSchema)),
+  relayCountryCode: z.string().optional(),
+  relayNodeId: z.number().int(),
+  relayNodeName: z.string().optional(),
+  relayPublicHost: z.string().optional(),
+  remark: z.string(),
+  tag: z.string(),
+  targetHost: z.string(),
+  targetInboundId: z.number().int().nullable().optional(),
+  targetInboundProtocol: z.string().optional(),
+  targetInboundRemark: z.string().optional(),
+  targetPort: z.number().int(),
+  totalBytes: z.number().int(),
+  up: z.number().int(),
+  updatedAt: z.number().int(),
+});
+export type Forward = z.infer<typeof ForwardSchema>;
+
+export const ForwardBulkInputSchema = z.object({
+  action: z.string(),
+  addBytes: z.number().int().optional(),
+  addDays: z.number().int().optional(),
+  autoReassignPort: z.boolean().optional(),
+  ids: z.array(z.number().int()),
+  targetRelayNodeId: z.number().int().optional(),
+});
+export type ForwardBulkInput = z.infer<typeof ForwardBulkInputSchema>;
+
+export const ForwardBulkResultSchema = z.object({
+  skipped: z.array(z.lazy(() => ForwardBulkSkipSchema)),
+  updated: z.number().int(),
+});
+export type ForwardBulkResult = z.infer<typeof ForwardBulkResultSchema>;
+
+export const ForwardBulkSkipSchema = z.object({
+  id: z.number().int(),
+  reason: z.string(),
+});
+export type ForwardBulkSkip = z.infer<typeof ForwardBulkSkipSchema>;
+
+export const ForwardFormInputSchema = z.object({
+  clientId: z.number().int().nullable().optional(),
+  enable: z.boolean().nullable().optional(),
+  expiryTime: z.number().int(),
+  listenPort: z.number().int(),
+  network: z.string(),
+  relayNodeId: z.number().int(),
+  remark: z.string(),
+  targetHost: z.string(),
+  targetInboundId: z.number().int().nullable().optional(),
+  targetPort: z.number().int(),
+  totalBytes: z.number().int(),
+});
+export type ForwardFormInput = z.infer<typeof ForwardFormInputSchema>;
+
+export const ForwardProbeSampleSchema = z.object({
+  latencyMs: z.number().int(),
+  ok: z.boolean(),
+  timestamp: z.number().int(),
+});
+export type ForwardProbeSample = z.infer<typeof ForwardProbeSampleSchema>;
+
+export const ForwardProbeSnapshotSchema = z.object({
+  consecutiveFails: z.number().int(),
+  forwardId: z.number().int(),
+  latencyMs: z.number().int(),
+  lossPct: z.number().int(),
+  probeSamples: z.array(z.lazy(() => ForwardProbeSampleSchema)),
+});
+export type ForwardProbeSnapshot = z.infer<typeof ForwardProbeSnapshotSchema>;
+
+export const ForwardShareLinkSchema = z.object({
+  clientEmail: z.string(),
+  clientId: z.number().int(),
+  link: z.string(),
+  remark: z.string(),
+});
+export type ForwardShareLink = z.infer<typeof ForwardShareLinkSchema>;
+
 export const HistoryOfSeedersSchema = z.object({
   id: z.number().int(),
   seederName: z.string(),
@@ -315,6 +413,7 @@ export const NodeSchema = z.object({
   disabledCount: z.number().int(),
   enable: z.boolean(),
   firewallBackend: z.string().optional(),
+  forwardCount: z.number().int(),
   fwAppliedHash: z.string().optional(),
   fwAutoEnabled: z.boolean(),
   fwCustomEnabled: z.boolean(),
@@ -433,6 +532,13 @@ export const NodeTailLogResultSchema = z.object({
   offline: z.boolean(),
 });
 export type NodeTailLogResult = z.infer<typeof NodeTailLogResultSchema>;
+
+export const NodeTopoPositionItemSchema = z.object({
+  id: z.number().int(),
+  topoX: z.number().nullable().optional(),
+  topoY: z.number().nullable().optional(),
+});
+export type NodeTopoPositionItem = z.infer<typeof NodeTopoPositionItemSchema>;
 
 export const NodeXraySaveResultSchema = z.object({
   configRev: z.number().int(),

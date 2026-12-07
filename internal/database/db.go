@@ -76,6 +76,7 @@ func allModels() []any {
 		&model.XrayTrafficReceipt{},
 		&model.NodeXraySetting{},
 		&model.FirewallRule{},
+		&model.Forward{},
 	}
 }
 
@@ -488,6 +489,7 @@ func repairOverflowedTrafficCounters() error {
 		{"inbounds", []string{"up", "down"}},
 		{"outbound_traffics", []string{"up", "down", "total"}},
 		{"node_client_traffics", []string{"up", "down"}},
+		{"forwards", []string{"up", "down"}},
 	}
 	for _, target := range targets {
 		for _, col := range target.columns {

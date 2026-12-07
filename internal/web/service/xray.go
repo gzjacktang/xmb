@@ -330,6 +330,19 @@ func (s *XrayService) buildXrayConfigWithOverride(override *model.NodeXraySettin
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
 	}
 
+	if lid := database.LocalNodeID(); lid > 0 {
+		if db := database.GetDB(); db != nil {
+			var localForwards []model.Forward
+			if fErr := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", lid, true, false).
+				Order("id asc").
+				Find(&localForwards).Error; fErr == nil {
+				for i := range localForwards {
+					xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *localForwards[i].GenXrayInboundConfig())
+				}
+			}
+		}
+	}
+
 	effectiveNodeSetting := override
 	if effectiveNodeSetting == nil {
 		if lid := database.LocalNodeID(); lid > 0 {
@@ -343,6 +356,8 @@ func (s *XrayService) buildXrayConfigWithOverride(override *model.NodeXraySettin
 		if err := applyNodeXraySettingToConfig(xrayConfig, effectiveNodeSetting, xrayConfig.InboundConfigs); err != nil {
 			return nil, err
 		}
+	} else {
+		ensureForwardDirectRuleInRouter(xrayConfig)
 	}
 
 	if egressTag, err := s.settingService.GetPanelOutbound(); err != nil {
@@ -370,6 +385,65 @@ const panelEgressBasePort = 62790
 // and prepends a routing rule sending it to outboundTag. Both live only in the
 // generated config — the stored template is never modified — and both are
 // hot-appliable, so changing the panel outbound never restarts the core.
+func ensureForwardDirectRuleInRouter(cfg *xray.Config) {
+	if cfg == nil {
+		return
+	}
+	var fwdTags []string
+	for _, ib := range cfg.InboundConfigs {
+		if strings.HasPrefix(ib.Tag, "fwd-") {
+			fwdTags = append(fwdTags, ib.Tag)
+		}
+	}
+	if len(fwdTags) == 0 {
+		return
+	}
+	routing := map[string]any{"domainStrategy": "AsIs"}
+	if len(cfg.RouterConfig) > 0 {
+		if json.Unmarshal(cfg.RouterConfig, &routing) != nil || routing == nil {
+			routing = map[string]any{"domainStrategy": "AsIs"}
+		}
+	}
+	rawRules, _ := routing["rules"].([]any)
+	filtered := make([]any, 0, len(rawRules)+1)
+	for _, r := range rawRules {
+		if rm, ok := r.(map[string]any); ok && isSystemManagedRule(rm) {
+			if outTag, _ := rm["outboundTag"].(string); outTag == "direct" {
+				continue
+			}
+		}
+		filtered = append(filtered, r)
+	}
+	rebuilt := make([]any, 0, len(filtered)+1)
+	inserted := false
+	for _, item := range filtered {
+		rebuilt = append(rebuilt, item)
+		if !inserted {
+			if rm, ok := item.(map[string]any); ok && isApiRule(rm) {
+				rebuilt = append(rebuilt, map[string]any{
+					"type":        "field",
+					"inboundTag":  fwdTags,
+					"outboundTag": "direct",
+				})
+				inserted = true
+			}
+		}
+	}
+	if !inserted {
+		rebuilt = append([]any{
+			map[string]any{
+				"type":        "field",
+				"inboundTag":  fwdTags,
+				"outboundTag": "direct",
+			},
+		}, rebuilt...)
+	}
+	routing["rules"] = rebuilt
+	if encoded, err := json.Marshal(routing); err == nil {
+		cfg.RouterConfig = json_util.RawMessage(encoded)
+	}
+}
+
 func injectPanelEgress(cfg *xray.Config, outboundTag string) {
 	for i := range cfg.InboundConfigs {
 		if cfg.InboundConfigs[i].Tag == PanelEgressInboundTag {

@@ -113,3 +113,15 @@ func BroadcastInvalidate(dataType MessageType) {
 		hub.broadcastInvalidate(dataType)
 	}
 }
+
+func BroadcastForwards(forwards any) {
+	if hub := GetHub(); hub != nil {
+		hub.Broadcast(MessageTypeForwards, forwards)
+	}
+}
+
+func BroadcastForwardProbes(probes any) {
+	if hub := GetHub(); hub != nil {
+		hub.Broadcast(MessageTypeForwardProbes, probes)
+	}
+}

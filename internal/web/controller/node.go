@@ -57,6 +57,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/firewall/takeover/:id", a.takeoverNodeFirewall)
 	g.POST("/firewall/confirm/:id", a.confirmNodeFirewall)
 	g.POST("/firewall/rollback/:id", a.rollbackNodeFirewall)
+	g.POST("/topoPositions", a.saveNodeTopoPositions)
 }
 
 func requestOriginForAgent(c *gin.Context) (hostPort string, isTLS bool) {
@@ -593,4 +594,24 @@ func (a *NodeController) rollbackNodeFirewall(c *gin.Context) {
 		return
 	}
 	jsonMsgObj(c, "已回滚至上一版防火墙规则集", res, nil)
+}
+
+func (a *NodeController) saveNodeTopoPositions(c *gin.Context) {
+	var req struct {
+		Positions []service.NodeTopoPositionItem `json:"positions"`
+		Reset     bool                           `json:"reset"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	if err := a.nodeService.UpdateTopoPositions(req.Positions, req.Reset); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	msg := "已保存拓扑节点位置"
+	if req.Reset {
+		msg = "已恢复拓扑自动布局"
+	}
+	jsonMsg(c, msg, nil)
 }

@@ -14,17 +14,19 @@ import (
 type MessageType string
 
 const (
-	MessageTypeStatus       MessageType = "status"
-	MessageTypeTraffic      MessageType = "traffic"
-	MessageTypeInbounds     MessageType = "inbounds"
-	MessageTypeOutbounds    MessageType = "outbounds"
-	MessageTypeNodes        MessageType = "nodes"
-	MessageTypeNotification MessageType = "notification"
-	MessageTypeXrayState    MessageType = "xray_state"
-	MessageTypeClientStats  MessageType = "client_stats"
-	MessageTypeClients      MessageType = "clients"
-	MessageTypeInvalidate   MessageType = "invalidate"
-	maxMessageSize                      = 10 * 1024 * 1024 // 10MB
+	MessageTypeStatus        MessageType = "status"
+	MessageTypeTraffic       MessageType = "traffic"
+	MessageTypeInbounds      MessageType = "inbounds"
+	MessageTypeOutbounds     MessageType = "outbounds"
+	MessageTypeNodes         MessageType = "nodes"
+	MessageTypeNotification  MessageType = "notification"
+	MessageTypeXrayState     MessageType = "xray_state"
+	MessageTypeClientStats   MessageType = "client_stats"
+	MessageTypeClients       MessageType = "clients"
+	MessageTypeForwards      MessageType = "forwards"
+	MessageTypeForwardProbes MessageType = "forward_probes"
+	MessageTypeInvalidate    MessageType = "invalidate"
+	maxMessageSize                       = 10 * 1024 * 1024
 
 	enqueueTimeout       = 100 * time.Millisecond
 	clientSendQueue      = 512  // ~50s of buffering for a momentarily slow browser.

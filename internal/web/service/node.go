@@ -158,6 +158,27 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 		downByNode[nid] += row.Down
 	}
 
+	type forwardRow struct {
+		Id          int
+		RelayNodeID int   `gorm:"column:relay_node_id"`
+		Up          int64 `gorm:"column:up"`
+		Down        int64 `gorm:"column:down"`
+	}
+	var forwardRows []forwardRow
+	forwardCountByNode := make(map[int]int, len(nodes))
+	if err := db.Table("forwards").
+		Select("id, relay_node_id, up, down").
+		Scan(&forwardRows).Error; err == nil {
+		for _, row := range forwardRows {
+			if row.RelayNodeID <= 0 {
+				continue
+			}
+			forwardCountByNode[row.RelayNodeID]++
+			upByNode[row.RelayNodeID] += row.Up
+			downByNode[row.RelayNodeID] += row.Down
+		}
+	}
+
 	type clientCountRow struct {
 		NodeID *int `gorm:"column:node_id"`
 		Count  int  `gorm:"column:count"`
@@ -221,6 +242,7 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 	liveUpByNode, liveDownByNode := snapshotAgentNodeSpeeds()
 	for _, n := range nodes {
 		n.InboundCount = len(inboundsByNode[n.Id])
+		n.ForwardCount = forwardCountByNode[n.Id]
 		n.InboundUp = upByNode[n.Id]
 		n.InboundDown = downByNode[n.Id]
 		n.LiveUp = liveUpByNode[n.Id]
@@ -563,6 +585,13 @@ func (s *NodeService) Delete(id int) error {
 	if attached > 0 {
 		return common.NewError(fmt.Sprintf("cannot delete node: %d inbound(s) still attached to it; detach or delete them first", attached))
 	}
+	var attachedForwards int64
+	if err := db.Model(&model.Forward{}).Where("relay_node_id = ?", id).Count(&attachedForwards).Error; err != nil {
+		return err
+	}
+	if attachedForwards > 0 {
+		return common.NewError(fmt.Sprintf("无法删除节点：该中转节点仍有 %d 条转发规则，请先删除或迁移这些转发规则", attachedForwards))
+	}
 	var guid string
 	var n model.Node
 	if err := db.Select("guid, mode").Where("id = ?", id).First(&n).Error; err == nil {
@@ -713,4 +742,45 @@ func (s *NodeService) IsNodePending(id int) bool {
 		return false
 	}
 	return !enabled || status != "online"
+}
+
+type NodeTopoPositionItem struct {
+	Id    int      `json:"id" example:"1"`
+	TopoX *float64 `json:"topoX,omitempty"`
+	TopoY *float64 `json:"topoY,omitempty"`
+}
+
+func (s *NodeService) UpdateTopoPositions(positions []NodeTopoPositionItem, reset bool) error {
+	db := database.GetDB()
+	if reset {
+		if err := db.Model(&model.Node{}).Where("1 = 1").Updates(map[string]any{
+			"topo_x": nil,
+			"topo_y": nil,
+		}).Error; err != nil {
+			return err
+		}
+		s.BroadcastNodesIfConnected()
+		return nil
+	}
+	if len(positions) == 0 {
+		return nil
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for _, item := range positions {
+			if item.Id <= 0 {
+				continue
+			}
+			if err := tx.Model(&model.Node{}).Where("id = ?", item.Id).Updates(map[string]any{
+				"topo_x": item.TopoX,
+				"topo_y": item.TopoY,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.BroadcastNodesIfConnected()
+	return nil
 }

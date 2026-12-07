@@ -760,6 +760,9 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 	}
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Forward{}).Where("target_inbound_id = ?", id).Update("target_inbound_id", nil).Error; err != nil {
+			return err
+		}
 		if err := s.clientService.DetachInbound(tx, id); err != nil {
 			return err
 		}
@@ -929,6 +932,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	if err != nil {
 		return inbound, false, err
 	}
+	oldPort := oldInbound.Port
 	inbound.NodeID = oldInbound.NodeID
 	if err := normalizeVlessFallbacks(inbound); err != nil {
 		return inbound, false, err
@@ -1092,6 +1096,9 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 	if postCommitApply != nil {
 		postCommitApply()
+	}
+	if oldPort != inbound.Port {
+		SyncInboundForwardsTargetPort(context.Background(), inbound.Id, inbound.Port)
 	}
 	// After the rename is committed, point any routing rules / loopback outbounds
 	// in xrayTemplateConfig at the new tag (oldInbound.Tag now holds the resolved

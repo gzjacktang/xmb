@@ -49,6 +49,9 @@ func (s *InboundService) accountInboundTraffic(tx *gorm.DB, inboundTraffics []*x
 	if err := s.addInboundTraffic(tx, inboundTraffics); err != nil {
 		return err
 	}
+	if err := s.addForwardAndNodePeriodTraffic(tx, database.LocalNodeID(), inboundTraffics); err != nil {
+		return err
+	}
 	return s.addClientTraffic(tx, clientTraffics)
 }
 
@@ -150,6 +153,54 @@ func (s *InboundService) addAgentInboundTraffic(tx *gorm.DB, nodeID int, traffic
 				"down": gorm.Expr(database.ClampedAddExpr("down"), traffic.Down),
 			}).Error
 		if err != nil {
+			return err
+		}
+	}
+	return s.addForwardAndNodePeriodTraffic(tx, nodeID, traffics)
+}
+
+func (s *InboundService) addForwardAndNodePeriodTraffic(tx *gorm.DB, nodeID int, traffics []*xray.Traffic) error {
+	if len(traffics) == 0 {
+		return nil
+	}
+	var periodUp, periodDown int64
+	for _, tr := range traffics {
+		if tr == nil || (tr.Up <= 0 && tr.Down <= 0) {
+			continue
+		}
+		if tr.IsInbound {
+			if fwdID, ok := parseForwardIDFromTag(tr.Tag); ok {
+				fq := tx.Model(&model.Forward{}).Where("id = ?", fwdID)
+				if nodeID > 0 {
+					fq = fq.Where("relay_node_id = ?", nodeID)
+				}
+				if err := fq.Updates(map[string]any{
+					"up":   gorm.Expr(database.ClampedAddExpr("up"), max(int64(0), tr.Up)),
+					"down": gorm.Expr(database.ClampedAddExpr("down"), max(int64(0), tr.Down)),
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if tr.Tag == "api" || tr.Tag == "blocked" || tr.Tag == PanelEgressInboundTag {
+			continue
+		}
+		if tr.IsInbound || tr.IsOutbound {
+			if tr.Up > 0 {
+				periodUp += tr.Up
+			}
+			if tr.Down > 0 {
+				periodDown += tr.Down
+			}
+		}
+	}
+	if nodeID > 0 && (periodUp > 0 || periodDown > 0) {
+		nowSec := time.Now().Unix()
+		if err := tx.Model(&model.Node{}).Where("id = ?", nodeID).Updates(map[string]any{
+			"period_up":    gorm.Expr(database.ClampedAddExpr("period_up"), periodUp),
+			"period_down":  gorm.Expr(database.ClampedAddExpr("period_down"), periodDown),
+			"period_start": gorm.Expr("CASE WHEN COALESCE(period_start, 0) <= 0 THEN ? ELSE period_start END", nowSec),
+		}).Error; err != nil {
 			return err
 		}
 	}

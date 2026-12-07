@@ -564,6 +564,7 @@ type Node struct {
 	InboundsAdoptedAt int64 `json:"-" gorm:"column:inbounds_adopted_at;default:0"`
 
 	InboundCount  int   `json:"inboundCount" gorm:"-" example:"5"`
+	ForwardCount  int   `json:"forwardCount" gorm:"-" example:"2"`
 	ClientCount   int   `json:"clientCount" gorm:"-" example:"27"`
 	OnlineCount   int   `json:"onlineCount" gorm:"-" example:"3"`
 	ActiveCount   int   `json:"activeCount" gorm:"-" example:"23"`
@@ -636,6 +637,84 @@ type FirewallRule struct {
 	SortOrder int    `json:"sortOrder" form:"sortOrder" gorm:"column:sort_order;default:0" example:"0"`
 	CreatedAt int64  `json:"createdAt" gorm:"autoCreateTime:milli" example:"1700000000"`
 	UpdatedAt int64  `json:"updatedAt" gorm:"autoUpdateTime:milli" example:"1700000000"`
+}
+
+type ForwardProbeSample struct {
+	LatencyMs int   `json:"latencyMs" example:"38"`
+	OK        bool  `json:"ok" example:"true"`
+	Timestamp int64 `json:"timestamp" example:"1700000000000"`
+}
+
+type Forward struct {
+	Id              int    `json:"id" form:"id" gorm:"primaryKey;autoIncrement" example:"1"`
+	RelayNodeID     int    `json:"relayNodeId" form:"relayNodeId" gorm:"column:relay_node_id;index" example:"2"`
+	ListenPort      int    `json:"listenPort" form:"listenPort" gorm:"column:listen_port" example:"30012"`
+	Network         string `json:"network" form:"network" gorm:"column:network;default:tcp,udp" example:"tcp,udp"`
+	TargetInboundID *int   `json:"targetInboundId,omitempty" form:"targetInboundId" gorm:"column:target_inbound_id;index"`
+	TargetHost      string `json:"targetHost" form:"targetHost" gorm:"column:target_host" example:"jp1.example.com"`
+	TargetPort      int    `json:"targetPort" form:"targetPort" gorm:"column:target_port" example:"443"`
+	Remark          string `json:"remark" form:"remark" gorm:"column:remark" example:"专线转发"`
+	ClientID        *int   `json:"clientId,omitempty" form:"clientId" gorm:"column:client_id;index"`
+	TotalBytes      int64  `json:"totalBytes" form:"totalBytes" gorm:"column:total_bytes;default:0"`
+	ExpiryTime      int64  `json:"expiryTime" form:"expiryTime" gorm:"column:expiry_time;default:0"`
+	Up              int64  `json:"up" gorm:"column:up;default:0"`
+	Down            int64  `json:"down" gorm:"column:down;default:0"`
+	Enable          bool   `json:"enable" form:"enable" gorm:"column:enable;default:true" example:"true"`
+	AutoDisabled    bool   `json:"autoDisabled" gorm:"column:auto_disabled;default:false"`
+	CreatedAt       int64  `json:"createdAt" gorm:"column:created_at;autoCreateTime:milli" example:"1700000000"`
+	UpdatedAt       int64  `json:"updatedAt" gorm:"column:updated_at;autoUpdateTime:milli" example:"1700000000"`
+
+	Tag                   string               `json:"tag" gorm:"-" example:"fwd-1"`
+	RelayNodeName         string               `json:"relayNodeName,omitempty" gorm:"-"`
+	RelayCountryCode      string               `json:"relayCountryCode,omitempty" gorm:"-"`
+	RelayPublicHost       string               `json:"relayPublicHost,omitempty" gorm:"-"`
+	LandingNodeID         int                  `json:"landingNodeId,omitempty" gorm:"-"`
+	LandingNodeName       string               `json:"landingNodeName,omitempty" gorm:"-"`
+	LandingCountryCode    string               `json:"landingCountryCode,omitempty" gorm:"-"`
+	TargetInboundRemark   string               `json:"targetInboundRemark,omitempty" gorm:"-"`
+	TargetInboundProtocol string               `json:"targetInboundProtocol,omitempty" gorm:"-"`
+	ClientEmail           string               `json:"clientEmail,omitempty" gorm:"-"`
+	LiveUp                int64                `json:"liveUp" gorm:"-"`
+	LiveDown              int64                `json:"liveDown" gorm:"-"`
+	LatencyMs             int                  `json:"latencyMs" gorm:"-"`
+	LossPct               int                  `json:"lossPct" gorm:"-"`
+	ConsecutiveFails      int                  `json:"consecutiveFails" gorm:"-"`
+	ProbeSamples          []ForwardProbeSample `json:"probeSamples" gorm:"-"`
+}
+
+func (Forward) TableName() string { return "forwards" }
+
+func (f *Forward) InboundTag() string {
+	return fmt.Sprintf("fwd-%d", f.Id)
+}
+
+func (f *Forward) IsActive() bool {
+	return f != nil && f.Enable && !f.AutoDisabled
+}
+
+func (f *Forward) GenXrayInboundConfig() *xray.InboundConfig {
+	netVal := strings.ToLower(strings.TrimSpace(f.Network))
+	switch netVal {
+	case "tcp", "udp", "tcp,udp":
+	default:
+		netVal = "tcp,udp"
+	}
+	settingsMap := map[string]any{
+		"address":        f.TargetHost,
+		"port":           f.TargetPort,
+		"network":        netVal,
+		"rewriteAddress": f.TargetHost,
+		"rewritePort":    f.TargetPort,
+		"allowedNetwork": netVal,
+	}
+	rawSettings, _ := json.Marshal(settingsMap)
+	return &xray.InboundConfig{
+		Tag:      f.InboundTag(),
+		Listen:   json_util.RawMessage(`"0.0.0.0"`),
+		Port:     f.ListenPort,
+		Protocol: string(Tunnel),
+		Settings: json_util.RawMessage(rawSettings),
+	}
 }
 
 func (n *Node) IsLocal() bool {

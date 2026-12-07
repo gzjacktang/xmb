@@ -47,6 +47,37 @@ var (
 	agentLiveTraffic   = make(map[int]agentLiveTrafficEntry)
 )
 
+func RecordLocalLiveTraffic(traffics []*xray.Traffic) {
+	lid := database.LocalNodeID()
+	if lid <= 0 {
+		return
+	}
+	recordAgentLiveTraffic(lid, traffics, nil)
+}
+
+func snapshotForwardLiveSpeeds() (map[int]int64, map[int]int64) {
+	cutoff := time.Now().Add(-15 * time.Second)
+	up := make(map[int]int64)
+	down := make(map[int]int64)
+	agentLiveTrafficMu.Lock()
+	for _, entry := range agentLiveTraffic {
+		if entry.updatedAt.Before(cutoff) {
+			continue
+		}
+		for _, tr := range entry.inboundTraffics {
+			if tr == nil || !tr.IsInbound {
+				continue
+			}
+			if fwdID, ok := parseForwardIDFromTag(tr.Tag); ok {
+				up[fwdID] += tr.Up / 5
+				down[fwdID] += tr.Down / 5
+			}
+		}
+	}
+	agentLiveTrafficMu.Unlock()
+	return up, down
+}
+
 func recordAgentLiveTraffic(nodeID int, traffics []*xray.Traffic, clients []*xray.ClientTraffic) {
 	inboundOnly := make([]*xray.Traffic, 0, len(traffics))
 	for _, tr := range traffics {
@@ -104,13 +135,20 @@ func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientT
 	hub := agenthub.GetGlobal()
 	cutoff := time.Now().Add(-15 * time.Second)
 
+	localID := database.LocalNodeID()
 	agentLiveTrafficMu.Lock()
 	for id, entry := range agentLiveTraffic {
-		if entry.updatedAt.Before(cutoff) || (hub != nil && !hub.IsOnline(id)) {
+		if entry.updatedAt.Before(cutoff) || (id != localID && hub != nil && !hub.IsOnline(id)) {
 			delete(agentLiveTraffic, id)
 		}
 	}
-	hasOnline := len(agentLiveTraffic) > 0
+	hasOnline := false
+	for id := range agentLiveTraffic {
+		if id != localID {
+			hasOnline = true
+			break
+		}
+	}
 	if !hasOnline && hub != nil {
 		var ids []int
 		if err := database.GetDB().Model(model.Node{}).
@@ -126,7 +164,10 @@ func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientT
 	}
 	nodeTraffics := make([]*xray.Traffic, 0)
 	clientByEmail := make(map[string]*xray.ClientTraffic)
-	for _, entry := range agentLiveTraffic {
+	for id, entry := range agentLiveTraffic {
+		if id == localID {
+			continue
+		}
 		for _, tr := range entry.inboundTraffics {
 			cp := *tr
 			nodeTraffics = append(nodeTraffics, &cp)
@@ -227,6 +268,7 @@ func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, er
 	if err := db.Where("id = ?", id).First(existing).Error; err != nil {
 		return nil, err
 	}
+	prevEffectiveHost := existing.EffectivePublicHost()
 	enable := existing.Enable
 	if in.Enable != nil {
 		enable = *in.Enable
@@ -309,6 +351,10 @@ func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, er
 	}
 	if updated.InboundTags == nil {
 		updated.InboundTags = []string{}
+	}
+	nextEffectiveHost := updated.EffectivePublicHost()
+	if nextEffectiveHost != "" && nextEffectiveHost != prevEffectiveHost {
+		SyncLandingNodeForwardsTargetHost(context.Background(), id, nextEffectiveHost)
 	}
 	s.BroadcastNodesIfConnected()
 	return updated, nil
@@ -574,6 +620,12 @@ func (s *NodeService) HandleAgentTraffic(_ context.Context, nodeID int, sample a
 		if needRestart {
 			(&XrayService{}).SetToNeedRestart()
 		}
+		for _, tr := range sample.Traffics {
+			if tr != nil && tr.IsInbound && strings.HasPrefix(tr.Tag, "fwd-") && (tr.Up > 0 || tr.Down > 0) {
+				(&ForwardService{}).BroadcastForwardsIfConnected()
+				break
+			}
+		}
 	}
 
 	deltaActive := make(map[string]bool, len(sample.ClientTraffics))
@@ -761,10 +813,12 @@ func (s *NodeService) SyncAgentNode(ctx context.Context, nodeID int) error {
 		return err
 	}
 
+	probes := (&ForwardService{}).BuildNodeProbeTargets(nodeID)
 	var res agentproto.SyncConfigResult
 	err = hub.Call(ctx, nodeID, agentproto.MethodSyncConfig, agentproto.SyncConfigRequest{
 		ConfigRev: rev,
 		Config:    cfg,
+		Probes:    probes,
 	}, &res)
 	if err != nil {
 		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Update("last_error", err.Error()).Error
@@ -959,6 +1013,16 @@ func (s *NodeService) buildNodeXrayConfigWithSetting(nodeID int, setting *model.
 		}
 
 		builtInbounds = append(builtInbounds, *clone.GenXrayInboundConfig())
+	}
+
+	var activeForwards []model.Forward
+	if err := db.Where("relay_node_id = ? AND enable = ? AND auto_disabled = ?", nodeID, true, false).
+		Order("id asc").
+		Find(&activeForwards).Error; err != nil {
+		return nil, err
+	}
+	for i := range activeForwards {
+		builtInbounds = append(builtInbounds, *activeForwards[i].GenXrayInboundConfig())
 	}
 
 	cfg := &xray.Config{

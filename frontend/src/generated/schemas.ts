@@ -783,6 +783,369 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "Forward": {
+    "properties": {
+      "autoDisabled": {
+        "type": "boolean"
+      },
+      "clientEmail": {
+        "type": "string"
+      },
+      "clientId": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "consecutiveFails": {
+        "type": "integer"
+      },
+      "createdAt": {
+        "example": 1700000000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "down": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "enable": {
+        "example": true,
+        "type": "boolean"
+      },
+      "expiryTime": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "landingCountryCode": {
+        "type": "string"
+      },
+      "landingNodeId": {
+        "type": "integer"
+      },
+      "landingNodeName": {
+        "type": "string"
+      },
+      "latencyMs": {
+        "type": "integer"
+      },
+      "listenPort": {
+        "example": 30012,
+        "type": "integer"
+      },
+      "liveDown": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "liveUp": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "lossPct": {
+        "type": "integer"
+      },
+      "network": {
+        "example": "tcp,udp",
+        "type": "string"
+      },
+      "probeSamples": {
+        "items": {
+          "$ref": "#/components/schemas/ForwardProbeSample"
+        },
+        "type": "array"
+      },
+      "relayCountryCode": {
+        "type": "string"
+      },
+      "relayNodeId": {
+        "example": 2,
+        "type": "integer"
+      },
+      "relayNodeName": {
+        "type": "string"
+      },
+      "relayPublicHost": {
+        "type": "string"
+      },
+      "remark": {
+        "example": "专线转发",
+        "type": "string"
+      },
+      "tag": {
+        "example": "fwd-1",
+        "type": "string"
+      },
+      "targetHost": {
+        "example": "jp1.example.com",
+        "type": "string"
+      },
+      "targetInboundId": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "targetInboundProtocol": {
+        "type": "string"
+      },
+      "targetInboundRemark": {
+        "type": "string"
+      },
+      "targetPort": {
+        "example": 443,
+        "type": "integer"
+      },
+      "totalBytes": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "up": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "updatedAt": {
+        "example": 1700000000,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "autoDisabled",
+      "consecutiveFails",
+      "createdAt",
+      "down",
+      "enable",
+      "expiryTime",
+      "id",
+      "latencyMs",
+      "listenPort",
+      "liveDown",
+      "liveUp",
+      "lossPct",
+      "network",
+      "probeSamples",
+      "relayNodeId",
+      "remark",
+      "tag",
+      "targetHost",
+      "targetPort",
+      "totalBytes",
+      "up",
+      "updatedAt"
+    ],
+    "type": "object"
+  },
+  "ForwardBulkInput": {
+    "properties": {
+      "action": {
+        "example": "renew",
+        "type": "string"
+      },
+      "addBytes": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "addDays": {
+        "type": "integer"
+      },
+      "autoReassignPort": {
+        "type": "boolean"
+      },
+      "ids": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "targetRelayNodeId": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "action",
+      "ids"
+    ],
+    "type": "object"
+  },
+  "ForwardBulkResult": {
+    "properties": {
+      "skipped": {
+        "items": {
+          "$ref": "#/components/schemas/ForwardBulkSkip"
+        },
+        "type": "array"
+      },
+      "updated": {
+        "example": 3,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "skipped",
+      "updated"
+    ],
+    "type": "object"
+  },
+  "ForwardBulkSkip": {
+    "properties": {
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "reason": {
+        "example": "端口冲突",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "reason"
+    ],
+    "type": "object"
+  },
+  "ForwardFormInput": {
+    "properties": {
+      "clientId": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "enable": {
+        "nullable": true,
+        "type": "boolean"
+      },
+      "expiryTime": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "listenPort": {
+        "example": 30012,
+        "type": "integer"
+      },
+      "network": {
+        "example": "tcp,udp",
+        "type": "string"
+      },
+      "relayNodeId": {
+        "example": 2,
+        "type": "integer"
+      },
+      "remark": {
+        "example": "专线转发",
+        "type": "string"
+      },
+      "targetHost": {
+        "example": "jp1.example.com",
+        "type": "string"
+      },
+      "targetInboundId": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "targetPort": {
+        "example": 443,
+        "type": "integer"
+      },
+      "totalBytes": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "expiryTime",
+      "listenPort",
+      "network",
+      "relayNodeId",
+      "remark",
+      "targetHost",
+      "targetPort",
+      "totalBytes"
+    ],
+    "type": "object"
+  },
+  "ForwardProbeSample": {
+    "properties": {
+      "latencyMs": {
+        "example": 38,
+        "type": "integer"
+      },
+      "ok": {
+        "example": true,
+        "type": "boolean"
+      },
+      "timestamp": {
+        "example": 1700000000000,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "latencyMs",
+      "ok",
+      "timestamp"
+    ],
+    "type": "object"
+  },
+  "ForwardProbeSnapshot": {
+    "properties": {
+      "consecutiveFails": {
+        "example": 0,
+        "type": "integer"
+      },
+      "forwardId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "latencyMs": {
+        "example": 38,
+        "type": "integer"
+      },
+      "lossPct": {
+        "example": 0,
+        "type": "integer"
+      },
+      "probeSamples": {
+        "items": {
+          "$ref": "#/components/schemas/ForwardProbeSample"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "consecutiveFails",
+      "forwardId",
+      "latencyMs",
+      "lossPct",
+      "probeSamples"
+    ],
+    "type": "object"
+  },
+  "ForwardShareLink": {
+    "properties": {
+      "clientEmail": {
+        "example": "alice@example.com",
+        "type": "string"
+      },
+      "clientId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "link": {
+        "example": "vless://...",
+        "type": "string"
+      },
+      "remark": {
+        "example": "RFC → JP-20",
+        "type": "string"
+      }
+    },
+    "required": [
+      "clientEmail",
+      "clientId",
+      "link",
+      "remark"
+    ],
+    "type": "object"
+  },
   "HistoryOfSeeders": {
     "description": "HistoryOfSeeders tracks which database seeders have been executed to prevent re-running.",
     "properties": {
@@ -1166,6 +1529,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "firewallBackend": {
         "type": "string"
       },
+      "forwardCount": {
+        "example": 2,
+        "type": "integer"
+      },
       "fwAppliedHash": {
         "type": "string"
       },
@@ -1387,6 +1754,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "depletedCount",
       "disabledCount",
       "enable",
+      "forwardCount",
       "fwAutoEnabled",
       "fwCustomEnabled",
       "fwEnabled",
@@ -1657,6 +2025,26 @@ export const SCHEMAS: Record<string, unknown> = {
     "required": [
       "lines",
       "offline"
+    ],
+    "type": "object"
+  },
+  "NodeTopoPositionItem": {
+    "properties": {
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "topoX": {
+        "nullable": true,
+        "type": "number"
+      },
+      "topoY": {
+        "nullable": true,
+        "type": "number"
+      }
+    },
+    "required": [
+      "id"
     ],
     "type": "object"
   },

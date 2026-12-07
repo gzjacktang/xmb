@@ -860,6 +860,9 @@ func (s *ClientService) BulkDelete(inboundSvc *InboundService, emails []string, 
 				}
 			}
 			for _, batch := range chunkInts(successIds, sqlInChunk) {
+				if e := tx.Model(&model.Forward{}).Where("client_id IN ?", batch).Update("client_id", nil).Error; e != nil {
+					return e
+				}
 				if e := tx.Where("id IN ?", batch).Delete(&model.ClientRecord{}).Error; e != nil {
 					return e
 				}

@@ -54,6 +54,7 @@ func migrationModels() []any {
 		&model.XrayTrafficReceipt{},
 		&model.NodeXraySetting{},
 		&model.FirewallRule{},
+		&model.Forward{},
 	}
 }
 

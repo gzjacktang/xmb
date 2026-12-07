@@ -195,6 +195,96 @@ export interface FirewallRule {
   updatedAt: number;
 }
 
+export interface Forward {
+  autoDisabled: boolean;
+  clientEmail?: string;
+  clientId?: number | null;
+  consecutiveFails: number;
+  createdAt: number;
+  down: number;
+  enable: boolean;
+  expiryTime: number;
+  id: number;
+  landingCountryCode?: string;
+  landingNodeId?: number;
+  landingNodeName?: string;
+  latencyMs: number;
+  listenPort: number;
+  liveDown: number;
+  liveUp: number;
+  lossPct: number;
+  network: string;
+  probeSamples: ForwardProbeSample[];
+  relayCountryCode?: string;
+  relayNodeId: number;
+  relayNodeName?: string;
+  relayPublicHost?: string;
+  remark: string;
+  tag: string;
+  targetHost: string;
+  targetInboundId?: number | null;
+  targetInboundProtocol?: string;
+  targetInboundRemark?: string;
+  targetPort: number;
+  totalBytes: number;
+  up: number;
+  updatedAt: number;
+}
+
+export interface ForwardBulkInput {
+  action: string;
+  addBytes?: number;
+  addDays?: number;
+  autoReassignPort?: boolean;
+  ids: number[];
+  targetRelayNodeId?: number;
+}
+
+export interface ForwardBulkResult {
+  skipped: ForwardBulkSkip[];
+  updated: number;
+}
+
+export interface ForwardBulkSkip {
+  id: number;
+  reason: string;
+}
+
+export interface ForwardFormInput {
+  clientId?: number | null;
+  enable?: boolean | null;
+  expiryTime: number;
+  listenPort: number;
+  network: string;
+  relayNodeId: number;
+  remark: string;
+  targetHost: string;
+  targetInboundId?: number | null;
+  targetPort: number;
+  totalBytes: number;
+}
+
+export interface ForwardProbeSample {
+  latencyMs: number;
+  ok: boolean;
+  timestamp: number;
+}
+
+export interface ForwardProbeSnapshot {
+  consecutiveFails: number;
+  forwardId: number;
+  latencyMs: number;
+  lossPct: number;
+  probeSamples: ForwardProbeSample[];
+}
+
+export interface ForwardShareLink {
+  clientEmail: string;
+  clientId: number;
+  link: string;
+  remark: string;
+}
+
 export interface HistoryOfSeeders {
   id: number;
   seederName: string;
@@ -285,6 +375,7 @@ export interface Node {
   disabledCount: number;
   enable: boolean;
   firewallBackend?: string;
+  forwardCount: number;
   fwAppliedHash?: string;
   fwAutoEnabled: boolean;
   fwCustomEnabled: boolean;
@@ -396,6 +487,12 @@ export interface NodeOutboundTestResult {
 export interface NodeTailLogResult {
   lines: string[];
   offline: boolean;
+}
+
+export interface NodeTopoPositionItem {
+  id: number;
+  topoX?: number | null;
+  topoY?: number | null;
 }
 
 export interface NodeXraySaveResult {

@@ -149,6 +149,7 @@ func isAnyListen(s string) bool {
 
 type portConflictDetail struct {
 	InboundID     int
+	ForwardID     int
 	Remark        string
 	Tag           string
 	Listen        string
@@ -179,14 +180,45 @@ func listenLabel(listen string) string {
 }
 
 func (d *portConflictDetail) String() string {
-	name := inboundLabel(d.Remark, d.Tag, d.InboundID)
+	id := d.InboundID
+	if d.ForwardID > 0 {
+		id = d.ForwardID
+	}
+	name := inboundLabel(d.Remark, d.Tag, id)
 	listen := listenLabel(d.Listen)
 	if d.PanelListener != "" {
 		return fmt.Sprintf("port %d (%s) already used by this panel's own %s on %s",
 			d.Port, transportTagSuffix(d.Transports), d.PanelListener, listen)
 	}
+	if d.ForwardID > 0 {
+		return fmt.Sprintf("port %d (%s) already used by forward %s on %s",
+			d.Port, transportTagSuffix(d.Transports), name, listen)
+	}
 	return fmt.Sprintf("port %d (%s) already used by inbound %s on %s",
 		d.Port, transportTagSuffix(d.Transports), name, listen)
+}
+
+func forwardNetworkBits(network string) transportBits {
+	var bits transportBits
+	for part := range strings.SplitSeq(strings.ToLower(strings.TrimSpace(network)), ",") {
+		switch strings.TrimSpace(part) {
+		case "tcp":
+			bits |= transportTCP
+		case "udp":
+			bits |= transportUDP
+		}
+	}
+	if bits == 0 {
+		bits = transportTCP | transportUDP
+	}
+	return bits
+}
+
+func effectiveConflictNodeID(nodeID *int) int {
+	if isLocalInboundNode(nodeID) {
+		return database.LocalNodeID()
+	}
+	return *nodeID
 }
 
 // defaultXrayAPIPort is the loopback port of the internal Xray API inbound
@@ -275,7 +307,134 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 			Transports: shared,
 		}, nil
 	}
+
+	targetNodeID := effectiveConflictNodeID(inbound.NodeID)
+	if targetNodeID > 0 {
+		var forwards []model.Forward
+		if err := db.Model(&model.Forward{}).
+			Where("relay_node_id = ? AND listen_port = ?", targetNodeID, inbound.Port).
+			Find(&forwards).Error; err != nil {
+			return nil, err
+		}
+		for _, fwd := range forwards {
+			if !bindAddrOverlaps(bindAddr{listen: "0.0.0.0"}, inboundBindAddr(inbound)) {
+				continue
+			}
+			shared := forwardNetworkBits(fwd.Network) & newBits
+			if shared == 0 {
+				continue
+			}
+			return &portConflictDetail{
+				ForwardID:  fwd.Id,
+				Remark:     fwd.Remark,
+				Tag:        fwd.InboundTag(),
+				Listen:     "0.0.0.0",
+				Port:       fwd.ListenPort,
+				Transports: shared,
+			}, nil
+		}
+	}
 	return nil, nil
+}
+
+func checkForwardPortConflict(relayNodeID int, listenPort int, network string, ignoreForwardID int) (*portConflictDetail, error) {
+	newBits := forwardNetworkBits(network)
+	localID := database.LocalNodeID()
+	isLocal := localID > 0 && relayNodeID == localID
+	fwdBind := bindAddr{listen: "0.0.0.0"}
+
+	if isLocal && listenPort == reservedAPIPort() && newBits&transportTCP != 0 {
+		return &portConflictDetail{
+			Tag:        "api",
+			Listen:     "127.0.0.1",
+			Port:       listenPort,
+			Transports: transportTCP,
+		}, nil
+	}
+
+	if isLocal {
+		listeners, err := livePanelListeners()
+		if err != nil {
+			return nil, err
+		}
+		nid := relayNodeID
+		synth := &model.Inbound{
+			NodeID:   &nid,
+			Listen:   "0.0.0.0",
+			Port:     listenPort,
+			Protocol: model.Tunnel,
+			Settings: fmt.Sprintf(`{"allowedNetwork":%q}`, network),
+		}
+		if held := panelListenerClaiming(listeners, synth); held != nil {
+			return held.conflict(), nil
+		}
+	}
+
+	db := database.GetDB()
+	nidPtr := &relayNodeID
+
+	var candidates []*model.Inbound
+	if err := db.Model(&model.Inbound{}).Where("port = ?", listenPort).Find(&candidates).Error; err != nil {
+		return nil, err
+	}
+	for _, c := range candidates {
+		if !sameNode(c.NodeID, nidPtr) {
+			continue
+		}
+		if !bindAddrOverlaps(inboundBindAddr(c), fwdBind) {
+			continue
+		}
+		existingBits := inboundTransports(c.Protocol, c.StreamSettings, c.Settings)
+		shared := existingBits & newBits
+		if shared == 0 {
+			continue
+		}
+		return &portConflictDetail{
+			InboundID:  c.Id,
+			Remark:     c.Remark,
+			Tag:        c.Tag,
+			Listen:     c.Listen,
+			Port:       c.Port,
+			Transports: shared,
+		}, nil
+	}
+
+	var forwards []model.Forward
+	fq := db.Model(&model.Forward{}).Where("relay_node_id = ? AND listen_port = ?", relayNodeID, listenPort)
+	if ignoreForwardID > 0 {
+		fq = fq.Where("id != ?", ignoreForwardID)
+	}
+	if err := fq.Find(&forwards).Error; err != nil {
+		return nil, err
+	}
+	for _, fwd := range forwards {
+		shared := forwardNetworkBits(fwd.Network) & newBits
+		if shared == 0 {
+			continue
+		}
+		return &portConflictDetail{
+			ForwardID:  fwd.Id,
+			Remark:     fwd.Remark,
+			Tag:        fwd.InboundTag(),
+			Listen:     "0.0.0.0",
+			Port:       fwd.ListenPort,
+			Transports: shared,
+		}, nil
+	}
+	return nil, nil
+}
+
+func allocateForwardListenPort(relayNodeID int, network string) (int, error) {
+	for port := 30000; port <= 49999; port++ {
+		conflict, err := checkForwardPortConflict(relayNodeID, port, network, 0)
+		if err != nil {
+			return 0, err
+		}
+		if conflict == nil {
+			return port, nil
+		}
+	}
+	return 0, common.NewError("当前中转节点在 30000–49999 范围内无空闲端口，请手动指定监听端口")
 }
 
 func sameNode(a, b *int) bool {
