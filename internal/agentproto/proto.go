@@ -23,6 +23,7 @@ const (
 	KindTraffic    = "traffic"
 	KindTrafficAck = "traffic_ack"
 	KindClientIPs  = "client_ips"
+	KindProbe      = "probe"
 
 	MethodSyncConfig       = "sync_config"
 	MethodAddInbound       = "add_inbound"
@@ -88,6 +89,12 @@ type ProbeTarget struct {
 	Port      int    `json:"port"`
 }
 
+type ProbeResultItem struct {
+	ForwardID int  `json:"forwardId"`
+	LatencyMs int  `json:"latencyMs"`
+	OK        bool `json:"ok"`
+}
+
 type SyncConfigRequest struct {
 	ConfigRev int64         `json:"configRev"`
 	Config    *xray.Config  `json:"config"`
@@ -104,11 +111,13 @@ type SyncConfigResult struct {
 type InboundMutationRequest struct {
 	ConfigRev int64               `json:"configRev,omitempty"`
 	Inbound   *xray.InboundConfig `json:"inbound"`
+	Probes    *[]ProbeTarget      `json:"probes,omitempty"`
 }
 
 type DelInboundRequest struct {
-	ConfigRev int64  `json:"configRev,omitempty"`
-	Tag       string `json:"tag"`
+	ConfigRev int64          `json:"configRev,omitempty"`
+	Tag       string         `json:"tag"`
+	Probes    *[]ProbeTarget `json:"probes,omitempty"`
 }
 
 type UpdateInboundRequest struct {
@@ -116,6 +125,7 @@ type UpdateInboundRequest struct {
 	OldTag    string              `json:"oldTag"`
 	Enable    bool                `json:"enable"`
 	Inbound   *xray.InboundConfig `json:"inbound,omitempty"`
+	Probes    *[]ProbeTarget      `json:"probes,omitempty"`
 }
 
 type AddUserRequest struct {

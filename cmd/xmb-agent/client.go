@@ -19,11 +19,13 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
+	"github.com/mhsanaei/3x-ui/v3/internal/tcping"
 )
 
 const (
 	heartbeatInterval = 10 * time.Second
 	trafficInterval   = 5 * time.Second
+	probeInterval     = 30 * time.Second
 	readDeadlineWait  = 50 * time.Second
 	writeDeadlineWait = 15 * time.Second
 	maxAgentFrameSize = 32 << 20
@@ -174,6 +176,7 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 
 	go c.heartbeatLoop(sessCtx, writeFrame)
 	go c.trafficLoop(sessCtx, writeFrame)
+	go c.probeLoop(sessCtx, writeFrame)
 
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -481,6 +484,51 @@ func (c *AgentClient) pollAndSendTraffic(writeFrame func([]byte) error) error {
 		return nil
 	}
 	return writeFrame(wire)
+}
+
+func (c *AgentClient) probeLoop(ctx context.Context, writeFrame func([]byte) error) {
+	ticker := time.NewTicker(probeInterval)
+	defer ticker.Stop()
+
+	wakeCh := c.supervisor.ProbeWake()
+	runOnce := func() error {
+		targets := c.supervisor.ProbeTargets()
+		if len(targets) == 0 {
+			return nil
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		results := tcping.ProbeBatch(probeCtx, targets, tcping.DefaultDialTimeout)
+		cancel()
+		if ctx.Err() != nil || len(results) == 0 {
+			return nil
+		}
+		wire, err := agentproto.MarshalEnvelope(agentproto.KindProbe, "", "", true, "", results)
+		if err != nil {
+			return nil
+		}
+		return writeFrame(wire)
+	}
+
+	if len(c.supervisor.ProbeTargets()) > 0 {
+		if err := runOnce(); err != nil {
+			return
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wakeCh:
+			if err := runOnce(); err != nil {
+				return
+			}
+		case <-ticker.C:
+			if err := runOnce(); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func computeBackoff(attempt int) time.Duration {

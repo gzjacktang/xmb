@@ -36,6 +36,7 @@ type Hooks struct {
 	OnHello      func(ctx context.Context, nodeID int, remoteIP string, rttMs int, hello agentproto.HelloPayload)
 	OnHeartbeat  func(ctx context.Context, nodeID int, remoteIP string, rttMs int, hb agentproto.HeartbeatPayload)
 	OnTraffic    func(ctx context.Context, nodeID int, sample agentproto.TrafficSamplePayload) error
+	OnProbe      func(ctx context.Context, nodeID int, results []agentproto.ProbeResultItem)
 	OnOffline    func(nodeID int, reason string)
 	SyncNode     func(ctx context.Context, nodeID int) error
 }
@@ -428,6 +429,15 @@ func (h *Hub) readLoop(sess *session) {
 			case <-sess.done:
 			default:
 				logger.Warningf("agenthub: traffic queue full for node %d (%s), awaiting agent retry", sess.nodeID, sess.nodeName)
+			}
+		case agentproto.KindProbe:
+			var results []agentproto.ProbeResultItem
+			if err := json.Unmarshal(env.Payload, &results); err != nil {
+				logger.Warningf("agenthub: invalid probe report from node %d: %v", sess.nodeID, err)
+				continue
+			}
+			if h.hooks.OnProbe != nil && len(results) > 0 {
+				h.hooks.OnProbe(h.ctx, sess.nodeID, results)
 			}
 		case agentproto.KindResponse:
 			if env.ID == "" {

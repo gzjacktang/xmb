@@ -42,10 +42,11 @@ const (
 var xraySemverTagRegex = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 type PersistedState struct {
-	NodeGuid   string `json:"nodeGuid"`
-	AppliedRev int64  `json:"appliedRev"`
-	FwEnabled  bool   `json:"fwEnabled,omitempty"`
-	FwHash     string `json:"fwHash,omitempty"`
+	NodeGuid   string                   `json:"nodeGuid"`
+	AppliedRev int64                    `json:"appliedRev"`
+	FwEnabled  bool                     `json:"fwEnabled,omitempty"`
+	FwHash     string                   `json:"fwHash,omitempty"`
+	Probes     []agentproto.ProbeTarget `json:"probes,omitempty"`
 }
 
 type XraySupervisor struct {
@@ -65,10 +66,11 @@ type XraySupervisor struct {
 	xrayError     string
 	stopping      bool
 
-	statsMu  sync.Mutex
-	statsAPI xray.XrayAPI
-	logRing  supervisorLogRing
-	fwMgr    *nftfw.Manager
+	statsMu   sync.Mutex
+	statsAPI  xray.XrayAPI
+	logRing   supervisorLogRing
+	fwMgr     *nftfw.Manager
+	probeWake chan struct{}
 }
 
 func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySupervisor {
@@ -80,9 +82,56 @@ func NewXraySupervisor(cfg *AgentConfig, initialState PersistedState) *XraySuper
 		state:      initialState,
 		apiPort:    cfg.APIPort,
 		xrayState:  "stopped",
+		probeWake:  make(chan struct{}, 1),
 	}
 	sup.fwMgr = nftfw.NewManager(filepath.Dir(cfg.StatePath), sup.persistConfirmedFirewallState)
 	return sup
+}
+
+func (s *XraySupervisor) ProbeTargets() []agentproto.ProbeTarget {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.state.Probes) == 0 {
+		return nil
+	}
+	cp := make([]agentproto.ProbeTarget, len(s.state.Probes))
+	copy(cp, s.state.Probes)
+	return cp
+}
+
+func (s *XraySupervisor) ProbeWake() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.probeWake == nil {
+		s.probeWake = make(chan struct{}, 1)
+	}
+	return s.probeWake
+}
+
+func (s *XraySupervisor) setProbesLocked(probes []agentproto.ProbeTarget) {
+	cleaned := make([]agentproto.ProbeTarget, 0, len(probes))
+	for _, p := range probes {
+		host := strings.TrimSpace(p.Host)
+		if p.ForwardID <= 0 || host == "" || p.Port < 1 || p.Port > 65535 {
+			continue
+		}
+		cleaned = append(cleaned, agentproto.ProbeTarget{
+			ForwardID: p.ForwardID,
+			Host:      host,
+			Port:      p.Port,
+		})
+	}
+	changed := canonicalJSON(s.state.Probes) != canonicalJSON(cleaned)
+	s.state.Probes = cleaned
+	if changed && len(cleaned) > 0 {
+		if s.probeWake == nil {
+			s.probeWake = make(chan struct{}, 1)
+		}
+		select {
+		case s.probeWake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (s *XraySupervisor) persistConfirmedFirewallState(enabled bool, hash string) {
@@ -219,9 +268,12 @@ func (s *XraySupervisor) ApplySyncConfig(req agentproto.SyncConfigRequest) (*age
 	defer s.mu.Unlock()
 
 	cleanCfg := stripAPIInbound(req.Config)
+	s.setProbesLocked(req.Probes)
 	if s.desiredConfig != nil && s.isRunningLocked() && configsSemanticallyEqual(s.desiredConfig, cleanCfg) {
 		s.state.AppliedRev = req.ConfigRev
-		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+		if s.statePath != "" {
+			_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+		}
 		return &agentproto.SyncConfigResult{
 			AppliedRev:  s.state.AppliedRev,
 			InboundTags: s.currentTagsLocked(),
@@ -242,8 +294,9 @@ func (s *XraySupervisor) ApplySyncConfig(req agentproto.SyncConfigRequest) (*age
 	}
 
 	hotApplied := false
-	if s.desiredConfig != nil && s.isRunningLocked() && baseConfigEqual(s.desiredConfig, cleanCfg) {
-		if err := s.hotApplyInboundsLocked(s.desiredConfig.InboundConfigs, cleanCfg.InboundConfigs); err == nil {
+	if s.desiredConfig != nil && s.isRunningLocked() && baseConfigEqualIgnoringFwdRule(s.desiredConfig, cleanCfg) {
+		routingChanged := canonicalJSON(s.desiredConfig.RouterConfig) != canonicalJSON(cleanCfg.RouterConfig)
+		if err := s.hotApplyInboundsAndRoutingLocked(s.desiredConfig.InboundConfigs, cleanCfg.InboundConfigs, cleanCfg.RouterConfig, routingChanged); err == nil {
 			hotApplied = true
 		}
 	}
@@ -254,7 +307,9 @@ func (s *XraySupervisor) ApplySyncConfig(req agentproto.SyncConfigRequest) (*age
 		}
 	}
 	s.state.AppliedRev = req.ConfigRev
-	_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	if s.statePath != "" {
+		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
+	}
 	return &agentproto.SyncConfigResult{
 		AppliedRev:  s.state.AppliedRev,
 		InboundTags: s.currentTagsLocked(),
@@ -279,6 +334,7 @@ func (s *XraySupervisor) AddInbound(req agentproto.InboundMutationRequest) (int6
 	}
 	next = append(next, *req.Inbound)
 	base.InboundConfigs = next
+	routingChanged := syncForwardRoutingRule(base)
 
 	if err := s.preflightPortsLocked(base.InboundConfigs); err != nil {
 		return 0, err
@@ -298,6 +354,11 @@ func (s *XraySupervisor) AddInbound(req agentproto.InboundMutationRequest) (int6
 	applied := false
 	if s.isRunningLocked() {
 		err = s.withXrayAPI(func(api *xray.XrayAPI) error {
+			if routingChanged && len(base.RouterConfig) > 0 {
+				if rErr := api.ApplyRoutingConfig(base.RouterConfig); rErr != nil {
+					return rErr
+				}
+			}
 			_ = api.DelInbound(req.Inbound.Tag)
 			return api.AddInbound(rawIb)
 		})
@@ -309,8 +370,13 @@ func (s *XraySupervisor) AddInbound(req agentproto.InboundMutationRequest) (int6
 			return 0, err
 		}
 	}
+	if req.Probes != nil {
+		s.setProbesLocked(*req.Probes)
+	}
 	if req.ConfigRev > 0 {
 		s.state.AppliedRev = req.ConfigRev
+	}
+	if (req.Probes != nil || req.ConfigRev > 0) && s.statePath != "" {
 		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
 	}
 	return s.state.AppliedRev, nil
@@ -334,17 +400,33 @@ func (s *XraySupervisor) DelInbound(req agentproto.DelInboundRequest) (int64, er
 		next = append(next, ib)
 	}
 	base.InboundConfigs = next
+	routingChanged := syncForwardRoutingRule(base)
 	runtimeCfg := s.withLocalAPIInbound(base)
 	if err := atomicWriteJSON(s.configPath, runtimeCfg, 0o600); err != nil {
 		return 0, err
 	}
+	if req.Probes != nil {
+		s.setProbesLocked(*req.Probes)
+	}
 	if found && s.isRunningLocked() {
 		if err := s.withXrayAPI(func(api *xray.XrayAPI) error {
-			return api.DelInbound(req.Tag)
-		}); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+			if delErr := api.DelInbound(req.Tag); delErr != nil && !strings.Contains(strings.ToLower(delErr.Error()), "not found") {
+				return delErr
+			}
+			if routingChanged && len(base.RouterConfig) > 0 {
+				_ = api.ApplyRoutingConfig(base.RouterConfig)
+			}
+			return nil
+		}); err != nil {
 			s.desiredConfig = base
 			if rErr := s.restartLocked(); rErr != nil {
 				return 0, rErr
+			}
+			if req.ConfigRev > 0 {
+				s.state.AppliedRev = req.ConfigRev
+			}
+			if (req.Probes != nil || req.ConfigRev > 0) && s.statePath != "" {
+				_ = atomicWriteJSON(s.statePath, s.state, 0o600)
 			}
 			return s.state.AppliedRev, nil
 		}
@@ -352,6 +434,8 @@ func (s *XraySupervisor) DelInbound(req agentproto.DelInboundRequest) (int64, er
 	s.desiredConfig = base
 	if req.ConfigRev > 0 {
 		s.state.AppliedRev = req.ConfigRev
+	}
+	if (req.Probes != nil || req.ConfigRev > 0) && s.statePath != "" {
 		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
 	}
 	return s.state.AppliedRev, nil
@@ -359,7 +443,7 @@ func (s *XraySupervisor) DelInbound(req agentproto.DelInboundRequest) (int64, er
 
 func (s *XraySupervisor) UpdateInbound(req agentproto.UpdateInboundRequest) (int64, error) {
 	if !req.Enable {
-		return s.DelInbound(agentproto.DelInboundRequest{ConfigRev: req.ConfigRev, Tag: req.OldTag})
+		return s.DelInbound(agentproto.DelInboundRequest{ConfigRev: req.ConfigRev, Tag: req.OldTag, Probes: req.Probes})
 	}
 	if req.Inbound == nil {
 		return 0, errors.New("update_inbound: missing inbound config")
@@ -377,6 +461,7 @@ func (s *XraySupervisor) UpdateInbound(req agentproto.UpdateInboundRequest) (int
 	}
 	next = append(next, *req.Inbound)
 	base.InboundConfigs = next
+	routingChanged := syncForwardRoutingRule(base)
 
 	if err := s.preflightPortsLocked(base.InboundConfigs); err != nil {
 		return 0, err
@@ -396,6 +481,11 @@ func (s *XraySupervisor) UpdateInbound(req agentproto.UpdateInboundRequest) (int
 	applied := false
 	if s.isRunningLocked() {
 		apiErr := s.withXrayAPI(func(api *xray.XrayAPI) error {
+			if routingChanged && len(base.RouterConfig) > 0 {
+				if rErr := api.ApplyRoutingConfig(base.RouterConfig); rErr != nil {
+					return rErr
+				}
+			}
 			if req.OldTag != "" {
 				_ = api.DelInbound(req.OldTag)
 			}
@@ -412,8 +502,13 @@ func (s *XraySupervisor) UpdateInbound(req agentproto.UpdateInboundRequest) (int
 			return 0, err
 		}
 	}
+	if req.Probes != nil {
+		s.setProbesLocked(*req.Probes)
+	}
 	if req.ConfigRev > 0 {
 		s.state.AppliedRev = req.ConfigRev
+	}
+	if (req.Probes != nil || req.ConfigRev > 0) && s.statePath != "" {
 		_ = atomicWriteJSON(s.statePath, s.state, 0o600)
 	}
 	return s.state.AppliedRev, nil
@@ -1101,7 +1196,7 @@ func (s *XraySupervisor) mutateStoredInboundClientLocked(tag, email string, repl
 	return nil
 }
 
-func (s *XraySupervisor) hotApplyInboundsLocked(oldInbounds, newInbounds []xray.InboundConfig) error {
+func (s *XraySupervisor) hotApplyInboundsAndRoutingLocked(oldInbounds, newInbounds []xray.InboundConfig, routerCfg json_util.RawMessage, applyRouting bool) error {
 	oldByTag := make(map[string]xray.InboundConfig, len(oldInbounds))
 	for _, ib := range oldInbounds {
 		if ib.Tag != "" && ib.Tag != "api" {
@@ -1115,6 +1210,11 @@ func (s *XraySupervisor) hotApplyInboundsLocked(oldInbounds, newInbounds []xray.
 		}
 	}
 	return s.withXrayAPI(func(api *xray.XrayAPI) error {
+		if applyRouting && len(routerCfg) > 0 {
+			if err := api.ApplyRoutingConfig(routerCfg); err != nil {
+				return err
+			}
+		}
 		for tag := range oldByTag {
 			if _, keep := newByTag[tag]; !keep {
 				if err := api.DelInbound(tag); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
@@ -1257,6 +1357,20 @@ func portKey(ib xray.InboundConfig) string {
 func isUDPOnlyInbound(ib xray.InboundConfig) bool {
 	if ib.Protocol == "hysteria" {
 		return true
+	}
+	if ib.Protocol == "tunnel" || ib.Protocol == "dokodemo-door" || ib.Protocol == "shadowsocks" {
+		if len(ib.Settings) > 0 {
+			var st map[string]any
+			if json.Unmarshal(ib.Settings, &st) == nil {
+				netField, _ := st["allowedNetwork"].(string)
+				if netField == "" {
+					netField, _ = st["network"].(string)
+				}
+				if strings.EqualFold(strings.TrimSpace(netField), "udp") {
+					return true
+				}
+			}
+		}
 	}
 	if len(ib.StreamSettings) > 0 {
 		var ss map[string]any
@@ -1406,7 +1520,7 @@ func (s *XraySupervisor) withLocalAPIInbound(cfg *xray.Config) *xray.Config {
 	}
 	out.InboundConfigs = inbounds
 	if len(out.API) == 0 {
-		out.API = json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService"]}`)
+		out.API = json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService","RoutingService"]}`)
 	}
 	if len(out.Stats) == 0 {
 		out.Stats = json_util.RawMessage(`{}`)
@@ -1566,7 +1680,7 @@ func (t *tailBuffer) String() string {
 func defaultBootstrapXrayConfig() *xray.Config {
 	return &xray.Config{
 		LogConfig:       json_util.RawMessage(`{"loglevel":"warning"}`),
-		API:             json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService"]}`),
+		API:             json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService","RoutingService"]}`),
 		Stats:           json_util.RawMessage(`{}`),
 		Policy:          json_util.RawMessage(`{"system":{"statsInboundDownlink":true,"statsInboundUplink":true,"statsOutboundDownlink":true,"statsOutboundUplink":true},"levels":{"0":{"statsUserUplink":true,"statsUserDownlink":true,"statsUserOnline":true}}}`),
 		InboundConfigs:  []xray.InboundConfig{},
@@ -1609,12 +1723,148 @@ func configsSemanticallyEqual(a, b *xray.Config) bool {
 	return canonicalJSON(a) == canonicalJSON(b)
 }
 
-func baseConfigEqual(a, b *xray.Config) bool {
+func baseConfigEqualIgnoringFwdRule(a, b *xray.Config) bool {
 	ca := *a
 	cb := *b
 	ca.InboundConfigs = nil
 	cb.InboundConfigs = nil
+	ca.RouterConfig = stripFwdSystemRuleRaw(ca.RouterConfig)
+	cb.RouterConfig = stripFwdSystemRuleRaw(cb.RouterConfig)
 	return canonicalJSON(&ca) == canonicalJSON(&cb)
+}
+
+func isFwdSystemRuleMap(rm map[string]any) bool {
+	outTag, _ := rm["outboundTag"].(string)
+	if outTag != "direct" {
+		return false
+	}
+	rawTags, ok := rm["inboundTag"].([]any)
+	if !ok || len(rawTags) == 0 {
+		return false
+	}
+	for _, item := range rawTags {
+		s, _ := item.(string)
+		if !strings.HasPrefix(s, "fwd-") {
+			return false
+		}
+	}
+	return true
+}
+
+func stripFwdSystemRuleRaw(raw json_util.RawMessage) json_util.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var routing map[string]any
+	if json.Unmarshal(raw, &routing) != nil || routing == nil {
+		return raw
+	}
+	rules, ok := routing["rules"].([]any)
+	if !ok {
+		return raw
+	}
+	filtered := make([]any, 0, len(rules))
+	for _, r := range rules {
+		if rm, ok := r.(map[string]any); ok && isFwdSystemRuleMap(rm) {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	routing["rules"] = filtered
+	out, err := json.Marshal(routing)
+	if err != nil {
+		return raw
+	}
+	return json_util.RawMessage(out)
+}
+
+func syncForwardRoutingRule(cfg *xray.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	var fwdTags []string
+	for _, ib := range cfg.InboundConfigs {
+		if strings.HasPrefix(ib.Tag, "fwd-") {
+			fwdTags = append(fwdTags, ib.Tag)
+		}
+	}
+	sort.Strings(fwdTags)
+
+	routing := map[string]any{"domainStrategy": "AsIs"}
+	if len(cfg.RouterConfig) > 0 {
+		_ = json.Unmarshal(cfg.RouterConfig, &routing)
+		if routing == nil {
+			routing = map[string]any{"domainStrategy": "AsIs"}
+		}
+	}
+	rawRules, _ := routing["rules"].([]any)
+	kept := make([]any, 0, len(rawRules)+2)
+	hasAPI := false
+	for _, item := range rawRules {
+		rm, ok := item.(map[string]any)
+		if !ok {
+			kept = append(kept, item)
+			continue
+		}
+		if isFwdSystemRuleMap(rm) {
+			continue
+		}
+		if outTag, _ := rm["outboundTag"].(string); outTag == "api" {
+			if tags, ok := rm["inboundTag"].([]any); ok && len(tags) == 1 {
+				if first, _ := tags[0].(string); first == "api" {
+					hasAPI = true
+				}
+			}
+		}
+		kept = append(kept, rm)
+	}
+
+	rebuilt := make([]any, 0, len(kept)+2)
+	if !hasAPI {
+		rebuilt = append(rebuilt, map[string]any{
+			"type":        "field",
+			"inboundTag":  []string{"api"},
+			"outboundTag": "api",
+		})
+	}
+	insertedFwd := false
+	for _, item := range kept {
+		rebuilt = append(rebuilt, item)
+		if !insertedFwd && len(fwdTags) > 0 {
+			if rm, ok := item.(map[string]any); ok {
+				if outTag, _ := rm["outboundTag"].(string); outTag == "api" {
+					rebuilt = append(rebuilt, map[string]any{
+						"type":        "field",
+						"inboundTag":  fwdTags,
+						"outboundTag": "direct",
+					})
+					insertedFwd = true
+				}
+			}
+		}
+	}
+	if !insertedFwd && len(fwdTags) > 0 {
+		rebuilt = append([]any{
+			map[string]any{
+				"type":        "field",
+				"inboundTag":  fwdTags,
+				"outboundTag": "direct",
+			},
+		}, rebuilt...)
+	}
+	routing["rules"] = rebuilt
+
+	encoded, err := json.Marshal(routing)
+	if err != nil {
+		return false
+	}
+	prev := canonicalJSON(cfg.RouterConfig)
+	next := canonicalJSON(json_util.RawMessage(encoded))
+	if prev == next {
+		return false
+	}
+	cfg.RouterConfig = json_util.RawMessage(encoded)
+	return true
 }
 
 func inboundEqual(a, b xray.InboundConfig) bool {

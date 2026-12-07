@@ -244,3 +244,69 @@ func TestSupervisorFirewallApplyConfirmAndBootPersistence(t *testing.T) {
 		t.Fatalf("expected persisted FwEnabled=true and FwHash=%s, got %+v", hash, persisted)
 	}
 }
+
+func TestSupervisorForwardRoutingRuleAndProbes(t *testing.T) {
+	dir := t.TempDir()
+	sup := NewXraySupervisor(&AgentConfig{
+		XrayBin:        filepath.Join(dir, "xray"),
+		XrayConfigPath: filepath.Join(dir, "config.json"),
+		StatePath:      filepath.Join(dir, "state.json"),
+	}, PersistedState{NodeGuid: "guid-fwd-1"})
+	defer sup.Stop()
+
+	cfg := defaultBootstrapXrayConfig()
+	cfg.InboundConfigs = []xray.InboundConfig{
+		{
+			Tag:      "fwd-12",
+			Port:     30012,
+			Protocol: "tunnel",
+			Settings: json_util.RawMessage(`{"address":"198.51.100.10","port":443,"network":"tcp,udp"}`),
+		},
+		{
+			Tag:      "fwd-5",
+			Port:     30005,
+			Protocol: "tunnel",
+			Settings: json_util.RawMessage(`{"allowedNetwork":"udp","rewriteAddress":"198.51.100.11","rewritePort":8443}`),
+		},
+	}
+
+	if !isUDPOnlyInbound(cfg.InboundConfigs[1]) {
+		t.Fatalf("expected tunnel inbound with allowedNetwork=udp to be detected as UDP-only")
+	}
+	if isUDPOnlyInbound(cfg.InboundConfigs[0]) {
+		t.Fatalf("expected tcp,udp tunnel inbound not to be UDP-only")
+	}
+
+	changed := syncForwardRoutingRule(cfg)
+	if !changed {
+		t.Fatalf("expected syncForwardRoutingRule to inject fwd-* rule")
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(cfg.RouterConfig, &parsed); err != nil {
+		t.Fatalf("unmarshal RouterConfig: %v", err)
+	}
+	rules, _ := parsed["rules"].([]any)
+	if len(rules) < 2 {
+		t.Fatalf("expected api + fwd-* rules, got %+v", rules)
+	}
+	second, _ := rules[1].(map[string]any)
+	if second["outboundTag"] != "direct" {
+		t.Fatalf("expected second rule outboundTag=direct, got %+v", second)
+	}
+
+	sup.mu.Lock()
+	sup.setProbesLocked([]agentproto.ProbeTarget{
+		{ForwardID: 12, Host: "198.51.100.10", Port: 443},
+	})
+	sup.mu.Unlock()
+
+	select {
+	case <-sup.ProbeWake():
+	default:
+		t.Fatalf("expected probeWake signal when probe targets changed")
+	}
+	gotProbes := sup.ProbeTargets()
+	if len(gotProbes) != 1 || gotProbes[0].ForwardID != 12 {
+		t.Fatalf("unexpected probe targets: %+v", gotProbes)
+	}
+}
