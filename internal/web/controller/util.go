@@ -220,3 +220,11 @@ func pureJsonMsg(c *gin.Context, statusCode int, success bool, msg string) {
 func isAjax(c *gin.Context) bool {
 	return c.GetHeader("X-Requested-With") == "XMLHttpRequest"
 }
+
+func bindJSONOrForm(c *gin.Context, dst any) error {
+	ct := strings.ToLower(strings.TrimSpace(c.ContentType()))
+	if strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+		return c.ShouldBind(dst)
+	}
+	return c.ShouldBindJSON(dst)
+}

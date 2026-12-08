@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { keys } from '@/api/queryKeys';
@@ -92,71 +92,120 @@ export function ForwardFormDrawer({
   const [expiryInput, setExpiryInput] = useState<string>('');
   const [enable, setEnable] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const initializedSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    if (editingForward) {
-      setRelayNodeId(editingForward.relayNodeId);
-      setListenPortText(String(editingForward.listenPort));
-      const net = editingForward.network === 'tcp' || editingForward.network === 'udp'
-        ? editingForward.network
-        : 'tcp,udp';
-      setNetwork(net);
-      if (editingForward.targetInboundId && editingForward.targetInboundId > 0) {
+    if (!open) {
+      initializedSessionRef.current = null;
+      return;
+    }
+
+    const sessionKey = editingForward
+      ? `edit:${editingForward.id}`
+      : `add:${presetRelayNodeId ?? 0}:${presetTargetInboundId ?? 0}`;
+
+    if (initializedSessionRef.current !== sessionKey) {
+      initializedSessionRef.current = sessionKey;
+
+      if (editingForward) {
+        setRelayNodeId(editingForward.relayNodeId);
+        setListenPortText(String(editingForward.listenPort));
+        const net =
+          editingForward.network === 'tcp' || editingForward.network === 'udp'
+            ? editingForward.network
+            : 'tcp,udp';
+        setNetwork(net);
+        if (editingForward.targetInboundId && editingForward.targetInboundId > 0) {
+          setTargetMode('inbound');
+          setTargetInboundId(editingForward.targetInboundId);
+        } else {
+          setTargetMode('custom');
+          setTargetInboundId(0);
+        }
+        setTargetHost(editingForward.targetHost || '');
+        setTargetPortText(String(editingForward.targetPort || 443));
+        setClientId(editingForward.clientId ?? 0);
+        setRemark(editingForward.remark || '');
+        const gb =
+          editingForward.totalBytes > 0
+            ? Number((editingForward.totalBytes / GB_BYTES).toFixed(2))
+            : 0;
+        setQuotaGBText(String(gb));
+        setExpiryInput(
+          editingForward.expiryTime > 0
+            ? dayjs(editingForward.expiryTime).format('YYYY-MM-DDTHH:mm')
+            : '',
+        );
+        setEnable(editingForward.enable);
+        return;
+      }
+
+      const defaultRelay =
+        presetRelayNodeId ||
+        sortedRelayNodes.find((n) => n.role === 'relay' || n.role === 'both')?.id ||
+        sortedRelayNodes[0]?.id ||
+        0;
+      const defaultIb =
+        presetTargetInboundId ||
+        selectableInbounds.find((ib) => {
+          const nid = ib.nodeId && ib.nodeId > 0 ? ib.nodeId : localNodeId;
+          return nid !== defaultRelay;
+        })?.id ||
+        selectableInbounds[0]?.id ||
+        0;
+
+      setRelayNodeId(defaultRelay);
+      setListenPortText('');
+      setNetwork('tcp,udp');
+      if (defaultIb > 0 || selectableInbounds.length === 0) {
         setTargetMode('inbound');
-        setTargetInboundId(editingForward.targetInboundId);
+        setTargetInboundId(defaultIb);
       } else {
         setTargetMode('custom');
         setTargetInboundId(0);
       }
-      setTargetHost(editingForward.targetHost || '');
-      setTargetPortText(String(editingForward.targetPort || 443));
-      setClientId(editingForward.clientId ?? 0);
-      setRemark(editingForward.remark || '');
-      const gb = editingForward.totalBytes > 0
-        ? Number((editingForward.totalBytes / GB_BYTES).toFixed(2))
-        : 0;
-      setQuotaGBText(String(gb));
-      setExpiryInput(
-        editingForward.expiryTime > 0
-          ? dayjs(editingForward.expiryTime).format('YYYY-MM-DDTHH:mm')
-          : '',
-      );
-      setEnable(editingForward.enable);
+      setTargetHost('');
+      setTargetPortText('443');
+      setClientId(0);
+      setRemark('');
+      setQuotaGBText('0');
+      setExpiryInput('');
+      setEnable(true);
       return;
     }
 
-    const defaultRelay =
-      presetRelayNodeId ||
-      sortedRelayNodes.find((n) => n.role === 'relay' || n.role === 'both')?.id ||
-      sortedRelayNodes[0]?.id ||
-      0;
-    const defaultIb =
-      presetTargetInboundId ||
-      selectableInbounds.find((ib) => {
-        const nid = ib.nodeId && ib.nodeId > 0 ? ib.nodeId : localNodeId;
-        return nid !== defaultRelay;
-      })?.id ||
-      selectableInbounds[0]?.id ||
-      0;
-
-    setRelayNodeId(defaultRelay);
-    setListenPortText('');
-    setNetwork('tcp,udp');
-    if (defaultIb > 0) {
-      setTargetMode('inbound');
-      setTargetInboundId(defaultIb);
-    } else {
-      setTargetMode('custom');
-      setTargetInboundId(0);
+    if (!editingForward) {
+      if (relayNodeId <= 0 && sortedRelayNodes.length > 0) {
+        const fallbackRelay =
+          presetRelayNodeId ||
+          sortedRelayNodes.find((n) => n.role === 'relay' || n.role === 'both')?.id ||
+          sortedRelayNodes[0]?.id ||
+          0;
+        if (fallbackRelay > 0) {
+          setRelayNodeId(fallbackRelay);
+        }
+      }
+      if (targetMode === 'inbound' && targetInboundId <= 0 && selectableInbounds.length > 0) {
+        const effectiveRelay =
+          relayNodeId > 0
+            ? relayNodeId
+            : presetRelayNodeId ||
+              sortedRelayNodes.find((n) => n.role === 'relay' || n.role === 'both')?.id ||
+              sortedRelayNodes[0]?.id ||
+              0;
+        const fallbackIb =
+          presetTargetInboundId ||
+          selectableInbounds.find((ib) => {
+            const nid = ib.nodeId && ib.nodeId > 0 ? ib.nodeId : localNodeId;
+            return nid !== effectiveRelay;
+          })?.id ||
+          selectableInbounds[0]?.id ||
+          0;
+        if (fallbackIb > 0) {
+          setTargetInboundId(fallbackIb);
+        }
+      }
     }
-    setTargetHost('');
-    setTargetPortText('443');
-    setClientId(0);
-    setRemark('');
-    setQuotaGBText('0');
-    setExpiryInput('');
-    setEnable(true);
   }, [
     open,
     editingForward,
@@ -165,6 +214,9 @@ export function ForwardFormDrawer({
     sortedRelayNodes,
     selectableInbounds,
     localNodeId,
+    relayNodeId,
+    targetMode,
+    targetInboundId,
   ]);
 
   const selectedInboundPreview = useMemo(() => {
@@ -463,26 +515,51 @@ export function ForwardFormDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label htmlFor="fwd-expiry" className="block text-xs font-medium text-[color:var(--xmb-text)]">
-                到期时间（留空永久有效）
+                到期时间
               </label>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpiryInput(dayjs().add(30, 'day').format('YYYY-MM-DDTHH:mm'))
+                  }
+                  className="text-[11px] text-[color:var(--xmb-inbound)] hover:underline cursor-pointer"
+                >
+                  +30 天
+                </button>
+                {expiryInput ? (
+                  <button
+                    type="button"
+                    onClick={() => setExpiryInput('')}
+                    className="text-[11px] text-[color:var(--xmb-text-muted)] hover:text-[color:var(--xmb-text)] hover:underline cursor-pointer"
+                  >
+                    清空（永久）
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {expiryInput ? (
+              <Input
+                id="fwd-expiry"
+                type="datetime-local"
+                value={expiryInput}
+                onChange={(e) => setExpiryInput(e.target.value)}
+              />
+            ) : (
               <button
+                id="fwd-expiry"
                 type="button"
                 onClick={() =>
                   setExpiryInput(dayjs().add(30, 'day').format('YYYY-MM-DDTHH:mm'))
                 }
-                className="text-[11px] text-[color:var(--xmb-inbound)] hover:underline cursor-pointer"
+                className="flex h-9 w-full items-center justify-between rounded-[10px] border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-3 text-left text-xs text-[color:var(--xmb-text-muted)] hover:border-[color:var(--xmb-inbound)]/60 cursor-pointer"
               >
-                +30 天
+                <span>永久有效（不过期）</span>
+                <span className="text-[11px] text-[color:var(--xmb-inbound)]">点击指定时间</span>
               </button>
-            </div>
-            <Input
-              id="fwd-expiry"
-              type="datetime-local"
-              value={expiryInput}
-              onChange={(e) => setExpiryInput(e.target.value)}
-            />
+            )}
           </div>
         </div>
 

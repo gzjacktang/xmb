@@ -440,7 +440,7 @@ func (a *NodeController) saveNodeFirewallSettings(c *gin.Context) {
 		return
 	}
 	var req service.NodeFirewallSettingsInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSONOrForm(c, &req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
@@ -459,7 +459,7 @@ func (a *NodeController) addNodeFirewallRule(c *gin.Context) {
 		return
 	}
 	var req service.FirewallRuleInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSONOrForm(c, &req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
@@ -483,7 +483,7 @@ func (a *NodeController) updateNodeFirewallRule(c *gin.Context) {
 		return
 	}
 	var req service.FirewallRuleInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSONOrForm(c, &req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
@@ -540,9 +540,9 @@ func (a *NodeController) applyNodeFirewall(c *gin.Context) {
 		return
 	}
 	var req struct {
-		RollbackSecs int `json:"rollbackSecs"`
+		RollbackSecs int `json:"rollbackSecs" form:"rollbackSecs"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	_ = bindJSONOrForm(c, &req)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 	defer cancel()
 	res, err := a.nodeService.ApplyNodeFirewall(ctx, id, req.RollbackSecs, false)
@@ -564,9 +564,9 @@ func (a *NodeController) takeoverNodeFirewall(c *gin.Context) {
 		return
 	}
 	var req struct {
-		RollbackSecs int `json:"rollbackSecs"`
+		RollbackSecs int `json:"rollbackSecs" form:"rollbackSecs"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	_ = bindJSONOrForm(c, &req)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 35*time.Second)
 	defer cancel()
 	res, err := a.nodeService.TakeoverNodeUFW(ctx, id, req.RollbackSecs)
@@ -584,9 +584,9 @@ func (a *NodeController) confirmNodeFirewall(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Hash string `json:"hash"`
+		Hash string `json:"hash" form:"hash"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	_ = bindJSONOrForm(c, &req)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
 	res, err := a.nodeService.ConfirmNodeFirewall(ctx, id, req.Hash)

@@ -41,12 +41,28 @@ describe('http-init fetch wrapper', () => {
     vi.unstubAllGlobals();
   });
 
-  it('form-encodes bodies and repeats array keys', async () => {
+  it('JSON-encodes object bodies by default on POST', async () => {
     document.head.innerHTML = '<meta name="csrf-token" content="tok">';
     http.setupHttp();
     fetchMock.mockResolvedValue(okEnvelope());
 
     await http.httpRequest('POST', '/panel/x', { a: 1, b: ['x', 'y'] });
+
+    expect(initOf().body).toBe(JSON.stringify({ a: 1, b: ['x', 'y'] }));
+    expect(headersOf().get('content-type')).toBe('application/json');
+  });
+
+  it('form-encodes bodies and repeats array keys when application/x-www-form-urlencoded is declared', async () => {
+    document.head.innerHTML = '<meta name="csrf-token" content="tok">';
+    http.setupHttp();
+    fetchMock.mockResolvedValue(okEnvelope());
+
+    await http.httpRequest(
+      'POST',
+      '/panel/x',
+      { a: 1, b: ['x', 'y'] },
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' } },
+    );
 
     expect(initOf().body).toBe('a=1&b=x&b=y');
     expect(headersOf().get('content-type')).toBe('application/x-www-form-urlencoded; charset=UTF-8');

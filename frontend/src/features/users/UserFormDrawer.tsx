@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { SideDrawer } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
@@ -87,6 +87,8 @@ export function UserFormDrawer({
   const [enable, setEnable] = useState(true);
   const [selectedInboundIds, setSelectedInboundIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
+  const initializedSessionRef = useRef<string | null>(null);
+  const seededAddInboundsRef = useRef(false);
 
   const initialInboundIds = useMemo(
     () => hydrated?.inboundIds ?? client?.inboundIds ?? [],
@@ -94,7 +96,24 @@ export function UserFormDrawer({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedSessionRef.current = null;
+      seededAddInboundsRef.current = false;
+      return;
+    }
+    const sessionKey = isEdit
+      ? `edit:${client?.email ?? ''}:${hydrated ? 'hydrated' : 'base'}`
+      : 'add';
+    if (initializedSessionRef.current === sessionKey) {
+      if (!isEdit && !seededAddInboundsRef.current && inbounds.length > 0) {
+        seededAddInboundsRef.current = true;
+        setSelectedInboundIds(inbounds.map((ib) => ib.id));
+      }
+      return;
+    }
+    initializedSessionRef.current = sessionKey;
+    seededAddInboundsRef.current = !isEdit && inbounds.length > 0;
+
     const src = hydrated?.client ?? client;
     if (isEdit && src) {
       setEmail(src.email || '');
@@ -305,16 +324,52 @@ export function UserFormDrawer({
             />
           </label>
 
-          <label className="block space-y-1">
-            <span className="text-xs text-[color:var(--xmb-text-muted)]">
-              到期日期（留空为长期有效）
-            </span>
-            <Input
-              type="date"
-              value={expiryDateStr}
-              onChange={(e) => setExpiryDateStr(e.target.value)}
-            />
-          </label>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-[color:var(--xmb-text-muted)]">到期日期</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = new Date(Date.now() + 30 * 86400 * 1000);
+                    setExpiryDateStr(toLocalDateInput(next.getTime()));
+                  }}
+                  className="text-[11px] text-[color:var(--xmb-inbound)] hover:underline cursor-pointer"
+                >
+                  +30 天
+                </button>
+                {expiryDateStr ? (
+                  <button
+                    type="button"
+                    onClick={() => setExpiryDateStr('')}
+                    className="text-[11px] text-[color:var(--xmb-text-muted)] hover:text-[color:var(--xmb-text)] hover:underline cursor-pointer"
+                  >
+                    清空（长期）
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {expiryDateStr ? (
+              <Input
+                type="date"
+                aria-label="到期日期"
+                value={expiryDateStr}
+                onChange={(e) => setExpiryDateStr(e.target.value)}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = new Date(Date.now() + 30 * 86400 * 1000);
+                  setExpiryDateStr(toLocalDateInput(next.getTime()));
+                }}
+                className="flex h-9 w-full items-center justify-between rounded-[10px] border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-3 text-left text-xs text-[color:var(--xmb-text-muted)] hover:border-[color:var(--xmb-inbound)]/60 cursor-pointer"
+              >
+                <span>长期有效（不过期）</span>
+                <span className="text-[11px] text-[color:var(--xmb-inbound)]">点击指定日期</span>
+              </button>
+            )}
+          </div>
 
           <label className="block space-y-1">
             <span className="text-xs text-[color:var(--xmb-text-muted)]">

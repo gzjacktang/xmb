@@ -67,7 +67,7 @@ func (a *ForwardController) getForwardLinks(c *gin.Context) {
 
 func (a *ForwardController) addForward(c *gin.Context) {
 	var req service.ForwardFormInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSONOrForm(c, &req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
@@ -88,7 +88,7 @@ func (a *ForwardController) updateForward(c *gin.Context) {
 		return
 	}
 	var req service.ForwardFormInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSONOrForm(c, &req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}

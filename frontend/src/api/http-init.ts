@@ -103,15 +103,18 @@ async function performFetch(
   if (data instanceof FormData) {
     body = data;
     headers.delete('Content-Type');
+  } else if (data instanceof URLSearchParams) {
+    body = data.toString();
+    headers.set('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
   } else if (!SAFE_METHODS.has(upper)) {
     const declaredType = (headers.get('Content-Type') || '').toLowerCase();
-    if (declaredType.startsWith('application/json')) {
-      if (data !== undefined) {
-        body = typeof data === 'string' ? data : JSON.stringify(data);
-      }
-    } else {
-      headers.set('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+    if (declaredType.startsWith('application/x-www-form-urlencoded')) {
       body = encodeForm(data);
+    } else if (data !== undefined) {
+      if (!declaredType) {
+        headers.set('Content-Type', 'application/json');
+      }
+      body = typeof data === 'string' ? data : JSON.stringify(data);
     }
   }
 

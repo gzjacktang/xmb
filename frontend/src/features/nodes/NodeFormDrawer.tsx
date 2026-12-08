@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SideDrawer } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
@@ -47,9 +47,19 @@ export function NodeFormDrawer({
   const [remark, setRemark] = useState('');
   const [enable, setEnable] = useState(true);
   const [saving, setSaving] = useState(false);
+  const initializedSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedSessionRef.current = null;
+      return;
+    }
+    const sessionKey = isEdit && node ? `edit:${node.id}` : 'add';
+    if (initializedSessionRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionRef.current = sessionKey;
+
     if (isEdit && node) {
       setName(node.name || '');
       setPublicHost(node.publicHost || node.address || '');
