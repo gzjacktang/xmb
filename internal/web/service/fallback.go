@@ -97,6 +97,11 @@ func (s *FallbackService) SetByMaster(masterId int, items []FallbackInput) error
 				return err
 			}
 		}
+		if !database.IsLocalNodeID(master.NodeID) {
+			if err := (&NodeService{}).MarkNodeDirtyTx(tx, *master.NodeID); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }

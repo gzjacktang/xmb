@@ -708,6 +708,7 @@ export default function NodeDetailPage() {
         nodeId={node.id}
         isLocalNode={isLocal}
         editingRow={editingInbound}
+        siblingInbounds={nodeInbounds}
         realityPreset={realityPreset}
         onSaved={refreshAll}
       />

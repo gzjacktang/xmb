@@ -489,8 +489,6 @@ func (a *InboundController) getFallbacks(c *gin.Context) {
 	jsonObj(c, rows, nil)
 }
 
-// setFallbacks atomically replaces the master inbound's fallback list
-// and triggers an Xray restart so the new settings.fallbacks take effect.
 func (a *InboundController) setFallbacks(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -501,7 +499,7 @@ func (a *InboundController) setFallbacks(c *gin.Context) {
 		Fallbacks []service.FallbackInput `json:"fallbacks"`
 	}
 	var b body
-	if err := c.ShouldBindJSON(&b); err != nil {
+	if err := bindJSONOrForm(c, &b); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
@@ -509,6 +507,16 @@ func (a *InboundController) setFallbacks(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	a.xrayService.SetToNeedRestart()
+	if existing, gErr := a.inboundService.GetInbound(id); gErr == nil && existing != nil {
+		if database.IsLocalNodeID(existing.NodeID) {
+			a.xrayService.SetToNeedRestart()
+		} else {
+			triggerAgentSyncIfNeeded(existing.NodeID)
+		}
+	} else {
+		a.xrayService.SetToNeedRestart()
+	}
+	user := session.GetLoginUser(c)
+	a.broadcastInboundsUpdate(user.Id)
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundUpdateSuccess"), nil)
 }
