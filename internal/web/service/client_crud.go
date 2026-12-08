@@ -62,7 +62,8 @@ func (s *ClientService) Create(inboundSvc *InboundService, payload *ClientCreate
 		return false, common.NewError("empty payload")
 	}
 	client := payload.Client
-	if strings.TrimSpace(client.Email) == "" {
+	client.Email = strings.TrimSpace(client.Email)
+	if client.Email == "" {
 		return false, common.NewError("client email is required")
 	}
 	if err := validateClientEmail(client.Email); err != nil {
@@ -70,9 +71,6 @@ func (s *ClientService) Create(inboundSvc *InboundService, payload *ClientCreate
 	}
 	if err := validateClientSubID(client.SubID); err != nil {
 		return false, err
-	}
-	if len(payload.InboundIds) == 0 {
-		return false, common.NewError("at least one inbound is required")
 	}
 
 	if !client.Enable {
@@ -90,6 +88,9 @@ func (s *ClientService) Create(inboundSvc *InboundService, payload *ClientCreate
 		return false, err
 	}
 	emailTaken := !errors.Is(err, gorm.ErrRecordNotFound)
+	if emailTaken && len(payload.InboundIds) == 0 {
+		return false, common.NewError("email already in use:", client.Email)
+	}
 	if emailTaken {
 		if existing.SubID != "" && client.SubID != "" && existing.SubID != client.SubID {
 			return false, common.NewError("email already in use:", client.Email)
@@ -127,6 +128,22 @@ func (s *ClientService) Create(inboundSvc *InboundService, payload *ClientCreate
 		if subTaken > 0 {
 			return false, common.NewError("subId already in use:", client.SubID)
 		}
+	}
+
+	if len(payload.InboundIds) == 0 {
+		if client.ID == "" {
+			client.ID = uuid.NewString()
+		}
+		if client.Password == "" {
+			client.Password = random.Base64Bytes(32)
+		}
+		if client.Auth == "" {
+			client.Auth = strings.ReplaceAll(uuid.NewString(), "-", "")
+		}
+		if err := database.GetDB().Create(client.ToRecord()).Error; err != nil {
+			return false, err
+		}
+		return false, nil
 	}
 
 	needRestart := false

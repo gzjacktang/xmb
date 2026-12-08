@@ -173,10 +173,6 @@ export function UserFormDrawer({
       getMessage().error('订阅标识不能包含空格或斜杠');
       return;
     }
-    if (!isEdit && selectedInboundIds.length === 0) {
-      getMessage().error('请至少勾选一个挂载的节点入站');
-      return;
-    }
 
     const gbNum = Math.max(0, Number(totalGB) || 0);
     const totalBytes = Math.round(gbNum * ONE_GB);
@@ -432,7 +428,7 @@ export function UserFormDrawer({
 
           {groupedInbounds.length === 0 ? (
             <div className="py-3 text-center text-xs text-[color:var(--xmb-text-muted)]">
-              暂无可用入站，请先前往「节点」详情中新建入站
+              暂无可用入站，可先直接创建用户，后续再前往「节点」新建入站并挂载
             </div>
           ) : (
             <div className="max-h-52 space-y-2.5 overflow-y-auto pr-1">

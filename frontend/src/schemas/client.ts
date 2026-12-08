@@ -188,7 +188,7 @@ export const ClientFormSchema = z.object({
 });
 
 export const ClientCreateFormSchema = ClientFormSchema.extend({
-  inboundIds: z.array(z.number()).min(1, 'pages.clients.selectInbound'),
+  inboundIds: z.array(z.number()),
 });
 
 export const ClientBulkAdjustFormSchema = z
@@ -214,7 +214,7 @@ export const ClientBulkAddFormSchema = z.object({
   totalGB: z.number().min(0),
   expiryTime: z.number(),
   reset: z.number().int().min(0),
-  inboundIds: z.array(z.number()).min(1, 'pages.clients.selectInbound'),
+  inboundIds: z.array(z.number()),
 });
 
 export type ClientRecord = z.infer<typeof ClientRecordSchema>;

@@ -52,3 +52,39 @@ func TestCreateRepeatKeepsExistingUUID(t *testing.T) {
 		t.Fatalf("inbound B settings did not reuse the original UUID")
 	}
 }
+
+func TestCreateWithoutInboundsPersistsBareClientRecord(t *testing.T) {
+	setupBulkDB(t)
+	svc := &ClientService{}
+	inboundSvc := &InboundService{}
+
+	needRestart, err := svc.Create(inboundSvc, &ClientCreatePayload{
+		Client:     model.Client{Email: "unattached@x", SubID: "sub-unattached01", Enable: true},
+		InboundIds: []int{},
+	})
+	if err != nil {
+		t.Fatalf("Create without inbounds failed: %v", err)
+	}
+	if needRestart {
+		t.Fatalf("expected needRestart=false when creating user without inbounds")
+	}
+	rec := lookupClientRecord(t, "unattached@x")
+	if rec.UUID == "" || rec.Password == "" || rec.SubID != "sub-unattached01" {
+		t.Fatalf("expected credentials and subId populated on bare ClientRecord, got %+v", rec)
+	}
+
+	if _, dupErr := svc.Create(inboundSvc, &ClientCreatePayload{
+		Client:     model.Client{Email: "unattached@x", SubID: "sub-unattached02", Enable: true},
+		InboundIds: nil,
+	}); dupErr == nil {
+		t.Fatalf("expected duplicate email on bare Create to fail")
+	}
+
+	ib := mkInbound(t, 21003, model.VLESS, `{"clients":[]}`)
+	if _, attErr := svc.AttachByEmail(inboundSvc, "unattached@x", []int{ib.Id}); attErr != nil {
+		t.Fatalf("AttachByEmail after bare Create failed: %v", attErr)
+	}
+	if !settingsHoldUUID(t, inboundSvc, ib.Id, rec.UUID) {
+		t.Fatalf("expected attached inbound to carry bare client's UUID %s", rec.UUID)
+	}
+}
