@@ -143,21 +143,25 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 
 	var forwards []model.Forward
 	if len(activeInboundIDs) > 0 {
-		_ = db.Where("target_inbound_id IN ? AND enable = ? AND auto_disabled = ? AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
-			activeInboundIDs, true, false, rec.Id).
+		_ = db.Where("target_inbound_id IN ? AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
+			activeInboundIDs, rec.Id).
 			Order("id ASC").
 			Find(&forwards).Error
-		for i := range forwards {
-			if forwards[i].RelayNodeID > 0 {
-				nodeIDSet[forwards[i].RelayNodeID] = struct{}{}
-			}
-		}
 	}
+	hasConfiguredForward := make(map[int]bool, len(activeInboundIDs))
 	forwardsByInbound := make(map[int][]model.Forward, len(activeInboundIDs))
 	for _, fwd := range forwards {
-		if fwd.TargetInboundID != nil && *fwd.TargetInboundID > 0 {
-			forwardsByInbound[*fwd.TargetInboundID] = append(forwardsByInbound[*fwd.TargetInboundID], fwd)
+		if fwd.TargetInboundID == nil || *fwd.TargetInboundID <= 0 {
+			continue
 		}
+		hasConfiguredForward[*fwd.TargetInboundID] = true
+		if !fwd.Enable || fwd.AutoDisabled {
+			continue
+		}
+		if fwd.RelayNodeID > 0 {
+			nodeIDSet[fwd.RelayNodeID] = struct{}{}
+		}
+		forwardsByInbound[*fwd.TargetInboundID] = append(forwardsByInbound[*fwd.TargetInboundID], fwd)
 	}
 	nodesByID := make(map[int]*model.Node, len(nodeIDSet))
 	if len(nodeIDSet) > 0 {
@@ -249,17 +253,20 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			client.Flow = override
 		}
 
-		remark := strings.TrimSpace(ib.Remark)
-		if remark == "" {
-			if node != nil && strings.TrimSpace(node.Name) != "" {
-				remark = strings.TrimSpace(node.Name) + "-" + ib.Tag
-			} else {
-				remark = ib.Tag
+		if !hasConfiguredForward[ib.Id] {
+			remark := strings.TrimSpace(ib.Remark)
+			if remark == "" {
+				if node != nil && strings.TrimSpace(node.Name) != "" {
+					remark = strings.TrimSpace(node.Name) + "-" + ib.Tag
+				} else {
+					remark = ib.Tag
+				}
 			}
-		}
 
-		for _, link := range buildSubLinksForInbound(ib, client, remark, hostOverride, fallbackHost) {
-			appendURI(link)
+			for _, link := range buildSubLinksForInbound(ib, client, remark, hostOverride, fallbackHost) {
+				appendURI(link)
+			}
+			continue
 		}
 
 		for _, fwd := range forwardsByInbound[ib.Id] {

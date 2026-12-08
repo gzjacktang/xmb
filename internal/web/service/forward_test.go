@@ -316,21 +316,24 @@ func TestForwardTrafficQuotaProbesSubscriptionAndBulk(t *testing.T) {
 		t.Fatalf("create aliceFwd: %v", err)
 	}
 
-	t.Run("subscription expands shared and user-scoped relay links", func(t *testing.T) {
+	t.Run("subscription expands shared and user-scoped relay links and omits direct landing", func(t *testing.T) {
 		aliceSub, err := subSvc.Resolve("subalice00000001", "panel.example.com:2053")
 		if err != nil {
 			t.Fatalf("Resolve alice: %v", err)
 		}
 		rawAlice, _ := base64.StdEncoding.DecodeString(aliceSub.Body)
 		aliceLines := strings.Split(strings.TrimSpace(string(rawAlice)), "\n")
-		if len(aliceLines) != 3 {
-			t.Fatalf("expected 3 URIs for alice (1 direct + 2 forwards), got %d:\n%s", len(aliceLines), string(rawAlice))
+		if len(aliceLines) != 2 {
+			t.Fatalf("expected 2 URIs for alice (2 forwards, direct landing omitted), got %d:\n%s", len(aliceLines), string(rawAlice))
 		}
-		if !strings.Contains(aliceLines[1], "@rfc.example.com:30100?") || !strings.Contains(aliceLines[1], "pbk=realityPubKeyXYZ") || !strings.HasSuffix(aliceLines[1], "#RFC%20%E2%86%92%20JP-20") {
-			t.Fatalf("unexpected alice shared relay URI: %s", aliceLines[1])
+		if strings.Contains(string(rawAlice), "@jp20.example.com:443") {
+			t.Fatalf("expected direct landing link omitted when relay forward is configured:\n%s", string(rawAlice))
 		}
-		if !strings.Contains(aliceLines[2], "@rfc.example.com:30101?") {
-			t.Fatalf("unexpected alice dedicated relay URI: %s", aliceLines[2])
+		if !strings.Contains(aliceLines[0], "@rfc.example.com:30100?") || !strings.Contains(aliceLines[0], "pbk=realityPubKeyXYZ") || !strings.HasSuffix(aliceLines[0], "#RFC%20%E2%86%92%20JP-20") {
+			t.Fatalf("unexpected alice shared relay URI: %s", aliceLines[0])
+		}
+		if !strings.Contains(aliceLines[1], "@rfc.example.com:30101?") {
+			t.Fatalf("unexpected alice dedicated relay URI: %s", aliceLines[1])
 		}
 
 		bobSub, err := subSvc.Resolve("subbob0000000002", "panel.example.com:2053")
@@ -339,8 +342,8 @@ func TestForwardTrafficQuotaProbesSubscriptionAndBulk(t *testing.T) {
 		}
 		rawBob, _ := base64.StdEncoding.DecodeString(bobSub.Body)
 		bobLines := strings.Split(strings.TrimSpace(string(rawBob)), "\n")
-		if len(bobLines) != 2 {
-			t.Fatalf("expected 2 URIs for bob (1 direct + 1 shared forward), got %d:\n%s", len(bobLines), string(rawBob))
+		if len(bobLines) != 1 || !strings.Contains(bobLines[0], "@rfc.example.com:30100?") {
+			t.Fatalf("expected 1 URI for bob (shared forward only, direct landing omitted), got %d:\n%s", len(bobLines), string(rawBob))
 		}
 
 		shareLinks, lErr := fwdSvc.GetShareLinks(aliceFwd.Id, "panel.example.com:2053")
@@ -389,10 +392,9 @@ func TestForwardTrafficQuotaProbesSubscriptionAndBulk(t *testing.T) {
 		}
 
 		bobSubAfterDisable, _ := subSvc.Resolve("subbob0000000002", "panel.example.com:2053")
-		rawBobAfter, _ := base64.StdEncoding.DecodeString(bobSubAfterDisable.Body)
-		bobLinesAfter := strings.Split(strings.TrimSpace(string(rawBobAfter)), "\n")
-		if len(bobLinesAfter) != 1 {
-			t.Fatalf("expected auto-disabled forward omitted from bob subscription, got %d: %s", len(bobLinesAfter), string(rawBobAfter))
+		if bobSubAfterDisable.Body != "" {
+			rawBobAfter, _ := base64.StdEncoding.DecodeString(bobSubAfterDisable.Body)
+			t.Fatalf("expected auto-disabled forward omitted and direct landing still suppressed for bob, got: %s", string(rawBobAfter))
 		}
 
 		resetFwd, rErr := fwdSvc.ResetTraffic(context.Background(), sharedFwd.Id)

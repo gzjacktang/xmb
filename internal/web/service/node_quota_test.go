@@ -197,8 +197,8 @@ func TestNodeQuotaActionSuspendRestoreAndPeriodReset(t *testing.T) {
 		}
 		decoded, _ := base64.StdEncoding.DecodeString(subRes.Body)
 		bodyStr := string(decoded)
-		if !strings.Contains(bodyStr, "landing-jp.example.com:443") {
-			t.Fatalf("expected direct landing link present, got %q", bodyStr)
+		if strings.Contains(bodyStr, "landing-jp.example.com:443") {
+			t.Fatalf("expected direct landing link suppressed when relay forward is configured, got %q", bodyStr)
 		}
 		if strings.Contains(bodyStr, "relay-hk.example.com:31001") {
 			t.Fatalf("expected suspended relay link omitted, got %q", bodyStr)
@@ -300,8 +300,8 @@ func TestNodeQuotaActionSuspendRestoreAndPeriodReset(t *testing.T) {
 		}
 		decoded, _ := base64.StdEncoding.DecodeString(subRes.Body)
 		bodyStr := string(decoded)
-		if !strings.Contains(bodyStr, "landing-jp.example.com:443") || !strings.Contains(bodyStr, "relay-hk.example.com:31001") {
-			t.Fatalf("expected both direct and relay links restored, got %q", bodyStr)
+		if strings.Contains(bodyStr, "landing-jp.example.com:443") || !strings.Contains(bodyStr, "relay-hk.example.com:31001") {
+			t.Fatalf("expected relay link restored and direct landing link suppressed, got %q", bodyStr)
 		}
 	})
 

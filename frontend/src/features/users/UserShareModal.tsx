@@ -121,7 +121,7 @@ export function UserShareModal({
 
         <div className="space-y-2">
           <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-            直连节点分享链接 ({links.length})
+            节点分享链接 ({links.length})
           </div>
           {loadingLinks ? (
             <div className="py-4 text-center text-xs text-[color:var(--xmb-text-muted)]">
