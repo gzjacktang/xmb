@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -153,7 +156,64 @@ func computeNodeSafetyFirewallRules(node *model.Node) ([]nftfw.RuleEntry, int) {
 	return rules, panelPort
 }
 
-func computeNodeAutoFirewallRules(node *model.Node) ([]nftfw.RuleEntry, error) {
+func collectFirewallEntryPorts(entries []nftfw.RuleEntry) map[int]struct{} {
+	ports := make(map[int]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.PortFrom < 1 || entry.PortFrom > 65535 {
+			continue
+		}
+		to := entry.PortTo
+		if to < entry.PortFrom {
+			to = entry.PortFrom
+		}
+		if to > 65535 {
+			to = 65535
+		}
+		for p := entry.PortFrom; p <= to; p++ {
+			ports[p] = struct{}{}
+		}
+	}
+	return ports
+}
+
+func findConflictingFirewallPort(portFrom int, portTo int, portSet map[int]struct{}) (int, bool) {
+	if portFrom < 1 || len(portSet) == 0 {
+		return 0, false
+	}
+	if portTo < portFrom {
+		portTo = portFrom
+	}
+	var matched []int
+	for p := range portSet {
+		if p >= portFrom && p <= portTo {
+			matched = append(matched, p)
+		}
+	}
+	if len(matched) == 0 {
+		return 0, false
+	}
+	sort.Ints(matched)
+	return matched[0], true
+}
+
+func filterCustomFirewallRules(rows []model.FirewallRule, safetyPorts map[int]struct{}, autoPorts map[int]struct{}) []model.FirewallRule {
+	if len(rows) == 0 {
+		return []model.FirewallRule{}
+	}
+	filtered := make([]model.FirewallRule, 0, len(rows))
+	for _, r := range rows {
+		if _, hit := findConflictingFirewallPort(r.PortFrom, r.PortTo, safetyPorts); hit {
+			continue
+		}
+		if _, hit := findConflictingFirewallPort(r.PortFrom, r.PortTo, autoPorts); hit {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	return filtered
+}
+
+func computeNodeAutoFirewallRules(node *model.Node, safetyPorts map[int]struct{}) ([]nftfw.RuleEntry, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
 	q := db.Model(&model.Inbound{}).Where("enable = ?", true)
@@ -167,8 +227,12 @@ func computeNodeAutoFirewallRules(node *model.Node) ([]nftfw.RuleEntry, error) {
 	}
 
 	out := make([]nftfw.RuleEntry, 0, len(inbounds))
+	seenAuto := make(map[string]struct{}, len(inbounds))
 	for _, ib := range inbounds {
 		if ib.Port < 1 || ib.Port > 65535 {
+			continue
+		}
+		if _, protected := safetyPorts[ib.Port]; protected {
 			continue
 		}
 		listen := strings.TrimSpace(ib.Listen)
@@ -176,6 +240,11 @@ func computeNodeAutoFirewallRules(node *model.Node) ([]nftfw.RuleEntry, error) {
 			continue
 		}
 		proto := inferInboundFirewallProto(ib)
+		dedupKey := proto + ":" + strconv.Itoa(ib.Port)
+		if _, dup := seenAuto[dedupKey]; dup {
+			continue
+		}
+		seenAuto[dedupKey] = struct{}{}
 		label := strings.TrimSpace(ib.Remark)
 		if label == "" {
 			label = ib.Tag
@@ -202,13 +271,22 @@ func computeNodeAutoFirewallRules(node *model.Node) ([]nftfw.RuleEntry, error) {
 		if fwd.ListenPort < 1 || fwd.ListenPort > 65535 {
 			continue
 		}
+		if _, protected := safetyPorts[fwd.ListenPort]; protected {
+			continue
+		}
+		proto := inferForwardFirewallProto(fwd.Network)
+		dedupKey := proto + ":" + strconv.Itoa(fwd.ListenPort)
+		if _, dup := seenAuto[dedupKey]; dup {
+			continue
+		}
+		seenAuto[dedupKey] = struct{}{}
 		label := strings.TrimSpace(fwd.Remark)
 		if label == "" {
 			label = fwd.InboundTag() + " → " + fwd.TargetHost + ":" + strconv.Itoa(fwd.TargetPort)
 		}
 		out = append(out, nftfw.RuleEntry{
 			Action:   nftfw.ActionAccept,
-			Proto:    inferForwardFirewallProto(fwd.Network),
+			Proto:    proto,
 			PortFrom: fwd.ListenPort,
 			PortTo:   fwd.ListenPort,
 			Remark:   "转发联动 · " + label,
@@ -270,14 +348,17 @@ func inferInboundFirewallProto(ib *model.Inbound) string {
 	return nftfw.ProtoTCP
 }
 
-func (s *NodeService) BuildNodeDesiredFirewall(node *model.Node, customRows []model.FirewallRule) (string, string, []nftfw.RuleEntry, []nftfw.RuleEntry, error) {
+func (s *NodeService) BuildNodeDesiredFirewall(node *model.Node, customRows []model.FirewallRule) (string, string, []nftfw.RuleEntry, []nftfw.RuleEntry, []model.FirewallRule, error) {
 	safetyRules, panelPort := computeNodeSafetyFirewallRules(node)
-	autoRules, err := computeNodeAutoFirewallRules(node)
+	safetyPorts := collectFirewallEntryPorts(safetyRules)
+	autoRules, err := computeNodeAutoFirewallRules(node, safetyPorts)
 	if err != nil {
-		return "", "", nil, nil, err
+		return "", "", nil, nil, nil, err
 	}
-	enabledCustom := make([]nftfw.RuleEntry, 0, len(customRows))
-	for _, r := range customRows {
+	autoPorts := collectFirewallEntryPorts(autoRules)
+	visibleCustom := filterCustomFirewallRules(customRows, safetyPorts, autoPorts)
+	enabledCustom := make([]nftfw.RuleEntry, 0, len(visibleCustom))
+	for _, r := range visibleCustom {
 		if !r.Enable {
 			continue
 		}
@@ -305,9 +386,9 @@ func (s *NodeService) BuildNodeDesiredFirewall(node *model.Node, customRows []mo
 		CustomRules:   enabledCustom,
 	})
 	if err != nil {
-		return "", "", nil, nil, err
+		return "", "", nil, nil, nil, err
 	}
-	return ruleset, hash, safetyRules, autoRules, nil
+	return ruleset, hash, safetyRules, autoRules, visibleCustom, nil
 }
 
 func (s *NodeService) GetNodeFirewallView(ctx context.Context, nodeID int) (*NodeFirewallView, error) {
@@ -319,7 +400,7 @@ func (s *NodeService) GetNodeFirewallView(ctx context.Context, nodeID int) (*Nod
 	if err != nil {
 		return nil, err
 	}
-	desiredRuleset, desiredHash, safetyRules, autoRules, err := s.BuildNodeDesiredFirewall(node, customRows)
+	desiredRuleset, desiredHash, safetyRules, autoRules, visibleCustom, err := s.BuildNodeDesiredFirewall(node, customRows)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +414,7 @@ func (s *NodeService) GetNodeFirewallView(ctx context.Context, nodeID int) (*Nod
 		FwCustomEnabled: node.FwCustomEnabled,
 		SafetyRules:     safetyRules,
 		AutoRules:       autoRules,
-		CustomRules:     customRows,
+		CustomRules:     visibleCustom,
 		DesiredRuleset:  desiredRuleset,
 		DesiredHash:     desiredHash,
 		Backend:         node.FirewallBackend,
@@ -376,10 +457,11 @@ func (s *NodeService) GetNodeFirewallView(ctx context.Context, nodeID int) (*Nod
 					Update("fw_ssh_port", live.DetectedSSHPort).Error
 			}
 			node.FwSshPort = live.DetectedSSHPort
-			if rebuiltRuleset, rebuiltHash, rebuiltSafety, rebuiltAuto, rErr := s.BuildNodeDesiredFirewall(node, customRows); rErr == nil {
+			if rebuiltRuleset, rebuiltHash, rebuiltSafety, rebuiltAuto, rebuiltCustom, rErr := s.BuildNodeDesiredFirewall(node, customRows); rErr == nil {
 				view.FwSshPort = live.DetectedSSHPort
 				view.SafetyRules = rebuiltSafety
 				view.AutoRules = rebuiltAuto
+				view.CustomRules = rebuiltCustom
 				view.DesiredRuleset = rebuiltRuleset
 				view.DesiredHash = rebuiltHash
 			}
@@ -428,8 +510,26 @@ func (s *NodeService) UpdateNodeFirewallSettings(nodeID int, in NodeFirewallSett
 	return s.GetById(node.Id)
 }
 
+func (s *NodeService) validateCustomRulePortExclusion(node *model.Node, portFrom int, portTo int) error {
+	safetyRules, _ := computeNodeSafetyFirewallRules(node)
+	safetyPorts := collectFirewallEntryPorts(safetyRules)
+	if port, hit := findConflictingFirewallPort(portFrom, portTo, safetyPorts); hit {
+		return common.NewError(fmt.Sprintf("端口 %d 已在「保护组」中管理，自定义组禁止添加或操作", port))
+	}
+	autoRules, err := computeNodeAutoFirewallRules(node, safetyPorts)
+	if err != nil {
+		return err
+	}
+	autoPorts := collectFirewallEntryPorts(autoRules)
+	if port, hit := findConflictingFirewallPort(portFrom, portTo, autoPorts); hit {
+		return common.NewError(fmt.Sprintf("端口 %d 已在「自动关联组」中管理，自定义组禁止添加或操作", port))
+	}
+	return nil
+}
+
 func (s *NodeService) AddFirewallRule(nodeID int, in FirewallRuleInput) (*model.FirewallRule, error) {
-	if _, err := s.GetById(nodeID); err != nil {
+	node, err := s.GetById(nodeID)
+	if err != nil {
 		return nil, err
 	}
 	norm, err := nftfw.NormalizeRuleEntry(nftfw.RuleEntry{
@@ -442,6 +542,9 @@ func (s *NodeService) AddFirewallRule(nodeID int, in FirewallRuleInput) (*model.
 	})
 	if err != nil {
 		return nil, common.NewError(err.Error())
+	}
+	if err := s.validateCustomRulePortExclusion(node, norm.PortFrom, norm.PortTo); err != nil {
+		return nil, err
 	}
 	enable := true
 	if in.Enable != nil {
@@ -473,9 +576,16 @@ func (s *NodeService) AddFirewallRule(nodeID int, in FirewallRuleInput) (*model.
 }
 
 func (s *NodeService) UpdateFirewallRule(nodeID int, ruleID int, in FirewallRuleInput) (*model.FirewallRule, error) {
+	node, err := s.GetById(nodeID)
+	if err != nil {
+		return nil, err
+	}
 	db := database.GetDB()
 	var existing model.FirewallRule
 	if err := db.Where("id = ? AND node_id = ?", ruleID, nodeID).First(&existing).Error; err != nil {
+		return nil, err
+	}
+	if err := s.validateCustomRulePortExclusion(node, existing.PortFrom, existing.PortTo); err != nil {
 		return nil, err
 	}
 	norm, err := nftfw.NormalizeRuleEntry(nftfw.RuleEntry{
@@ -488,6 +598,9 @@ func (s *NodeService) UpdateFirewallRule(nodeID int, ruleID int, in FirewallRule
 	})
 	if err != nil {
 		return nil, common.NewError(err.Error())
+	}
+	if err := s.validateCustomRulePortExclusion(node, norm.PortFrom, norm.PortTo); err != nil {
+		return nil, err
 	}
 	enable := existing.Enable
 	if in.Enable != nil {
@@ -507,7 +620,22 @@ func (s *NodeService) UpdateFirewallRule(nodeID int, ruleID int, in FirewallRule
 }
 
 func (s *NodeService) DeleteFirewallRule(nodeID int, ruleID int) error {
-	return database.GetDB().Where("id = ? AND node_id = ?", ruleID, nodeID).Delete(&model.FirewallRule{}).Error
+	node, err := s.GetById(nodeID)
+	if err != nil {
+		return err
+	}
+	db := database.GetDB()
+	var existing model.FirewallRule
+	if err := db.Where("id = ? AND node_id = ?", ruleID, nodeID).First(&existing).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	if err := s.validateCustomRulePortExclusion(node, existing.PortFrom, existing.PortTo); err != nil {
+		return err
+	}
+	return db.Where("id = ? AND node_id = ?", ruleID, nodeID).Delete(&model.FirewallRule{}).Error
 }
 
 func (s *NodeService) ReorderFirewallRules(nodeID int, orderedIDs []int) error {
@@ -535,7 +663,7 @@ func (s *NodeService) ApplyNodeFirewall(ctx context.Context, nodeID int, rollbac
 	if err != nil {
 		return nil, err
 	}
-	ruleset, hash, _, _, err := s.BuildNodeDesiredFirewall(node, customRows)
+	ruleset, hash, _, _, _, err := s.BuildNodeDesiredFirewall(node, customRows)
 	if err != nil {
 		return nil, err
 	}
@@ -608,6 +736,22 @@ func (s *NodeService) TakeoverNodeUFW(ctx context.Context, nodeID int, rollbackS
 		}
 	}
 
+	db := database.GetDB()
+	if live.DetectedSSHPort >= 1 && live.DetectedSSHPort <= 65535 && !node.FwSshPortCustom && node.FwSshPort != live.DetectedSSHPort {
+		_ = db.Model(&model.Node{}).
+			Where("id = ? AND COALESCE(fw_ssh_port_custom, ?) = ?", node.Id, false, false).
+			Update("fw_ssh_port", live.DetectedSSHPort).Error
+		node.FwSshPort = live.DetectedSSHPort
+	}
+
+	safetyRules, _ := computeNodeSafetyFirewallRules(node)
+	safetyPorts := collectFirewallEntryPorts(safetyRules)
+	autoRules, err := computeNodeAutoFirewallRules(node, safetyPorts)
+	if err != nil {
+		return nil, err
+	}
+	autoPorts := collectFirewallEntryPorts(autoRules)
+
 	existing, err := s.ListNodeFirewallRules(nodeID)
 	if err != nil {
 		return nil, err
@@ -622,16 +766,7 @@ func (s *NodeService) TakeoverNodeUFW(ctx context.Context, nodeID int, rollbackS
 		}
 	}
 
-	sshPort := node.FwSshPort
-	if sshPort < 1 || sshPort > 65535 {
-		sshPort = 22
-	}
-
-	db := database.GetDB()
 	for _, ur := range live.UfwRules {
-		if ur.Action == nftfw.ActionAccept && ur.Proto == nftfw.ProtoTCP && ur.PortFrom == sshPort && ur.PortTo == sshPort && ur.Source == "" {
-			continue
-		}
 		norm, normErr := nftfw.NormalizeRuleEntry(nftfw.RuleEntry{
 			Action:   ur.Action,
 			Proto:    ur.Proto,
@@ -641,6 +776,12 @@ func (s *NodeService) TakeoverNodeUFW(ctx context.Context, nodeID int, rollbackS
 			Remark:   ur.Remark,
 		})
 		if normErr != nil {
+			continue
+		}
+		if _, hit := findConflictingFirewallPort(norm.PortFrom, norm.PortTo, safetyPorts); hit {
+			continue
+		}
+		if _, hit := findConflictingFirewallPort(norm.PortFrom, norm.PortTo, autoPorts); hit {
 			continue
 		}
 		key := formatRuleDedupKey(norm.Action, norm.Proto, norm.PortFrom, norm.PortTo, norm.Source)

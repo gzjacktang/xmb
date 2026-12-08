@@ -70,6 +70,39 @@ function renderRuleSummary(entry: RuleEntry): string {
   return `${protoLabel} · 端口 ${formatPortSpan(entry.portFrom, entry.portTo)} · ${srcLabel}`;
 }
 
+function collectRuleEntryPorts(entries: RuleEntry[]): number[] {
+  const set = new Set<number>();
+  for (const entry of entries) {
+    if (!entry.portFrom || entry.portFrom < 1 || entry.portFrom > 65535) continue;
+    const to = Math.min(65535, Math.max(entry.portFrom, entry.portTo || entry.portFrom));
+    for (let p = entry.portFrom; p <= to; p += 1) {
+      set.add(p);
+    }
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+function findReservedPortConflict(
+  portFrom: number,
+  portTo: number,
+  safetyPorts: number[],
+  autoPorts: number[],
+): { port: number; groupName: string } | null {
+  if (portFrom < 1) return null;
+  const end = Math.max(portFrom, portTo);
+  for (const p of safetyPorts) {
+    if (p >= portFrom && p <= end) {
+      return { port: p, groupName: '保护组' };
+    }
+  }
+  for (const p of autoPorts) {
+    if (p >= portFrom && p <= end) {
+      return { port: p, groupName: '自动关联组' };
+    }
+  }
+  return null;
+}
+
 export interface NodeFirewallTabProps {
   node: Node;
   onUpdated: () => void;
@@ -150,16 +183,39 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
     const ok = await updateSettings({ fwSshPort: portNum });
     if (ok) {
       setSshPortInput(String(portNum));
-      getMessage().success(`已将 SSH 保底端口设为 ${portNum}`);
+      getMessage().success(`已将保护组 SSH 端口设为 ${portNum}`);
     }
   };
 
+  const safetyPorts = useMemo(
+    () => collectRuleEntryPorts(view?.safetyRules ?? []),
+    [view?.safetyRules],
+  );
+  const autoPorts = useMemo(
+    () => collectRuleEntryPorts(view?.autoRules ?? []),
+    [view?.autoRules],
+  );
+
+  const modalPortConflict = useMemo(() => {
+    const pFrom = Math.trunc(Number(rulePortFrom) || 0);
+    const pTo = rulePortTo.trim() ? Math.trunc(Number(rulePortTo) || 0) : pFrom;
+    if (pFrom < 1 || pFrom > 65535 || pTo < pFrom || pTo > 65535) return null;
+    return findReservedPortConflict(pFrom, pTo, safetyPorts, autoPorts);
+  }, [rulePortFrom, rulePortTo, safetyPorts, autoPorts]);
+
   const openAddRule = () => {
+    let defaultPort = 8080;
+    while (
+      defaultPort < 65535 &&
+      findReservedPortConflict(defaultPort, defaultPort, safetyPorts, autoPorts)
+    ) {
+      defaultPort += 1;
+    }
     setEditingRule(null);
     setRuleAction('accept');
     setRuleProto('tcp');
-    setRulePortFrom('8080');
-    setRulePortTo('8080');
+    setRulePortFrom(String(defaultPort));
+    setRulePortTo(String(defaultPort));
     setRuleSource('');
     setRuleRemark('');
     setRuleModalOpen(true);
@@ -183,6 +239,13 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
     const pTo = rulePortTo.trim() ? Math.trunc(Number(rulePortTo) || 0) : pFrom;
     if (pFrom < 0 || pFrom > 65535 || pTo < pFrom || pTo > 65535) {
       getMessage().error('请填写合法的端口范围（1–65535）');
+      return;
+    }
+    const conflict = findReservedPortConflict(pFrom, pTo, safetyPorts, autoPorts);
+    if (conflict) {
+      getMessage().error(
+        `端口 ${conflict.port} 已在「${conflict.groupName}」中管理，自定义组禁止添加或操作`,
+      );
       return;
     }
     setSavingRule(true);
@@ -348,7 +411,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                 </h3>
               </div>
               <p className="text-xs text-[color:var(--xmb-text-muted)]">
-                启用 XMB 的 nftables 防火墙前必须先完成接管：系统将把现有 UFW 规则自动导入为下方自定义规则、备份并停用 UFW，再原子应用 inet xmb 规则集（同样受 60 秒防锁死回滚保护）。
+                启用 XMB 的 nftables 防火墙前必须先完成接管：系统将把现有 UFW 规则自动过滤掉保护组与自动关联组端口后导入至自定义组、备份并停用 UFW，再原子应用 inet xmb 规则集（同样受 60 秒防锁死回滚保护）。
               </p>
             </div>
 
@@ -456,7 +519,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-sm font-semibold text-[color:var(--xmb-text)]">
-                1. 保底保护组（SSH）
+                1. 保护组 ({view.safetyRules.length})
               </h4>
               <p className="text-xs text-[color:var(--xmb-text-muted)]">
                 确保管理终端与面板自身不被拦截
@@ -464,7 +527,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
             </div>
             <Switch
               checked={view.fwSshEnabled}
-              aria-label="启用 SSH 保底规则组"
+              aria-label="启用保护组"
               onCheckedChange={(checked) => {
                 void updateSettings({ fwSshEnabled: checked });
               }}
@@ -473,7 +536,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
 
           {!view.fwSshEnabled ? (
             <InnerTile className="border border-[color:var(--xmb-danger)]/45 text-xs text-[color:var(--xmb-danger)]">
-              注意：已关闭 SSH 保底规则组！若下方未手动放行 SSH 端口，应用后终端将断开并在倒计时结束后自动回滚恢复。
+              注意：已关闭保护组！应用后管理端口将不再放行，终端断开后将在倒计时结束时自动回滚恢复。
             </InnerTile>
           ) : null}
 
@@ -544,15 +607,15 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-sm font-semibold text-[color:var(--xmb-text)]">
-                2. 自动联动组 ({view.autoRules.length})
+                2. 自动关联组 ({view.autoRules.length})
               </h4>
               <p className="text-xs text-[color:var(--xmb-text-muted)]">
-                按当前节点启用的入站与转发实时生成，不入库
+                按当前节点启用的入站与转发实时生成，自动排除保护组端口
               </p>
             </div>
             <Switch
               checked={view.fwAutoEnabled}
-              aria-label="启用入站自动放行组"
+              aria-label="启用自动关联组"
               onCheckedChange={(checked) => {
                 void updateSettings({ fwAutoEnabled: checked });
               }}
@@ -589,16 +652,16 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-sm font-semibold text-[color:var(--xmb-text)]">
-                3. 自定义规则组 ({view.customRules.length})
+                3. 自定义组 ({view.customRules.length})
               </h4>
               <p className="text-xs text-[color:var(--xmb-text-muted)]">
-                按需放行或丢弃特定端口与来源 CIDR
+                按需放行或丢弃特定端口与来源 CIDR（与前两组端口互斥）
               </p>
             </div>
             <div className="flex items-center gap-2">
               <Switch
                 checked={view.fwCustomEnabled}
-                aria-label="启用自定义规则组"
+                aria-label="启用自定义组"
                 onCheckedChange={(checked) => {
                   void updateSettings({ fwCustomEnabled: checked });
                 }}
@@ -616,11 +679,19 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
             </InnerTile>
           ) : (
             <div className="max-h-[300px] space-y-2 overflow-auto">
-              {view.customRules.map((cr, idx) => (
+              {view.customRules.map((cr, idx) => {
+                const lockedConflict = findReservedPortConflict(
+                  cr.portFrom,
+                  cr.portTo || cr.portFrom,
+                  safetyPorts,
+                  autoPorts,
+                );
+                const isLocked = Boolean(lockedConflict);
+                return (
                 <InnerTile
                   key={cr.id}
                   className={`space-y-1.5 p-2.5 text-xs ${
-                    view.fwCustomEnabled && cr.enable ? '' : 'opacity-50'
+                    view.fwCustomEnabled && cr.enable && !isLocked ? '' : 'opacity-50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -634,6 +705,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                     </div>
                     <Switch
                       checked={cr.enable}
+                      disabled={isLocked}
                       aria-label={`启用自定义规则 ${cr.id}`}
                       onCheckedChange={(checked) => {
                         void handleToggleRuleEnable(cr, checked);
@@ -650,7 +722,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6"
-                        disabled={idx === 0}
+                        disabled={isLocked || idx === 0}
                         aria-label={`上移防火墙规则 ${idx + 1}`}
                         onClick={() => {
                           void handleMoveRule(idx, -1);
@@ -662,7 +734,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6"
-                        disabled={idx === view.customRules.length - 1}
+                        disabled={isLocked || idx === view.customRules.length - 1}
                         aria-label={`下移防火墙规则 ${idx + 1}`}
                         onClick={() => {
                           void handleMoveRule(idx, 1);
@@ -674,6 +746,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6"
+                        disabled={isLocked}
                         aria-label={`编辑防火墙规则 ${cr.id}`}
                         onClick={() => openEditRule(cr)}
                       >
@@ -683,6 +756,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                         variant="ghost"
                         size="icon"
                         className="h-6 w-6"
+                        disabled={isLocked}
                         aria-label={`删除防火墙规则 ${cr.id}`}
                         onClick={() => {
                           void handleDeleteRule(cr.id);
@@ -693,7 +767,8 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
                     </div>
                   </div>
                 </InnerTile>
-              ))}
+                );
+              })}
             </div>
           )}
         </GlassCard>
@@ -749,7 +824,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
             <Button variant="secondary" onClick={() => setRuleModalOpen(false)}>
               取消
             </Button>
-            <Button disabled={savingRule} onClick={handleSaveRule}>
+            <Button disabled={savingRule || Boolean(modalPortConflict)} onClick={handleSaveRule}>
               {savingRule ? '保存中…' : '保存规则'}
             </Button>
           </>
@@ -813,6 +888,12 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
               />
             </label>
           </div>
+
+          {modalPortConflict ? (
+            <InnerTile className="border border-[color:var(--xmb-danger)]/45 text-xs text-[color:var(--xmb-danger)]">
+              端口 {modalPortConflict.port} 已在「{modalPortConflict.groupName}」中管理，自定义组禁止再次添加或操作。
+            </InnerTile>
+          ) : null}
 
           <label className="block space-y-1">
             <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">

@@ -265,3 +265,105 @@ func TestAgentSSHPortAutoDetectRespectsCustomOverride(t *testing.T) {
 		t.Fatalf("expected manual FwSshPort=33022 preserved over heartbeat, got port=%d custom=%v", afterHB.FwSshPort, afterHB.FwSshPortCustom)
 	}
 }
+
+func TestFirewallThreeGroupPortMutualExclusionAndUFWFiltering(t *testing.T) {
+	setupNodeFirewallTestDB(t)
+	db := database.GetDB()
+	nodeSvc := &NodeService{}
+
+	prov, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:    "zouter",
+		Address: "zouter.example.com",
+		Role:    "both",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("CreateAgentNode: %v", err)
+	}
+	nodeID := prov.Node.Id
+
+	sshPort := 20223
+	en := true
+	if _, err := nodeSvc.UpdateNodeFirewallSettings(nodeID, NodeFirewallSettingsInput{
+		FwEnabled: &en,
+		FwSshPort: &sshPort,
+	}); err != nil {
+		t.Fatalf("UpdateNodeFirewallSettings: %v", err)
+	}
+
+	ibOnAuto := model.Inbound{
+		NodeID:   &nodeID,
+		Tag:      "n-vless-30001",
+		Port:     30001,
+		Protocol: model.VLESS,
+		Enable:   true,
+	}
+	ibCollidingSSH := model.Inbound{
+		NodeID:   &nodeID,
+		Tag:      "n-dup-ssh",
+		Port:     20223,
+		Protocol: model.VLESS,
+		Enable:   true,
+	}
+	if err := db.Create(&ibOnAuto).Error; err != nil {
+		t.Fatalf("create auto inbound: %v", err)
+	}
+	if err := db.Create(&ibCollidingSSH).Error; err != nil {
+		t.Fatalf("create colliding inbound: %v", err)
+	}
+
+	if _, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "accept",
+		Proto:    "tcp",
+		PortFrom: 20223,
+		PortTo:   20223,
+	}); err == nil || !strings.Contains(err.Error(), "保护组") {
+		t.Fatalf("expected custom rule on safety port 20223 rejected, got %v", err)
+	}
+
+	if _, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "accept",
+		Proto:    "tcp",
+		PortFrom: 30000,
+		PortTo:   30005,
+	}); err == nil || !strings.Contains(err.Error(), "自动关联组") {
+		t.Fatalf("expected custom rule overlapping auto port 30001 rejected, got %v", err)
+	}
+
+	legacyDup := model.FirewallRule{
+		NodeID:    nodeID,
+		Action:    "accept",
+		Proto:     "tcp",
+		PortFrom:  20223,
+		PortTo:    20223,
+		Enable:    true,
+		SortOrder: 1,
+	}
+	if err := db.Create(&legacyDup).Error; err != nil {
+		t.Fatalf("seed legacy dup rule: %v", err)
+	}
+
+	if _, err := nodeSvc.UpdateFirewallRule(nodeID, legacyDup.Id, FirewallRuleInput{
+		Action:   "drop",
+		Proto:    "tcp",
+		PortFrom: 8080,
+		PortTo:   8080,
+	}); err == nil || !strings.Contains(err.Error(), "保护组") {
+		t.Fatalf("expected updating legacy safety-port custom rule rejected, got %v", err)
+	}
+
+	view, err := nodeSvc.GetNodeFirewallView(context.Background(), nodeID)
+	if err != nil {
+		t.Fatalf("GetNodeFirewallView: %v", err)
+	}
+	for _, ar := range view.AutoRules {
+		if ar.PortFrom == 20223 {
+			t.Fatalf("expected safety port 20223 excluded from autoRules, got %+v", view.AutoRules)
+		}
+	}
+	if len(view.CustomRules) != 0 {
+		t.Fatalf("expected conflicting legacy custom rule filtered out of view.CustomRules, got %+v", view.CustomRules)
+	}
+	if strings.Count(view.DesiredRuleset, "20223") != 1 {
+		t.Fatalf("expected port 20223 emitted once by safety group only:\n%s", view.DesiredRuleset)
+	}
+}

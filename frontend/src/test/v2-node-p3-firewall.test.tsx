@@ -3,9 +3,11 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from './test-utils';
 import { queryClient } from '@/queryClient';
 import { EXAMPLES } from '@/generated/examples';
-import type { Node, NodeFirewallView } from '@/generated/zod';
+import type { Forward, ForwardShareLink, Node, NodeFirewallView } from '@/generated/zod';
 import { HttpUtil } from '@/utils';
 import { NodeFirewallTab } from '@/features/nodes/NodeFirewallTab';
+import { loadClientShareLinks } from '@/lib/clients/share-links';
+import type { ClientRecord } from '@/schemas/client';
 
 const mockNode: Node = {
   ...(EXAMPLES.Node as Node),
@@ -89,10 +91,24 @@ describe('XMB v2 P3 node firewall tab & countdown banner', () => {
       expect(screen.getByText(/防火墙新规则验证中/)).toBeTruthy();
     });
 
+    expect(screen.getByText('1. 保护组 (1)')).toBeTruthy();
+    expect(screen.getByText('2. 自动关联组 (1)')).toBeTruthy();
+    expect(screen.getByText('3. 自定义组 (1)')).toBeTruthy();
     expect(screen.getByText('SSH 远程登录保底')).toBeTruthy();
     expect(screen.getByText('入站联动 · VLESS-443')).toBeTruthy();
     expect(screen.getByText('反代回源')).toBeTruthy();
     expect(screen.getByText(/\+ .*ip saddr 203\.0\.113\.0\/24 tcp dport 8080 accept/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '新增' }));
+    const startInput = screen.getByLabelText(/起始端口/) as HTMLInputElement;
+    fireEvent.change(startInput, { target: { value: '22' } });
+    expect(screen.getByText(/端口 22 已在「保护组」中管理/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: '保存规则' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(startInput, { target: { value: '443' } });
+    expect(screen.getByText(/端口 443 已在「自动关联组」中管理/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: '保存规则' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
     fireEvent.click(screen.getByRole('button', { name: '确认保留当前规则' }));
 
@@ -163,5 +179,83 @@ describe('XMB v2 P3 node firewall tab & countdown banner', () => {
         { rollbackSecs: 60 },
       );
     });
+  });
+
+  it('omits direct landing share links when a relay forward is configured for that inbound', async () => {
+    const client: ClientRecord = {
+      id: 7,
+      email: 'alice@xmb',
+      subId: 'subalice01',
+      enable: true,
+      inboundIds: [101, 102],
+    } as ClientRecord;
+
+    vi.spyOn(HttpUtil, 'get').mockImplementation(async (url: string) => {
+      if (url === '/panel/api/forwards/list') {
+        const fwds: Forward[] = [
+          {
+            ...(EXAMPLES.Forward as Forward),
+            id: 55,
+            enable: true,
+            autoDisabled: false,
+            targetInboundId: 101,
+            clientId: undefined,
+          },
+        ];
+        return { success: true, msg: '', obj: fwds };
+      }
+      if (url === '/panel/api/forwards/links/55') {
+        const links: ForwardShareLink[] = [
+          {
+            clientId: 7,
+            clientEmail: 'alice@xmb',
+            remark: '主控 → zouter',
+            link: 'vless://11111111-2222-3333-4444-555555555555@relay.example.com:30100?security=none&type=tcp#%E4%B8%BB%E6%8E%A7%20%E2%86%92%20zouter',
+          },
+        ];
+        return { success: true, msg: '', obj: links };
+      }
+      if (url === '/panel/api/inbounds/get/101') {
+        throw new Error('direct inbound 101 must not be exported when relay forward is configured');
+      }
+      if (url === '/panel/api/inbounds/get/102') {
+        return {
+          success: true,
+          msg: '',
+          obj: {
+            id: 102,
+            port: 8443,
+            protocol: 'vless',
+            remark: 'US-Direct',
+            enable: true,
+            tag: 'us-vless',
+            listen: '',
+            settings: JSON.stringify({
+              clients: [
+                {
+                  id: '11111111-2222-3333-4444-555555555555',
+                  email: 'alice@xmb',
+                  enable: true,
+                },
+              ],
+              decryption: 'none',
+            }),
+            streamSettings: JSON.stringify({ network: 'tcp', security: 'none' }),
+            sniffing: JSON.stringify({ enabled: false, destOverride: [] }),
+          },
+        };
+      }
+      return { success: false, msg: 'not found', obj: null };
+    });
+
+    const links = await loadClientShareLinks(client, {
+      101: { id: 101, remark: 'zzz', protocol: 'vless', port: 443, tag: 'z-443', nodeAddress: 'zouter.example.com' },
+      102: { id: 102, remark: 'US-Direct', protocol: 'vless', port: 8443, tag: 'us-vless', nodeAddress: 'us.example.com' },
+    });
+
+    expect(links).toHaveLength(2);
+    expect(links[0]).toContain('@relay.example.com:30100');
+    expect(links[1]).toContain('@us.example.com:8443');
+    expect(links.some((u) => u.includes('zouter.example.com'))).toBe(false);
   });
 });
