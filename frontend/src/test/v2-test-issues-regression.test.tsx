@@ -10,6 +10,7 @@ import { getMessage } from '@/utils/messageBus';
 import { NodeInboundDrawer } from '@/features/nodes/NodeInboundDrawer';
 import { ForwardFormDrawer } from '@/features/forwards/ForwardFormDrawer';
 import { NodeFirewallTab } from '@/features/nodes/NodeFirewallTab';
+import { UserFormDrawer } from '@/features/users/UserFormDrawer';
 
 describe('TEST_ISSUES regression coverage', () => {
   beforeEach(() => {
@@ -117,6 +118,10 @@ describe('TEST_ISSUES regression coverage', () => {
       target: { value: '262144' },
     });
 
+    fireEvent.click(screen.getByRole('button', { name: '4. 嗅探与高级' }));
+    const sniffingSwitch = screen.getByRole('switch', { name: '启用流量嗅探' });
+    expect(sniffingSwitch.getAttribute('aria-checked')).toBe('false');
+
     fireEvent.click(screen.getByRole('button', { name: '创建入站' }));
 
     await waitFor(() => {
@@ -124,6 +129,7 @@ describe('TEST_ISSUES regression coverage', () => {
         '/panel/api/inbounds/add',
         expect.objectContaining({
           protocol: 'vless',
+          sniffing: JSON.stringify({ enabled: false }),
           streamSettings: expect.stringContaining('"limitFallbackDownload"'),
         }),
       );
@@ -285,5 +291,38 @@ describe('TEST_ISSUES regression coverage', () => {
       expect(errorSpy).toHaveBeenCalledWith('模拟保存失败');
     });
     expect(successSpy).not.toHaveBeenCalled();
+  });
+
+  it('allows creating a user without attaching any node inbounds in UserFormDrawer', async () => {
+    vi.spyOn(HttpUtil, 'get').mockResolvedValue({ success: true, msg: '', obj: [] });
+    const onSave = vi.fn().mockResolvedValue(true);
+
+    renderWithProviders(
+      <UserFormDrawer
+        open={true}
+        onOpenChange={() => {}}
+        mode="add"
+        client={null}
+        hydrated={null}
+        inbounds={[
+          { id: 10, remark: 'Node1-VLESS', protocol: 'vless', port: 443, tag: 'n1-443', nodeId: 1 },
+        ]}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(screen.getByText('挂载节点入站（已选 0/1）')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '创建用户' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isEdit: false,
+          inboundIds: [],
+        }),
+      );
+    });
   });
 });

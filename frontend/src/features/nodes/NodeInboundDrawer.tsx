@@ -248,7 +248,7 @@ export function NodeInboundDrawer({
   const [ssMethod, setSsMethod] = useState<string>('2022-blake3-aes-256-gcm');
   const [ssPassword, setSsPassword] = useState('');
 
-  const [sniffingEnabled, setSniffingEnabled] = useState(true);
+  const [sniffingEnabled, setSniffingEnabled] = useState(false);
   const [shareAddrStrategy, setShareAddrStrategy] = useState<'node' | 'listen' | 'custom'>('node');
   const [shareAddr, setShareAddr] = useState('');
 
@@ -474,7 +474,7 @@ export function NodeInboundDrawer({
             : RandomUtil.randomShadowsocksPassword(m),
         );
       }
-      setSniffingEnabled(form.sniffing?.enabled ?? true);
+      setSniffingEnabled(form.sniffing?.enabled ?? false);
 
       if (
         typeof editingRow.id === 'number' &&
@@ -521,7 +521,7 @@ export function NodeInboundDrawer({
       setTlsKeyFile('');
       setSsMethod('2022-blake3-aes-256-gcm');
       setSsPassword(RandomUtil.randomShadowsocksPassword('2022-blake3-aes-256-gcm'));
-      setSniffingEnabled(true);
+      setSniffingEnabled(false);
       setShareAddrStrategy('node');
       setShareAddr('');
       if (realityPreset) {
