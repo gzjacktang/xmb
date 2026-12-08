@@ -134,5 +134,10 @@ flowchart LR
 - ✅ 主控本机建成一条 `mode = local` 的节点记录，所有按节点的功能只写一套（见 [P0.md](./P0.md) 3.1）。
 - ✅ 一并删除：NordVPN 集成（WARP 保留）、`docs/` 上游文档站（`architecture.md` 移到 `design/`）、`deploy/` 云市场部署、前端 Storybook。
 
+### 已确认（2026-12-08 实机测试补充）
+- ✅ 保留节点「落地（`landing`）/ 中转（`relay`）/ 混合（`both`）」三态角色，仅修复表单在实时推送刷新时的状态跳回问题。
+- ✅ 节点（含主控本机与 `xmb-agent`）自动识别本机 SSH 监听端口作为防火墙 SSH 保底默认端口（用户未手动改过时自动同步）。
+- ✅ VPS 主控端全面去 `x-ui` / `3x-ui` 命名，统一改为 `xmb`：终端唤醒与 CLI 命令 `xmb`、systemd 服务 `xmb.service`、安装目录 `/usr/local/xmb`、数据目录 `/etc/xmb/xmb.db`、日志目录 `/var/log/xmb`、环境文件 `/etc/default/xmb`、发布包 `xmb-linux-amd64.tar.gz`，并在 `install.sh` / `update.sh` 中自动迁移旧 `/etc/x-ui` 数据并停用清理旧 `x-ui` 服务。
+
 ### 待确认
 - 暂无，可以按 P0 第 8 节开工。
