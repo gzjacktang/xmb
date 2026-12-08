@@ -15,13 +15,17 @@ function resolveDBPath() {
     const abs = path.isAbsolute(envFolder)
       ? envFolder
       : path.resolve(rootDir, '..', envFolder);
-    return path.join(abs, 'x-ui.db');
+    const xmbCandidate = path.join(abs, 'xmb.db');
+    if (fs.existsSync(xmbCandidate)) return xmbCandidate;
+    const legacyCandidate = path.join(abs, 'x-ui.db');
+    if (fs.existsSync(legacyCandidate)) return legacyCandidate;
+    return xmbCandidate;
   }
-  const repoSubDB = path.resolve(rootDir, '..', 'x-ui', 'x-ui.db');
+  const repoSubDB = path.resolve(rootDir, '..', 'xmb', 'xmb.db');
   if (fs.existsSync(repoSubDB)) return repoSubDB;
-  const repoDB = path.resolve(rootDir, '..', 'x-ui.db');
+  const repoDB = path.resolve(rootDir, '..', 'xmb.db');
   if (fs.existsSync(repoDB)) return repoDB;
-  return '/etc/x-ui/x-ui.db';
+  return '/etc/xmb/xmb.db';
 }
 
 const PANEL_API_PREFIXES = ['panel/api/', 'panel/csrf-token'];

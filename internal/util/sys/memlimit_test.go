@@ -8,7 +8,7 @@ import (
 )
 
 func TestCgroupMemoryLimitAt(t *testing.T) {
-	const service = "/system.slice/x-ui.service"
+	const service = "/system.slice/xmb.service"
 	for _, tc := range []struct {
 		name, self string
 		files      map[string]string

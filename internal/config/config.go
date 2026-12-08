@@ -152,7 +152,6 @@ func getBaseDir() string {
 	return exeDir
 }
 
-// GetDBFolderPath returns the path to the database folder based on environment variables or platform defaults.
 func GetDBFolderPath() string {
 	dbFolderPath := os.Getenv("XUI_DB_FOLDER")
 	if dbFolderPath != "" {
@@ -161,7 +160,7 @@ func GetDBFolderPath() string {
 	if runtime.GOOS == "windows" {
 		return getBaseDir()
 	}
-	return "/etc/x-ui"
+	return "/etc/xmb"
 }
 
 // GetDBPath returns the full path to the database file.
@@ -193,35 +192,29 @@ func GetDBDSN() string {
 	return strings.TrimSpace(os.Getenv("XUI_DB_DSN"))
 }
 
-// GetEnvFilePaths returns the candidate service environment file paths (the file
-// systemd loads via EnvironmentFile) across the supported distro families.
 func GetEnvFilePaths() []string {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
 	return []string{
-		"/etc/default/x-ui",
-		"/etc/conf.d/x-ui",
-		"/etc/sysconfig/x-ui",
+		"/etc/default/xmb",
+		"/etc/conf.d/xmb",
+		"/etc/sysconfig/xmb",
 	}
 }
 
-// GetLogFolder returns the path to the log folder based on environment variables or platform defaults.
 func GetLogFolder() string {
 	logFolderPath := os.Getenv("XUI_LOG_FOLDER")
 	if logFolderPath != "" {
 		return logFolderPath
 	}
-	// Under `go test` the Windows default below is CWD-relative ("./log"), which
-	// scatters a log/ directory through the source tree (one per tested package).
-	// Redirect test runs to a shared temp folder so the source tree stays clean.
 	if testing.Testing() {
-		return filepath.Join(os.TempDir(), "3x-ui-test-log")
+		return filepath.Join(os.TempDir(), "xmb-test-log")
 	}
 	if runtime.GOOS == "windows" {
 		return filepath.Join(".", "log")
 	}
-	return "/var/log/x-ui"
+	return "/var/log/xmb"
 }
 
 func copyFile(src, dst string) error {
@@ -252,17 +245,17 @@ func init() {
 	if os.Getenv("XUI_DB_FOLDER") != "" {
 		return
 	}
-	oldDBFolder := "/etc/x-ui"
+	oldDBFolder := "/etc/xmb"
 	oldDBPath := fmt.Sprintf("%s/%s.db", oldDBFolder, GetName())
 	newDBFolder := GetDBFolderPath()
 	newDBPath := fmt.Sprintf("%s/%s.db", newDBFolder, GetName())
 	_, err := os.Stat(newDBPath)
 	if err == nil {
-		return // new exists
+		return
 	}
 	_, err = os.Stat(oldDBPath)
 	if os.IsNotExist(err) {
-		return // old does not exist
+		return
 	}
-	_ = copyFile(oldDBPath, newDBPath) // ignore error
+	_ = copyFile(oldDBPath, newDBPath)
 }

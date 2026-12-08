@@ -16,6 +16,7 @@ tmp/
 # Ignore build and distribution directories
 backup/
 bin/
+xmb/
 x-ui/
 dist/
 !internal/web/dist/
@@ -33,6 +34,9 @@ Thumbs.db
 
 # Ignore Go build files
 *.exe
+xmb.db
+xmb.db-shm
+xmb.db-wal
 x-ui.db
 x-ui.db-shm
 x-ui.db-wal

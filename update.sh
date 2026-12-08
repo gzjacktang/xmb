@@ -6,7 +6,7 @@ blue='\033[0;34m'
 yellow='\033[0;33m'
 plain='\033[0m'
 
-xui_folder="${XUI_MAIN_FOLDER:=/usr/local/x-ui}"
+xui_folder="${XUI_MAIN_FOLDER:=/usr/local/xmb}"
 xui_service="${XUI_SERVICE:=/etc/systemd/system}"
 xui_repo="${XUI_REPO:=gzjacktang/xmb}"
 xui_github="https://github.com/${xui_repo}"
@@ -18,24 +18,26 @@ _fail() {
     exit 2
 }
 
-# The status stays outside the replaced program directory and identifies this run.
 xui_update_run_id="${XUI_UPDATE_RUN_ID:-0}"
 [[ "${xui_update_run_id}" =~ ^[0-9]+$ ]] || xui_update_run_id="0"
-xui_update_status_file="${XUI_UPDATE_STATUS_FILE:-/etc/x-ui/update-status.json}"
+xui_update_status_file="${XUI_UPDATE_STATUS_FILE:-/etc/xmb/update-status.json}"
 
 _write_update_status() {
-    local state="$1" exit_code="$2" status_dir tmp_file
-    status_dir="$(dirname "${xui_update_status_file}")"
+    local state="$1" exit_code="$2" status_dir tmp_file target_status="${xui_update_status_file}"
+    if [[ "$target_status" == "/etc/x-ui/update-status.json" && -d "/etc/xmb" && ! -d "/etc/x-ui" ]]; then
+        target_status="/etc/xmb/update-status.json"
+    fi
+    status_dir="$(dirname "${target_status}")"
     mkdir -p "${status_dir}" > /dev/null 2>&1
-    tmp_file="${xui_update_status_file}.tmp.$$"
+    tmp_file="${target_status}.tmp.$$"
     printf '{"runId":"%s","state":"%s","exitCode":%s,"finishedAt":%s}\n' \
         "${xui_update_run_id}" "${state}" "${exit_code}" "$(date +%s)" > "${tmp_file}" 2> /dev/null
-    mv -f "${tmp_file}" "${xui_update_status_file}" > /dev/null 2>&1
+    mv -f "${tmp_file}" "${target_status}" > /dev/null 2>&1
 }
 
 _report_update_exit() {
     local code=$?
-    if [[ "$xui_stage_dir" == "${xui_folder%/*}/.x-ui-update."* && -d "$xui_stage_dir" && ! -L "$xui_stage_dir" ]]; then
+    if [[ "$xui_stage_dir" == "${xui_folder%/*}/.xmb-update."* && -d "$xui_stage_dir" && ! -L "$xui_stage_dir" ]]; then
         rm -rf -- "${xui_stage_dir}"
     fi
     if [[ "${code}" -eq 0 ]]; then
@@ -74,8 +76,6 @@ esac
 command -v curl > /dev/null 2>&1 || _fail "curl is required."
 echo "The OS release is: $release (amd64)"
 
-# Download through the panel bridge while it is still running. Quoted argv
-# preserves proxy URLs and never treats them as command text.
 download_release() {
     local proxy_args=()
     [[ -z "${XUI_UPDATE_PROXY:-}" ]] || proxy_args=(--proxy "${XUI_UPDATE_PROXY}")
@@ -83,8 +83,6 @@ download_release() {
         --connect-timeout 15 --max-time 600 "$@"
 }
 
-# Resolve the newest stable tag from GitHub's /releases/latest redirect. The
-# rolling dev-latest pre-release is never reported as "latest" by GitHub.
 resolve_latest_stable_tag() {
     local effective tag
     effective=$(download_release -fsSLI -o /dev/null -w '%{url_effective}' "${xui_github}/releases/latest") || return 1
@@ -118,7 +116,7 @@ gen_random_string() {
 }
 
 xui_env_file_path() {
-    echo "/etc/default/x-ui"
+    echo "/etc/default/xmb"
 }
 
 load_xui_env() {
@@ -129,11 +127,14 @@ load_xui_env() {
         # shellcheck disable=SC1090
         source "$env_file"
         set +a
+    elif [[ -r "/etc/default/x-ui" ]]; then
+        set -a
+        # shellcheck disable=SC1091
+        source "/etc/default/x-ui"
+        set +a
     fi
 }
 
-# Report whether every runtime dependency install_base would install is already
-# present, so routine updates can skip refreshing package indexes.
 base_deps_present() {
     local cmd
     for cmd in curl tar socat openssl crontab; do
@@ -151,13 +152,12 @@ install_base() {
     apt-get update > /dev/null 2>&1 && apt-get install -y -q cron curl tar tzdata socat openssl > /dev/null 2>&1
 }
 
-# Delegate only to releases that can honor and persist the administrator's choice.
 setup_fail2ban() {
-    if [[ ! -x /usr/bin/x-ui ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' /usr/bin/x-ui; then
+    if [[ ! -x /usr/bin/xmb ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' /usr/bin/xmb; then
         echo -e "${yellow}This release does not support the persistent IP Limit setup policy. Skipping automatic setup.${plain}"
         return 0
     fi
-    if ! /usr/bin/x-ui setup-fail2ban update; then
+    if ! /usr/bin/xmb setup-fail2ban update; then
         echo -e "${yellow}Fail2ban setup did not finish. Use the IP Limit menu to check its configuration.${plain}"
     fi
     return 0
@@ -166,7 +166,7 @@ setup_fail2ban() {
 _install_xui_service_unit() {
     local source="$1"
     local source_is_url="$2"
-    local dest="${xui_service}/x-ui.service"
+    local dest="${xui_service}/xmb.service"
     local temp_file="${dest}.tmp.$$"
 
     rm -f "$temp_file"
@@ -191,10 +191,79 @@ _install_xui_service_unit() {
     return 0
 }
 
-# Run only while the service is stopped; no certificate setup or interactive prompt.
+migrate_legacy_xui() {
+    local target_folder="${1:-/usr/local/xmb}"
+    local target_etc="${XMB_LEGACY_TARGET_ETC:-/etc/xmb}"
+    local legacy_etc="${XMB_LEGACY_SRC_ETC:-/etc/x-ui}"
+    local legacy_folder="${XMB_LEGACY_SRC_FOLDER:-/usr/local/x-ui}"
+    local legacy_env="${XMB_LEGACY_SRC_ENV:-/etc/default/x-ui}"
+    local target_env="${XMB_LEGACY_TARGET_ENV:-/etc/default/xmb}"
+    local legacy_cli="${XMB_LEGACY_SRC_CLI:-/usr/bin/x-ui}"
+    local legacy_log="${XMB_LEGACY_SRC_LOG:-/var/log/x-ui}"
+    local target_log="${XMB_LEGACY_TARGET_LOG:-/var/log/xmb}"
+    local legacy_unit="${xui_service}/x-ui.service"
+    local item base_item
+
+    if [[ ! -d "$legacy_etc" && ! -d "$legacy_folder" && ! -f "$legacy_unit" && ! -e "$legacy_cli" && ! -f "$legacy_env" ]]; then
+        return 0
+    fi
+
+    echo "Detected legacy x-ui installation; migrating data and cleaning old x-ui service..."
+    systemctl stop x-ui > /dev/null 2>&1 || true
+    systemctl disable x-ui > /dev/null 2>&1 || true
+    rm -f -- "$legacy_unit" "$legacy_cli"
+
+    if [[ -d "$legacy_etc" ]]; then
+        install -d -m 700 "$target_etc" 2> /dev/null || mkdir -p "$target_etc"
+        cp -an "$legacy_etc/." "$target_etc/" 2> /dev/null || cp -a "$legacy_etc/." "$target_etc/"
+        if [[ -f "$target_etc/x-ui.db" && ! -f "$target_etc/xmb.db" ]]; then
+            mv -f "$target_etc/x-ui.db" "$target_etc/xmb.db"
+            [[ ! -f "$target_etc/x-ui.db-wal" ]] || mv -f "$target_etc/x-ui.db-wal" "$target_etc/xmb.db-wal"
+            [[ ! -f "$target_etc/x-ui.db-shm" ]] || mv -f "$target_etc/x-ui.db-shm" "$target_etc/xmb.db-shm"
+        else
+            rm -f -- "$target_etc/x-ui.db" "$target_etc/x-ui.db-wal" "$target_etc/x-ui.db-shm"
+        fi
+        rm -rf -- "$legacy_etc"
+    fi
+
+    if [[ -f "$legacy_env" ]]; then
+        if [[ ! -f "$target_env" ]]; then
+            mkdir -p "$(dirname "$target_env")"
+            sed -e 's#/etc/x-ui#/etc/xmb#g' \
+                -e 's#/var/log/x-ui#/var/log/xmb#g' \
+                -e 's#/usr/local/x-ui#/usr/local/xmb#g' \
+                "$legacy_env" > "$target_env"
+            chmod 600 "$target_env" 2> /dev/null || true
+        fi
+        rm -f -- "$legacy_env"
+    fi
+
+    if [[ -d "$legacy_folder" ]]; then
+        mkdir -p "$target_folder/bin"
+        if [[ -d "$legacy_folder/bin" ]]; then
+            for item in "$legacy_folder/bin"/*; do
+                [[ -e "$item" ]] || continue
+                base_item="$(basename "$item")"
+                case "$base_item" in
+                    config.json) ;;
+                    *) [[ -e "$target_folder/bin/$base_item" ]] || cp -a "$item" "$target_folder/bin/$base_item" ;;
+                esac
+            done
+        fi
+        rm -rf -- "$legacy_folder"
+    fi
+
+    if [[ -d "$legacy_log" ]]; then
+        mkdir -p "$target_log"
+        cp -an "$legacy_log/." "$target_log/" 2> /dev/null || true
+        rm -rf -- "$legacy_log"
+    fi
+    return 0
+}
+
 config_after_update() {
     local settings path port cert access_scheme="http"
-    if ! settings=$("${xui_folder}/x-ui" setting -show true) ||
+    if ! settings=$("${xui_folder}/xmb" setting -show true) ||
         ! path=$(printf '%s\n' "$settings" | awk '
             /^get .* failed, error info:/ { failed = 1 }
             /^hasDefaultCredential: (true|false)$/ { credentials++ }
@@ -208,18 +277,16 @@ config_after_update() {
         return 1
     fi
     port=$(printf '%s\n' "$settings" | awk '/^port: / {print $2}')
-    # Existing short paths are valid; only an unset/root path needs initialization.
     if [[ -z "$path" || "$path" == "/" ]]; then
         path="/$(gen_random_string 18)/"
-        "${xui_folder}/x-ui" setting -webBasePath "$path" || return 1
+        "${xui_folder}/xmb" setting -webBasePath "$path" || return 1
     fi
-    cert=$("${xui_folder}/x-ui" setting -getCert true 2>/dev/null | awk -F': ' '/^cert:/ {print $2; exit}')
+    cert=$("${xui_folder}/xmb" setting -getCert true 2>/dev/null | awk -F': ' '/^cert:/ {print $2; exit}')
     [[ -z "$cert" ]] || access_scheme="https"
     echo "Existing certificate settings are preserved."
     echo "Panel access: ${access_scheme}://<your-server>:${port}${path}"
 }
 
-# Download, verify and stage everything before stopping the running panel.
 _xray_version_of() {
     local bin="$1"
     [[ -x "$bin" && ! -L "$bin" ]] || return 1
@@ -286,48 +353,63 @@ _should_preserve_installed_xray() {
     return 1
 }
 
-update_x-ui() {
+update_xmb() {
+    local legacy_cutover=0 existing_bin_dir
+    if [[ "$xui_folder" == "/usr/local/x-ui" ]]; then
+        xui_folder="/usr/local/xmb"
+        legacy_cutover=1
+    elif [[ "$xui_folder" == "/usr/local/xmb" && ! -x "$xui_folder/xmb" && -x "/usr/local/x-ui/x-ui" ]]; then
+        legacy_cutover=1
+    fi
     load_xui_env
-    [[ "$xui_folder" == /* && "$xui_folder" != "/" && -x "$xui_folder/x-ui" ]] ||
-        _fail "A valid installed XUI_MAIN_FOLDER is required."
-    local tag_version="${XUI_UPDATE_TAG:-}" archive url candidate unit_name script_ref
+    if [[ "$legacy_cutover" -eq 0 ]]; then
+        [[ "$xui_folder" == /* && "$xui_folder" != "/" && -x "$xui_folder/xmb" ]] ||
+            _fail "A valid installed XUI_MAIN_FOLDER is required."
+    fi
+
+    local tag_version="${XUI_UPDATE_TAG:-}" archive url candidate unit_name
     [[ "$tag_version" != "dev" ]] || tag_version="dev-latest"
     if [[ -z "$tag_version" || "$tag_version" == "latest" ]]; then
         tag_version=$(resolve_latest_stable_tag) || _fail "Cannot resolve the latest stable release."
         echo "Latest stable release: $tag_version"
     fi
     [[ "$tag_version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || _fail "Invalid release tag."
-    xui_stage_dir=$(mktemp -d "${xui_folder%/*}/.x-ui-update.XXXXXX") ||
+    mkdir -p "${xui_folder%/*}"
+    xui_stage_dir=$(mktemp -d "${xui_folder%/*}/.xmb-update.XXXXXX") ||
         _fail "Cannot create the update staging directory."
-    archive="$xui_stage_dir/x-ui-linux-amd64.tar.gz"
-    url="$xui_github/releases/download/$tag_version/x-ui-linux-amd64.tar.gz"
+    archive="$xui_stage_dir/xmb-linux-amd64.tar.gz"
+    url="$xui_github/releases/download/$tag_version/xmb-linux-amd64.tar.gz"
     download_release -fLsS -o "$archive" "$url" || _fail "Failed to download the panel."
     [[ -s "$archive" ]] || _fail "The downloaded archive is empty."
     verify_release_archive "$archive" "$url" || _fail "Panel archive verification failed."
 
-    # Reject paths that could escape the staging directory before extraction.
     tar -tzf "$archive" > "$xui_stage_dir/archive-files" || _fail "The panel archive is invalid."
     if grep -Eq '(^/|(^|/)\.\.(/|$))' "$xui_stage_dir/archive-files"; then
         _fail "The panel archive contains an unsafe path."
     fi
     tar -xzf "$archive" -C "$xui_stage_dir" || _fail "Cannot extract the panel archive."
-    candidate="$xui_stage_dir/x-ui"
-    for name in x-ui x-ui.sh bin/xray-linux-amd64; do
+    candidate="$xui_stage_dir/xmb"
+    for name in xmb xmb.sh bin/xray-linux-amd64; do
         [[ -s "$candidate/$name" && ! -L "$candidate/$name" ]] || _fail "The archive is missing $name."
     done
-    unit_name=x-ui.service.debian
+    unit_name=xmb.service.debian
     [[ -s "$candidate/$unit_name" ]] || _fail "The archive is missing $unit_name."
-    chmod +x "$candidate/x-ui" "$candidate/x-ui.sh" "$candidate/bin/xray-linux-amd64"
+    chmod +x "$candidate/xmb" "$candidate/xmb.sh" "$candidate/bin/xray-linux-amd64"
     [[ ! -e "$candidate/bin/config.json" ]] || _fail "The archive must not contain a runtime config.json."
+
+    existing_bin_dir="$xui_folder/bin"
+    if [[ "$legacy_cutover" -eq 1 && -d "/usr/local/x-ui/bin" && ! -d "$existing_bin_dir" ]]; then
+        existing_bin_dir="/usr/local/x-ui/bin"
+    fi
 
     local candidate_xray_sha preserved_xray=0 kept_by_env=0 installed_xray_sha installed_xray_ver
     candidate_xray_sha=$(sha256sum "$candidate/bin/xray-linux-amd64" | awk '{print $1}' | tr 'A-F' 'a-f')
-    if _should_preserve_installed_xray "$xui_folder/bin/xray-linux-amd64" "$candidate/bin/xray-linux-amd64" "$xui_folder/bin"; then
+    if _should_preserve_installed_xray "$existing_bin_dir/xray-linux-amd64" "$candidate/bin/xray-linux-amd64" "$existing_bin_dir"; then
         rm -f -- "$candidate/bin/xray-linux-amd64"
         preserved_xray=1
         if [[ "${XUI_KEEP_XRAY:-0}" == "1" ]]; then
-            installed_xray_sha=$(sha256sum "$xui_folder/bin/xray-linux-amd64" | awk '{print $1}' | tr 'A-F' 'a-f')
-            installed_xray_ver=$(_xray_version_of "$xui_folder/bin/xray-linux-amd64" || true)
+            installed_xray_sha=$(sha256sum "$existing_bin_dir/xray-linux-amd64" | awk '{print $1}' | tr 'A-F' 'a-f')
+            installed_xray_ver=$(_xray_version_of "$existing_bin_dir/xray-linux-amd64" || true)
             printf '%s  %s\n' "$installed_xray_sha" "${installed_xray_ver:+v$installed_xray_ver}" > "$candidate/bin/xray-manual.sha256"
             chmod 644 "$candidate/bin/xray-manual.sha256"
             kept_by_env=1
@@ -338,32 +420,38 @@ update_x-ui() {
     fi
     chown -R root:root "$candidate" && chmod -R go-w "$candidate" || _fail "Cannot secure staged program files."
 
-    echo "All update resources are verified; stopping x-ui."
-    systemctl stop x-ui || _fail "Cannot stop x-ui; the installation was not changed."
-    # Copy the new program/resources without removing custom bin files, database
-    # stores or certificate paths. The archive does not contain runtime config.json.
+    if [[ "$legacy_cutover" -eq 1 ]]; then
+        migrate_legacy_xui "$xui_folder"
+    else
+        echo "All update resources are verified; stopping xmb."
+        systemctl stop xmb || _fail "Cannot stop xmb; the installation was not changed."
+        if [[ "$xui_folder" == "/usr/local/xmb" ]]; then
+            migrate_legacy_xui "$xui_folder"
+        fi
+    fi
+
+    mkdir -p "$xui_folder/bin"
     cp -a "$candidate/." "$xui_folder/" || _fail "Cannot install the new program files."
     if [[ "$preserved_xray" -eq 0 ]]; then
         rm -f -- "$xui_folder/bin/xray-manual.sha256"
     elif [[ "$kept_by_env" -eq 1 ]]; then
         rm -f -- "$xui_folder/bin/xray-bundled.sha256"
     fi
-    local cli_temp="/usr/bin/x-ui.tmp.$$"
-    if ! cp "$candidate/x-ui.sh" "$cli_temp" || ! chmod 755 "$cli_temp" ||
-        ! mv -f "$cli_temp" /usr/bin/x-ui; then
+    local cli_temp="/usr/bin/xmb.tmp.$$"
+    if ! cp "$candidate/xmb.sh" "$cli_temp" || ! chmod 755 "$cli_temp" ||
+        ! mv -f "$cli_temp" /usr/bin/xmb; then
         rm -f -- "$cli_temp"
-        _fail "Cannot install the x-ui management script."
+        _fail "Cannot install the xmb management script."
     fi
     if [[ -f "$xui_folder/bin/config.json" ]]; then chmod 600 "$xui_folder/bin/config.json"; fi
-    # No service starts until all schema and settings work has completed.
-    "$xui_folder/x-ui" migrate || _fail "Database migration failed; x-ui remains stopped."
-    config_after_update || _fail "Cannot finish panel settings; x-ui remains stopped."
+    "$xui_folder/xmb" migrate || _fail "Database migration failed; xmb remains stopped."
+    config_after_update || _fail "Cannot finish panel settings; xmb remains stopped."
     setup_fail2ban
     _install_xui_service_unit "$candidate/$unit_name" false || _fail "Cannot install the service unit."
-    systemctl daemon-reload && systemctl enable x-ui && systemctl start x-ui ||
-        _fail "Cannot start x-ui."
-    echo "x-ui $tag_version update finished."
+    systemctl daemon-reload && systemctl enable xmb && systemctl start xmb ||
+        _fail "Cannot start xmb."
+    echo "xmb $tag_version update finished."
 }
 
 install_base
-update_x-ui
+update_xmb

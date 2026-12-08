@@ -29,12 +29,12 @@
 ## 3. 技术栈
 - **后端**：Go 1.27.4（`module github.com/mhsanaei/3x-ui/v3`）、Gin、GORM。Xray-core 作为子进程由 `internal/xray/process.go` 管理，并引用 `github.com/xtls/xray-core` 的配置类型和 gRPC stats/handler/router API。
 - **集群**：单主控面板 + 多个 `xmb-agent`（`cmd/xmb-agent/`）。Agent 通过 WSS 主动外连主控的 HTTPS 端口；协议定义在 `internal/agentproto/`，主控侧在 `internal/web/agenthub/` 和 `internal/web/runtime/agent.go`。
-- **存储**：默认 SQLite（Linux 上是 `/etc/x-ui/x-ui.db`），可选 PostgreSQL（`XUI_DB_TYPE` / `XUI_DB_DSN`）。CGo SQLite 驱动需要 C 编译器，面板二进制不能用 `CGO_ENABLED=0` 构建。
+- **存储**：默认 SQLite（Linux 上是 `/etc/xmb/xmb.db`），可选 PostgreSQL（`XUI_DB_TYPE` / `XUI_DB_DSN`）。CGo SQLite 驱动需要 C 编译器，面板二进制不能用 `CGO_ENABLED=0` 构建。
 - **前端 v2**：React 19 + Vite + TypeScript + **Tailwind CSS v4 + shadcn/ui（Radix）** + React Flow（`@xyflow/react`）+ Recharts + TanStack Query + react-hook-form + Zod。构建产物输出到 `internal/web/dist/`（gitignored），通过 `embed.FS` 嵌入。详细约定见 [frontend/AGENTS.md](./frontend/AGENTS.md)。
 - **v2 已移除 / 待移除**：P1 已移除 MTProto、WireGuard 入站、LDAP、NordVPN、原版 mTLS 多面板节点、Ant Design 前端、en-US 翻译和系统探针指标；旧版 UFW 防火墙（`internal/web/service/firewall/`）将在 P3 切换 nftables 时移除，**不要再给它新增代码**。Xray 出站里的 WireGuard（WARP）保留。
 
 ## 4. 目录速览
-- `main.go`：入口和 `x-ui` CLI（run、migrate、migrate-db、setting、cert）
+- `main.go`：入口和 `xmb` CLI（run、migrate、migrate-db、setting、cert）
 - `cmd/xmb-agent/`：被控节点守护进程（`client.go` 是 WSS 和 RPC 分发，`supervisor.go` 管理 Xray）
 - `internal/agentproto/`：主控和 Agent 的协议（信封、方法、载荷）
 - `internal/config/`：环境变量解析

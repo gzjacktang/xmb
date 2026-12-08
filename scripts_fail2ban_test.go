@@ -161,7 +161,7 @@ setup_fail2ban_iplimit() {
     touch "$TEST_DIR/setup" "$TEST_DIR/installed" "$TEST_DIR/managed-running"
 }
 `
-	source, err := os.ReadFile("x-ui.sh")
+	source, err := os.ReadFile("xmb.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ setup_fail2ban_iplimit() {
 		"install_iplimit", "remove_iplimit", "iplimit_ban_tools_present", "ensure_iplimit_ban_tools",
 	} {
 		if strings.Contains(string(source), "\n"+name+"() {\n") {
-			driver += strings.ReplaceAll(fail2banScriptFunction(t, "x-ui.sh", name), "/etc/fail2ban", filepath.Join(dir, "fail2ban"))
+			driver += strings.ReplaceAll(fail2banScriptFunction(t, "xmb.sh", name), "/etc/fail2ban", filepath.Join(dir, "fail2ban"))
 		}
 	}
 	cli := "#!/bin/bash\n" + driver + "\ncase \"$1\" in\n\"setup-fail2ban\")\n"
@@ -181,11 +181,11 @@ setup_fail2ban_iplimit() {
 	} else {
 		cli += "setup_fail2ban_iplimit;;\n"
 	}
-	writeFail2banFixture(t, dir, "x-ui", cli+"esac\n")
+	writeFail2banFixture(t, dir, "xmb", cli+"esac\n")
 	for script, name := range map[string]string{"install.sh": "setup_install", "update.sh": "setup_update"} {
 		wrapper := fail2banScriptFunction(t, script, "setup_fail2ban")
 		wrapper = strings.Replace(wrapper, "setup_fail2ban() {", name+"() {", 1)
-		wrapper = strings.ReplaceAll(wrapper, "/usr/bin/x-ui", filepath.Join(dir, "x-ui"))
+		wrapper = strings.ReplaceAll(wrapper, "/usr/bin/xmb", filepath.Join(dir, "xmb"))
 		driver += wrapper
 	}
 	driver += "\nexport NONINTERACTIVE=1\n"
@@ -229,7 +229,7 @@ fail2ban-client() {
         *) return 1 ;;
     esac
 }
-` + strings.ReplaceAll(fail2banScriptFunction(t, "x-ui.sh", "create_iplimit_jails"), "/etc/fail2ban", filepath.Join(dir, "fail2ban"))
+` + strings.ReplaceAll(fail2banScriptFunction(t, "xmb.sh", "create_iplimit_jails"), "/etc/fail2ban", filepath.Join(dir, "fail2ban"))
 			for _, sub := range []string{"jail.d", "filter.d", "action.d"} {
 				if err := os.MkdirAll(filepath.Join(dir, "fail2ban", sub), 0o755); err != nil {
 					t.Fatal(err)
@@ -312,7 +312,7 @@ func TestNativeFail2banStockSSHBackend(t *testing.T) {
 			if tc.customFile != "" {
 				writeFail2banFixture(t, dir, tc.customFile, tc.customContents)
 			}
-			script := fail2banScriptFunction(t, "x-ui.sh", "configure_default_sshd_backend")
+			script := fail2banScriptFunction(t, "xmb.sh", "configure_default_sshd_backend")
 			script += "\napt-get() { :; }\nrelease=\"$1\" os_version=\"$2\"\nconfigure_default_sshd_backend \"$3/fail2ban\" \"$3/auth.log\""
 			out, err := exec.CommandContext(t.Context(), bash, "-c", script, "test", tc.release, tc.version, dir).CombinedOutput()
 			if err != nil {

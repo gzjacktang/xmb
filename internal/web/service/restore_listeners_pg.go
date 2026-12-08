@@ -111,7 +111,7 @@ func inboundFromPgCopyRow(row map[string]string) (*model.Inbound, error) {
 }
 
 func checkPgDumpRestoreListeners(bin, dumpPath string) error {
-	script, err := os.CreateTemp("", "x-ui-pg-preflight-*.sql")
+	script, err := os.CreateTemp("", "xmb-pg-preflight-*.sql")
 	if err != nil {
 		return common.NewErrorf("Error creating temporary file: %v", err)
 	}

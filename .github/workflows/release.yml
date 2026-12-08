@@ -14,7 +14,7 @@ on:
       - "go.sum"
       - "**.sh"
       - "frontend/**"
-      - "x-ui.service.debian"
+      - "xmb.service.debian"
       - "xmb-agent.service"
       - ".github/workflows/release.yml"
 
@@ -59,16 +59,16 @@ jobs:
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
             LDFLAGS="$LDFLAGS -X github.com/mhsanaei/3x-ui/v3/internal/config.buildCommit=${GITHUB_SHA::8} -X github.com/mhsanaei/3x-ui/v3/internal/config.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           fi
-          mkdir -p x-ui/bin
-          go build -ldflags "$LDFLAGS" -o x-ui/x-ui main.go
-          file x-ui/x-ui
-          cp x-ui.service.debian x-ui.sh x-ui/
+          mkdir -p xmb/bin
+          go build -ldflags "$LDFLAGS" -o xmb/xmb main.go
+          file xmb/xmb
+          cp xmb.service.debian xmb.sh xmb/
 
       - name: Download runtime resources
         run: |
           set -euo pipefail
           CURL_RETRY="--retry 5 --retry-all-errors --retry-delay 3"
-          cd x-ui/bin
+          cd xmb/bin
           xray_url="https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-64.zip"
           curl -fL $CURL_RETRY -o Xray-linux-64.zip "$xray_url"
           curl -fL $CURL_RETRY -o Xray-linux-64.zip.dgst "$xray_url.dgst"
@@ -92,21 +92,21 @@ jobs:
           mkdir -p xmb-agent/bin
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$AGENT_LDFLAGS" -o xmb-agent/xmb-agent ./cmd/xmb-agent
           cp xmb-agent.service xmb-agent/
-          cp x-ui/bin/xray-linux-amd64 x-ui/bin/geoip.dat x-ui/bin/geosite.dat xmb-agent/bin/
+          cp xmb/bin/xray-linux-amd64 xmb/bin/geoip.dat xmb/bin/geosite.dat xmb-agent/bin/
           chmod +x xmb-agent/xmb-agent xmb-agent/bin/xray-linux-amd64
 
       - name: Package with SHA-256
         run: |
-          tar -zcf x-ui-linux-amd64.tar.gz x-ui
-          sha256sum x-ui-linux-amd64.tar.gz > x-ui-linux-amd64.tar.gz.sha256
+          tar -zcf xmb-linux-amd64.tar.gz xmb
+          sha256sum xmb-linux-amd64.tar.gz > xmb-linux-amd64.tar.gz.sha256
           tar -zcf xmb-agent-linux-amd64.tar.gz xmb-agent
           sha256sum xmb-agent-linux-amd64.tar.gz > xmb-agent-linux-amd64.tar.gz.sha256
       - uses: actions/upload-artifact@v7
         with:
           name: xmb-linux-amd64
           path: |
-            x-ui-linux-amd64.tar.gz
-            x-ui-linux-amd64.tar.gz.sha256
+            xmb-linux-amd64.tar.gz
+            xmb-linux-amd64.tar.gz.sha256
             xmb-agent-linux-amd64.tar.gz
             xmb-agent-linux-amd64.tar.gz.sha256
       - name: Upload tagged panel release
@@ -115,7 +115,7 @@ jobs:
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ github.ref_name }}
-          file: x-ui-linux-amd64.tar.gz*
+          file: xmb-linux-amd64.tar.gz*
           file_glob: true
           overwrite: true
           prerelease: false
@@ -167,7 +167,7 @@ jobs:
             return 1
           }
           short="${COMMIT::8}"
-          notes="XMB Linux amd64 双产物滚动构建（主控 x-ui-linux-amd64.tar.gz + 被控节点 xmb-agent-linux-amd64.tar.gz），可在主控面板更新入口或 install.sh / install-agent.sh 直接安装升级。
+          notes="XMB Linux amd64 双产物滚动构建（主控 xmb-linux-amd64.tar.gz + 被控节点 xmb-agent-linux-amd64.tar.gz），可在主控面板更新入口或 install.sh / install-agent.sh 直接安装升级。
 
           commit=${COMMIT}
           built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -194,7 +194,7 @@ jobs:
           # Remove stale packages for platforms this fork no longer supports.
           gh release view dev-latest --json assets --jq '.assets[].name' | while IFS= read -r asset; do
             case "$asset" in
-              x-ui-linux-amd64.tar.gz|x-ui-linux-amd64.tar.gz.sha256|xmb-agent-linux-amd64.tar.gz|xmb-agent-linux-amd64.tar.gz.sha256) ;;
-              x-ui-linux-*|x-ui-windows-*|xmb-agent-*) retry gh release delete-asset dev-latest "$asset" --yes ;;
+              xmb-linux-amd64.tar.gz|xmb-linux-amd64.tar.gz.sha256|xmb-agent-linux-amd64.tar.gz|xmb-agent-linux-amd64.tar.gz.sha256) ;;
+              xmb-linux-*|x-ui-linux-*|x-ui-windows-*|xmb-agent-*) retry gh release delete-asset dev-latest "$asset" --yes ;;
             esac
           done

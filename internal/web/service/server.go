@@ -676,10 +676,9 @@ func (s *ServerService) GetLogs(count string, level string, syslog string) []str
 			return []string{"Invalid level parameter - must be a valid syslog level"}
 		}
 
-		// Use hardcoded command with validated parameters
 		ctx, cancel := context.WithTimeout(context.Background(), syslogTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "journalctl", "-u", "x-ui", "--no-pager", "-n", strconv.Itoa(countInt), "-p", level)
+		cmd := exec.CommandContext(ctx, "journalctl", "-u", "xmb", "--no-pager", "-n", strconv.Itoa(countInt), "-p", level)
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		err = cmd.Run()
@@ -687,7 +686,7 @@ func (s *ServerService) GetLogs(count string, level string, syslog string) []str
 			if ctx.Err() != nil {
 				return []string{"Syslog command timed out. Check that journald is responding."}
 			}
-			return []string{"Failed to run journalctl command! Make sure systemd is available and x-ui service is registered."}
+			return []string{"Failed to run journalctl command! Make sure systemd is available and xmb service is registered."}
 		}
 		lines = strings.Split(out.String(), "\n")
 	} else {
@@ -908,18 +907,14 @@ func sanitizeBackupHost(host string) string {
 	}
 	out := strings.Trim(b.String(), ".-")
 	if out == "" {
-		return "x-ui"
+		return "xmb"
 	}
 	return out
 }
 
-// GetMigration produces a cross-engine migration file plus its filename: on a
-// SQLite panel it returns a portable .dump (SQL text), and on a PostgreSQL panel
-// it returns a .db SQLite database built from the live data. Either output can
-// then seed a panel running on the other backend.
 func (s *ServerService) GetMigration() ([]byte, string, error) {
 	if database.IsPostgres() {
-		tmp, err := os.CreateTemp("", "x-ui-migration-*.db")
+		tmp, err := os.CreateTemp("", "xmb-migration-*.db")
 		if err != nil {
 			return nil, "", err
 		}
@@ -934,10 +929,9 @@ func (s *ServerService) GetMigration() ([]byte, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		return data, "x-ui.db", nil
+		return data, "xmb.db", nil
 	}
 
-	// SQLite panel: checkpoint so the .db reflects the latest writes, then dump.
 	if err := database.Checkpoint(); err != nil {
 		return nil, "", err
 	}
@@ -945,7 +939,7 @@ func (s *ServerService) GetMigration() ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return data, "x-ui.dump", nil
+	return data, "xmb.dump", nil
 }
 
 func (s *ServerService) ImportDB(file multipart.File) error {
@@ -1170,7 +1164,7 @@ func pgRestoreReadFailureError(probeOutput, localVersion string) error {
 		localVersion = "unknown"
 	}
 	if major, known := pgArchiveVersionIntroducedIn[m[1]]; known {
-		return common.NewErrorf("This backup was created by pg_dump from PostgreSQL %d or newer, but the server's pg_restore is version %s and cannot read it; run 'x-ui pgclient %d' on the server (or upgrade the postgresql-client package to version %d or newer), then retry the import", major, localVersion, major, major)
+		return common.NewErrorf("This backup was created by pg_dump from PostgreSQL %d or newer, but the server's pg_restore is version %s and cannot read it; run 'xmb pgclient %d' on the server (or upgrade the postgresql-client package to version %d or newer), then retry the import", major, localVersion, major, major)
 	}
 	return common.NewErrorf("This backup was created by a newer pg_dump than the server's pg_restore (version %s) can read; upgrade the postgresql-client package and retry the import", localVersion)
 }
@@ -1249,7 +1243,7 @@ func (s *ServerService) restorePostgresDump(file multipart.File) error {
 		return common.NewErrorf("invalid PostgreSQL DSN: %v", err)
 	}
 
-	tempFile, err := os.CreateTemp("", "x-ui-pg-restore-*.dump")
+	tempFile, err := os.CreateTemp("", "xmb-pg-restore-*.dump")
 	if err != nil {
 		return common.NewErrorf("Error creating temporary dump file: %v", err)
 	}
@@ -1312,7 +1306,7 @@ func (s *ServerService) restorePostgresDump(file multipart.File) error {
 }
 
 func (s *ServerService) migrateSQLiteIntoPostgres(file multipart.File, isSQLDump bool) error {
-	tempDir, err := os.MkdirTemp("", "x-ui-pg-migrate-*")
+	tempDir, err := os.MkdirTemp("", "xmb-pg-migrate-*")
 	if err != nil {
 		return common.NewErrorf("Error creating temporary folder: %v", err)
 	}

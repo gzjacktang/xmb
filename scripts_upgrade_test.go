@@ -154,7 +154,7 @@ func TestBaseDepsPresentSkipsPackageRefresh(t *testing.T) {
 }
 
 func TestFail2banRestartOnlyWhenNeeded(t *testing.T) {
-	fn := upgradeScriptFunction(t, "x-ui.sh", "fail2ban_restart_needed")
+	fn := upgradeScriptFunction(t, "xmb.sh", "fail2ban_restart_needed")
 	for _, tc := range []struct {
 		name, before, after, jailLoaded string
 		restart                         bool
@@ -187,7 +187,7 @@ func TestFail2banConfigFingerprintTracksIplimitFiles(t *testing.T) {
 	if err := os.WriteFile(jail, []byte("[3x-ipl]\nbantime=30m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	source := strings.ReplaceAll(upgradeScriptFunction(t, "x-ui.sh", "fail2ban_iplimit_config_fingerprint"), "/etc/fail2ban", root) + "\nfail2ban_iplimit_config_fingerprint\n"
+	source := strings.ReplaceAll(upgradeScriptFunction(t, "xmb.sh", "fail2ban_iplimit_config_fingerprint"), "/etc/fail2ban", root) + "\nfail2ban_iplimit_config_fingerprint\n"
 	fingerprint := func() string {
 		t.Helper()
 		out, err := runUpgradeShell(t, source)
@@ -237,7 +237,7 @@ case "$*" in
   *) printf '%s\n' "$*" >> "$TEST_CHANGES"; exit 1 ;;
 esac
 `
-			if err := os.WriteFile(filepath.Join(dir, "x-ui"), []byte(binary), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "xmb"), []byte(binary), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			changes := filepath.Join(dir, "changes")
@@ -266,7 +266,7 @@ func makeUpgradeArchive(t *testing.T, dir string) string {
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 	files := map[string]string{
-		"x-ui/x-ui": `#!/bin/bash
+		"xmb/xmb": `#!/bin/bash
 case "$*" in
   migrate) echo migrate >> "$TEST_ACTIONS"; exit "$TEST_MIGRATION_EXIT" ;;
   'setting -show true') printf 'hasDefaultCredential: false\nport: 2053\nwebBasePath: /a/\n' ;;
@@ -274,9 +274,9 @@ case "$*" in
   *) exit 99 ;;
 esac
 `,
-		"x-ui/x-ui.sh":              "#!/bin/bash\nexit 0\n",
-		"x-ui/bin/xray-linux-amd64": "test xray",
-		"x-ui/x-ui.service.debian":  "[Service]\n",
+		"xmb/xmb.sh":               "#!/bin/bash\nexit 0\n",
+		"xmb/bin/xray-linux-amd64": "test xray",
+		"xmb/xmb.service.debian":   "[Service]\n",
 	}
 	for name, content := range files {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(content))}); err != nil {
@@ -311,11 +311,11 @@ func TestUpgradeFailuresAndMigrationOrdering(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			panel := filepath.Join(dir, "x-ui")
+			panel := filepath.Join(dir, "xmb")
 			if err := os.MkdirAll(filepath.Join(panel, "bin"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(panel, "x-ui"), []byte("#!/bin/bash\nexit 0\n"), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(panel, "xmb"), []byte("#!/bin/bash\nexit 0\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			custom := filepath.Join(panel, "bin", "custom.dat")
@@ -323,10 +323,8 @@ func TestUpgradeFailuresAndMigrationOrdering(t *testing.T) {
 				t.Fatal(err)
 			}
 			actions := filepath.Join(dir, "actions")
-			// Redirect only the fixed system CLI path into this test's private directory.
-			// All download and service commands below are local stubs; no root access.
-			update := strings.ReplaceAll(upgradeScriptFunction(t, "update.sh", "update_x-ui"), "/usr/bin/x-ui", filepath.Join(dir, "cli"))
-			source := upgradeScriptFunction(t, "update.sh", "verify_release_archive") + "\n" + upgradeScriptFunction(t, "update.sh", "config_after_update") + "\n" + update + `
+			update := strings.ReplaceAll(upgradeScriptFunction(t, "update.sh", "update_xmb"), "/usr/bin/xmb", filepath.Join(dir, "cli"))
+			source := upgradeScriptFunction(t, "update.sh", "verify_release_archive") + "\n" + upgradeScriptFunction(t, "update.sh", "config_after_update") + "\n" + upgradeScriptFunction(t, "update.sh", "migrate_legacy_xui") + "\n" + update + `
 _fail() { echo "$*" >&2; exit 2; }
 load_xui_env() { :; }
 setup_fail2ban() { :; }
@@ -352,7 +350,7 @@ xui_repo=gzjacktang/xmb
 xui_github=https://example.invalid
 xui_raw=https://example.invalid
 xui_stage_dir=""
-update_x-ui
+update_xmb
 `
 			out, err := runUpgradeShell(t, source, "XUI_UPDATE_TAG=dev-latest", "xui_folder="+panel, "TEST_ACTIONS="+actions, "TEST_ARCHIVE="+archive,
 				"TEST_DIGEST="+fmt.Sprintf("%x", sha256.Sum256(payload)), "TEST_DOWNLOAD_FAIL="+tc.downloadFail, "TEST_MIGRATION_EXIT="+tc.migrationExit)
@@ -367,12 +365,92 @@ update_x-ui
 				t.Fatalf("started service after failed migration: %s", log)
 			}
 			if tc.wantSuccess {
-				if !strings.Contains(string(log), "systemctl stop x-ui\nmigrate\nsystemctl daemon-reload\nsystemctl enable x-ui\nsystemctl start x-ui") {
+				if !strings.Contains(string(log), "systemctl stop xmb\nmigrate\nsystemctl daemon-reload\nsystemctl enable xmb\nsystemctl start xmb") {
 					t.Fatalf("wrong migration/start order: %s", log)
 				}
 			}
 			if content, err := os.ReadFile(custom); err != nil || string(content) != "keep" {
 				t.Fatal("custom bin file was lost")
+			}
+		})
+	}
+}
+
+func TestMigrateLegacyXuiToXmb(t *testing.T) {
+	for _, scriptFile := range []string{"update.sh", "install.sh"} {
+		t.Run(scriptFile, func(t *testing.T) {
+			root := t.TempDir()
+			legacyEtc := filepath.Join(root, "etc", "x-ui")
+			targetEtc := filepath.Join(root, "etc", "xmb")
+			legacyFolder := filepath.Join(root, "usr", "local", "x-ui")
+			targetFolder := filepath.Join(root, "usr", "local", "xmb")
+			systemdDir := filepath.Join(root, "etc", "systemd", "system")
+			legacyEnv := filepath.Join(root, "etc", "default", "x-ui")
+			targetEnv := filepath.Join(root, "etc", "default", "xmb")
+			legacyCli := filepath.Join(root, "usr", "bin", "x-ui")
+			legacyLog := filepath.Join(root, "var", "log", "x-ui")
+			targetLog := filepath.Join(root, "var", "log", "xmb")
+
+			for _, d := range []string{legacyEtc, filepath.Join(legacyFolder, "bin"), systemdDir, filepath.Dir(legacyEnv), filepath.Dir(legacyCli), legacyLog} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(legacyEtc, "x-ui.db"), []byte("sqlite-db-bytes"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(legacyFolder, "bin", "custom.dat"), []byte("custom-geo"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(systemdDir, "x-ui.service"), []byte("[Unit]\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacyCli, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacyEnv, []byte("XUI_DB_FOLDER=/etc/x-ui\nXUI_LOG_FOLDER=/var/log/x-ui\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			source := upgradeScriptFunction(t, scriptFile, "migrate_legacy_xui") + `
+systemctl() { :; }
+xui_service="$TEST_SYSTEMD"
+migrate_legacy_xui "$TEST_TARGET_FOLDER"
+`
+			out, err := runUpgradeShell(
+				t,
+				source,
+				"TEST_SYSTEMD="+systemdDir,
+				"TEST_TARGET_FOLDER="+targetFolder,
+				"XMB_LEGACY_SRC_ETC="+legacyEtc,
+				"XMB_LEGACY_TARGET_ETC="+targetEtc,
+				"XMB_LEGACY_SRC_FOLDER="+legacyFolder,
+				"XMB_LEGACY_SRC_ENV="+legacyEnv,
+				"XMB_LEGACY_TARGET_ENV="+targetEnv,
+				"XMB_LEGACY_SRC_CLI="+legacyCli,
+				"XMB_LEGACY_SRC_LOG="+legacyLog,
+				"XMB_LEGACY_TARGET_LOG="+targetLog,
+			)
+			if err != nil {
+				t.Fatalf("migrate_legacy_xui failed: %s (%v)", out, err)
+			}
+
+			gotDB, err := os.ReadFile(filepath.Join(targetEtc, "xmb.db"))
+			if err != nil || string(gotDB) != "sqlite-db-bytes" {
+				t.Fatalf("expected migrated xmb.db, got %q (%v)", gotDB, err)
+			}
+			gotEnv, err := os.ReadFile(targetEnv)
+			if err != nil || !strings.Contains(string(gotEnv), "/etc/xmb") || strings.Contains(string(gotEnv), "/etc/x-ui") {
+				t.Fatalf("expected rewritten /etc/default/xmb, got %q (%v)", gotEnv, err)
+			}
+			gotDat, err := os.ReadFile(filepath.Join(targetFolder, "bin", "custom.dat"))
+			if err != nil || string(gotDat) != "custom-geo" {
+				t.Fatalf("expected preserved custom.dat, got %q (%v)", gotDat, err)
+			}
+			for _, removed := range []string{legacyEtc, legacyFolder, legacyCli, legacyEnv, filepath.Join(systemdDir, "x-ui.service")} {
+				if _, err := os.Stat(removed); !os.IsNotExist(err) {
+					t.Fatalf("expected legacy path %s to be removed, stat err = %v", removed, err)
+				}
 			}
 		})
 	}

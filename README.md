@@ -54,7 +54,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh
 XUI_NONINTERACTIVE=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/xmb/main/install.sh)
 ```
 
-安装完成后可执行 `x-ui` 打开终端管理菜单；全新安装的随机管理员凭据保存在 `/etc/x-ui/install-result.env`。
+安装完成后可执行 `xmb` 打开终端管理菜单；全新安装的随机管理员凭据保存在 `/etc/xmb/install-result.env`。旧版 `/etc/x-ui` 与 `x-ui.service` 会在安装或升级时自动迁移至 `/etc/xmb/xmb.db` 并清理旧服务。
 
 ### 2. 接入 `xmb-agent` 被控节点
 
@@ -73,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.s
 
 ## 存储配置
 
-默认使用 SQLite（`/etc/x-ui/x-ui.db`）。如需切换 PostgreSQL，设置环境变量：
+默认使用 SQLite（`/etc/xmb/xmb.db`）。如需切换 PostgreSQL，设置环境变量：
 
 ```bash
 XUI_DB_TYPE=postgres
