@@ -68,6 +68,7 @@ type HelloPayload struct {
 	OS              string   `json:"os,omitempty"`
 	FirewallBackend string   `json:"firewallBackend,omitempty"`
 	FirewallHash    string   `json:"firewallHash,omitempty"`
+	SSHPort         int      `json:"sshPort,omitempty"`
 }
 
 type HeartbeatPayload struct {
@@ -81,6 +82,7 @@ type HeartbeatPayload struct {
 	OS              string   `json:"os,omitempty"`
 	FirewallBackend string   `json:"firewallBackend,omitempty"`
 	FirewallHash    string   `json:"firewallHash,omitempty"`
+	SSHPort         int      `json:"sshPort,omitempty"`
 }
 
 type ProbeTarget struct {

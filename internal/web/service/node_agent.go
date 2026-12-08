@@ -552,6 +552,11 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 	if remoteIP != "" {
 		_ = db.Model(model.Node{}).Where("id = ? AND (public_host IS NULL OR public_host = '')", nodeID).Update("public_host", remoteIP).Error
 	}
+	if hello.SSHPort >= 1 && hello.SSHPort <= 65535 {
+		_ = db.Model(model.Node{}).
+			Where("id = ? AND COALESCE(fw_ssh_port_custom, ?) = ?", nodeID, false, false).
+			Update("fw_ssh_port", hello.SSHPort).Error
+	}
 	if err := db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
 		logger.Warningf("agenthub: failed to update hello state for node %d: %v", nodeID, err)
 	}
@@ -583,7 +588,13 @@ func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remote
 		updates["guid"] = hb.NodeGuid
 		s.warnOnDuplicateGuid(nodeID, hb.NodeGuid)
 	}
-	if err := database.GetDB().Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
+	db := database.GetDB()
+	if hb.SSHPort >= 1 && hb.SSHPort <= 65535 {
+		_ = db.Model(model.Node{}).
+			Where("id = ? AND COALESCE(fw_ssh_port_custom, ?) = ?", nodeID, false, false).
+			Update("fw_ssh_port", hb.SSHPort).Error
+	}
+	if err := db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
 		logger.Warningf("agenthub: failed to update heartbeat for node %d: %v", nodeID, err)
 	}
 	s.checkAndTriggerAgentConvergence(nodeID, hb.AppliedRev)

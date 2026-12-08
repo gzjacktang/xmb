@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/nftfw"
@@ -208,5 +209,59 @@ func TestLocalNodeUFWTakeoverAndConfirmFlow(t *testing.T) {
 	}
 	if afterView.Pending || afterView.HasDiff {
 		t.Fatalf("expected confirmed view with Pending=false and HasDiff=false, got Pending=%v HasDiff=%v", afterView.Pending, afterView.HasDiff)
+	}
+}
+
+func TestAgentSSHPortAutoDetectRespectsCustomOverride(t *testing.T) {
+	setupNodeFirewallTestDB(t)
+	nodeSvc := &NodeService{}
+
+	prov, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:    "zouter",
+		Address: "zouter.example.com",
+		Role:    "landing",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("CreateAgentNode: %v", err)
+	}
+	nodeID := prov.Node.Id
+
+	nodeSvc.HandleAgentHello(context.Background(), nodeID, "203.0.113.55", 18, agentproto.HelloPayload{
+		NodeGuid:        "guid-zouter",
+		AgentVersion:    "2.0.0",
+		XrayState:       "running",
+		FirewallBackend: "nftables",
+		SSHPort:         22282,
+	})
+
+	afterHello, err := nodeSvc.GetById(nodeID)
+	if err != nil {
+		t.Fatalf("GetById after hello: %v", err)
+	}
+	if afterHello.FwSshPort != 22282 || afterHello.FwSshPortCustom {
+		t.Fatalf("expected auto-detected FwSshPort=22282 with FwSshPortCustom=false, got port=%d custom=%v", afterHello.FwSshPort, afterHello.FwSshPortCustom)
+	}
+
+	customPort := 33022
+	if _, err := nodeSvc.UpdateNodeFirewallSettings(nodeID, NodeFirewallSettingsInput{
+		FwSshPort: &customPort,
+	}); err != nil {
+		t.Fatalf("UpdateNodeFirewallSettings: %v", err)
+	}
+
+	nodeSvc.HandleAgentHeartbeat(context.Background(), nodeID, "203.0.113.55", 19, agentproto.HeartbeatPayload{
+		NodeGuid:        "guid-zouter",
+		AgentVersion:    "2.0.0",
+		XrayState:       "running",
+		FirewallBackend: "nftables",
+		SSHPort:         22282,
+	})
+
+	afterHB, err := nodeSvc.GetById(nodeID)
+	if err != nil {
+		t.Fatalf("GetById after heartbeat: %v", err)
+	}
+	if afterHB.FwSshPort != 33022 || !afterHB.FwSshPortCustom {
+		t.Fatalf("expected manual FwSshPort=33022 preserved over heartbeat, got port=%d custom=%v", afterHB.FwSshPort, afterHB.FwSshPortCustom)
 	}
 }

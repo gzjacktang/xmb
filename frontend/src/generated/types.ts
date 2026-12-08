@@ -382,6 +382,7 @@ export interface Node {
   fwEnabled: boolean;
   fwSshEnabled: boolean;
   fwSshPort: number;
+  fwSshPortCustom: boolean;
   guid: string;
   id: number;
   inboundCount: number;
@@ -442,6 +443,7 @@ export interface NodeFirewallView {
   customRules: FirewallRule[];
   desiredHash: string;
   desiredRuleset: string;
+  detectedSshPort?: number;
   fwAutoEnabled: boolean;
   fwCustomEnabled: boolean;
   fwEnabled: boolean;

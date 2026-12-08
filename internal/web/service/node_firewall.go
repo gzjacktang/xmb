@@ -26,27 +26,28 @@ var (
 )
 
 type NodeFirewallSettingsInput struct {
-	FwEnabled       *bool `json:"fwEnabled"`
-	FwSshPort       *int  `json:"fwSshPort"`
-	FwSshEnabled    *bool `json:"fwSshEnabled"`
-	FwAutoEnabled   *bool `json:"fwAutoEnabled"`
-	FwCustomEnabled *bool `json:"fwCustomEnabled"`
+	FwEnabled       *bool `json:"fwEnabled" form:"fwEnabled"`
+	FwSshPort       *int  `json:"fwSshPort" form:"fwSshPort"`
+	FwSshEnabled    *bool `json:"fwSshEnabled" form:"fwSshEnabled"`
+	FwAutoEnabled   *bool `json:"fwAutoEnabled" form:"fwAutoEnabled"`
+	FwCustomEnabled *bool `json:"fwCustomEnabled" form:"fwCustomEnabled"`
 }
 
 type FirewallRuleInput struct {
-	Action   string `json:"action"`
-	Proto    string `json:"proto"`
-	PortFrom int    `json:"portFrom"`
-	PortTo   int    `json:"portTo"`
-	Source   string `json:"source"`
-	Remark   string `json:"remark"`
-	Enable   *bool  `json:"enable"`
+	Action   string `json:"action" form:"action"`
+	Proto    string `json:"proto" form:"proto"`
+	PortFrom int    `json:"portFrom" form:"portFrom"`
+	PortTo   int    `json:"portTo" form:"portTo"`
+	Source   string `json:"source" form:"source"`
+	Remark   string `json:"remark" form:"remark"`
+	Enable   *bool  `json:"enable" form:"enable"`
 }
 
 type NodeFirewallView struct {
 	NodeID           int                   `json:"nodeId"`
 	FwEnabled        bool                  `json:"fwEnabled"`
 	FwSshPort        int                   `json:"fwSshPort"`
+	DetectedSshPort  int                   `json:"detectedSshPort,omitempty"`
 	FwSshEnabled     bool                  `json:"fwSshEnabled"`
 	FwAutoEnabled    bool                  `json:"fwAutoEnabled"`
 	FwCustomEnabled  bool                  `json:"fwCustomEnabled"`
@@ -366,6 +367,24 @@ func (s *NodeService) GetNodeFirewallView(ctx context.Context, nodeID int) (*Nod
 	view.Pending = live.Pending
 	view.PendingHash = live.PendingHash
 	view.RollbackDeadline = live.RollbackDeadline
+	if live.DetectedSSHPort >= 1 && live.DetectedSSHPort <= 65535 {
+		view.DetectedSshPort = live.DetectedSSHPort
+		if !node.FwSshPortCustom && node.FwSshPort != live.DetectedSSHPort {
+			if db := database.GetDB(); db != nil {
+				_ = db.Model(&model.Node{}).
+					Where("id = ? AND COALESCE(fw_ssh_port_custom, ?) = ?", node.Id, false, false).
+					Update("fw_ssh_port", live.DetectedSSHPort).Error
+			}
+			node.FwSshPort = live.DetectedSSHPort
+			if rebuiltRuleset, rebuiltHash, rebuiltSafety, rebuiltAuto, rErr := s.BuildNodeDesiredFirewall(node, customRows); rErr == nil {
+				view.FwSshPort = live.DetectedSSHPort
+				view.SafetyRules = rebuiltSafety
+				view.AutoRules = rebuiltAuto
+				view.DesiredRuleset = rebuiltRuleset
+				view.DesiredHash = rebuiltHash
+			}
+		}
+	}
 
 	if strings.TrimSpace(view.AppliedRuleset) == "" && !node.FwEnabled {
 		view.HasDiff = false
@@ -389,6 +408,7 @@ func (s *NodeService) UpdateNodeFirewallSettings(nodeID int, in NodeFirewallSett
 			return nil, common.NewError("SSH 端口必须在 1–65535 之间")
 		}
 		updates["fw_ssh_port"] = *in.FwSshPort
+		updates["fw_ssh_port_custom"] = true
 	}
 	if in.FwSshEnabled != nil {
 		updates["fw_ssh_enabled"] = *in.FwSshEnabled

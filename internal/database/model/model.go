@@ -515,6 +515,7 @@ type Node struct {
 	QuotaExceeded       bool     `json:"quotaExceeded" gorm:"column:quota_exceeded;default:false"`
 	FwEnabled           bool     `json:"fwEnabled" form:"fwEnabled" gorm:"column:fw_enabled;default:false"`
 	FwSshPort           int      `json:"fwSshPort" form:"fwSshPort" gorm:"column:fw_ssh_port;default:22"`
+	FwSshPortCustom     bool     `json:"fwSshPortCustom" form:"fwSshPortCustom" gorm:"column:fw_ssh_port_custom;default:false"`
 	FwSshEnabled        bool     `json:"fwSshEnabled" form:"fwSshEnabled" gorm:"column:fw_ssh_enabled;default:true"`
 	FwAutoEnabled       bool     `json:"fwAutoEnabled" form:"fwAutoEnabled" gorm:"column:fw_auto_enabled;default:true"`
 	FwCustomEnabled     bool     `json:"fwCustomEnabled" form:"fwCustomEnabled" gorm:"column:fw_custom_enabled;default:true"`

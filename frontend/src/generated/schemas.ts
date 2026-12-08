@@ -1551,6 +1551,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "fwSshPort": {
         "type": "integer"
       },
+      "fwSshPortCustom": {
+        "type": "boolean"
+      },
       "guid": {
         "description": "Guid is the remote panel's stable self-identifier (its panelGuid),\nlearned from each heartbeat. It is the globally stable node identity used\nto attribute online clients/inbounds to the physical node across a chain\nof nodes (#4983); panel-local autoincrement ids don't survive a hop.\nObserved-state only — never user-edited.",
         "type": "string"
@@ -1760,6 +1763,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "fwEnabled",
       "fwSshEnabled",
       "fwSshPort",
+      "fwSshPortCustom",
       "guid",
       "id",
       "inboundCount",
@@ -1845,6 +1849,9 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "desiredRuleset": {
         "type": "string"
+      },
+      "detectedSshPort": {
+        "type": "integer"
       },
       "fwAutoEnabled": {
         "type": "boolean"

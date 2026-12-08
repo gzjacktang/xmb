@@ -203,7 +203,7 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 
 func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 	guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
-	fwBackend, fwHash := c.supervisor.FirewallBackendAndHash()
+	fwBackend, fwHash, sshPort := c.supervisor.FirewallBackendAndHash()
 	hello := agentproto.HelloPayload{
 		NodeGuid:        guid,
 		AgentVersion:    config.GetPanelVersion(),
@@ -215,6 +215,7 @@ func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 		OS:              c.hostOS,
 		FirewallBackend: fwBackend,
 		FirewallHash:    fwHash,
+		SSHPort:         sshPort,
 	}
 	wire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", hello)
 	if err != nil {
@@ -232,7 +233,7 @@ func (c *AgentClient) heartbeatLoop(ctx context.Context, writeFrame func([]byte)
 			return
 		case <-ticker.C:
 			guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
-			fwBackend, fwHash := c.supervisor.FirewallBackendAndHash()
+			fwBackend, fwHash, sshPort := c.supervisor.FirewallBackendAndHash()
 			hb := agentproto.HeartbeatPayload{
 				NodeGuid:        guid,
 				AgentVersion:    config.GetPanelVersion(),
@@ -244,6 +245,7 @@ func (c *AgentClient) heartbeatLoop(ctx context.Context, writeFrame func([]byte)
 				OS:              c.hostOS,
 				FirewallBackend: fwBackend,
 				FirewallHash:    fwHash,
+				SSHPort:         sshPort,
 			}
 			wire, err := agentproto.MarshalEnvelope(agentproto.KindHeartbeat, "", "", true, "", hb)
 			if err != nil {

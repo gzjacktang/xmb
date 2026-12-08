@@ -55,6 +55,7 @@ type StatusSnapshot struct {
 	UfwRules         []UFWParsedRule `json:"ufwRules"`
 	Ruleset          string          `json:"ruleset"`
 	Hash             string          `json:"hash"`
+	DetectedSSHPort  int             `json:"detectedSshPort,omitempty" example:"22"`
 	Pending          bool            `json:"pending" example:"false"`
 	PendingHash      string          `json:"pendingHash,omitempty"`
 	RollbackDeadline int64           `json:"rollbackDeadline,omitempty"`
@@ -68,6 +69,7 @@ type Manager struct {
 
 	run      CommandRunner
 	lookPath LookPathFunc
+	hermetic bool
 	onChange func(confirmedEnabled bool, confirmedHash string)
 
 	mu               sync.Mutex
@@ -78,6 +80,8 @@ type Manager struct {
 	previousEnabled  bool
 	rollbackDeadline time.Time
 	generation       uint64
+	cachedSSHPort    int
+	cachedSSHAt      time.Time
 }
 
 func NewManager(dir string, onChange func(confirmedEnabled bool, confirmedHash string)) *Manager {
@@ -95,6 +99,8 @@ func NewManager(dir string, onChange func(confirmedEnabled bool, confirmedHash s
 func (m *Manager) SetHooksForTest(run CommandRunner, look LookPathFunc) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.hermetic = true
+	m.cachedSSHPort = 0
 	if run != nil {
 		m.run = run
 	}
@@ -142,6 +148,7 @@ func (m *Manager) Status() StatusSnapshot {
 	confPath := m.confPath
 	look := m.lookPath
 	runner := m.run
+	hermetic := m.hermetic
 	m.mu.Unlock()
 
 	var ruleset string
@@ -178,15 +185,71 @@ func (m *Manager) Status() StatusSnapshot {
 		UfwRules:         ufwRules,
 		Ruleset:          ruleset,
 		Hash:             hash,
+		DetectedSSHPort:  m.detectSSHPortFresh(runner, look, hermetic),
 		Pending:          pending,
 		PendingHash:      pendingHash,
 		RollbackDeadline: deadlineMs,
 	}
 }
 
+func (m *Manager) detectSSHPortFresh(runner CommandRunner, look LookPathFunc, hermetic bool) int {
+	p := detectSSHPort(runner, look, hermetic)
+	m.mu.Lock()
+	m.cachedSSHPort = p
+	m.cachedSSHAt = time.Now()
+	m.mu.Unlock()
+	return p
+}
+
+func (m *Manager) DetectSSHPortCached() int {
+	m.mu.Lock()
+	cached := m.cachedSSHPort
+	cachedAt := m.cachedSSHAt
+	runner := m.run
+	look := m.lookPath
+	hermetic := m.hermetic
+	m.mu.Unlock()
+	if cached > 0 && time.Since(cachedAt) < 60*time.Second {
+		return cached
+	}
+	return m.detectSSHPortFresh(runner, look, hermetic)
+}
+
+func (m *Manager) CurrentBackendHashAndSSH() (backend string, hash string, sshPort int) {
+	m.mu.Lock()
+	confPath := m.confPath
+	look := m.lookPath
+	runner := m.run
+	m.mu.Unlock()
+
+	var ruleset string
+	if raw, err := os.ReadFile(confPath); err == nil {
+		ruleset = string(raw)
+	}
+	hash = HashRuleset(ruleset)
+
+	_, nftErr := look("nft")
+	ufwActive := false
+	if _, ufwErr := look("ufw"); ufwErr == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		out, runErr := runner(ctx, "ufw", "status", "numbered")
+		cancel()
+		if runErr == nil {
+			ufwActive, _ = ParseUFWNumberedStatus(out)
+		}
+	}
+	backend = "none"
+	if ufwActive {
+		backend = "ufw-active"
+	} else if nftErr == nil {
+		backend = "nftables"
+	}
+	return backend, hash, m.DetectSSHPortCached()
+}
+
 func (m *Manager) CurrentBackendAndHash() (backend string, hash string) {
-	st := m.Status()
-	return st.Backend, st.Hash
+	b, h, _ := m.CurrentBackendHashAndSSH()
+	return b, h
 }
 
 func (m *Manager) Apply(req ApplyRequest, wasEnabled bool) (*ApplyResult, error) {

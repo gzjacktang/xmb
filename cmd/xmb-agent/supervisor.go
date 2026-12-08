@@ -208,9 +208,9 @@ func (s *XraySupervisor) ensureFirewallManager() *nftfw.Manager {
 	return s.fwMgr
 }
 
-func (s *XraySupervisor) FirewallBackendAndHash() (string, string) {
+func (s *XraySupervisor) FirewallBackendAndHash() (string, string, int) {
 	mgr := s.ensureFirewallManager()
-	return mgr.CurrentBackendAndHash()
+	return mgr.CurrentBackendHashAndSSH()
 }
 
 func (s *XraySupervisor) GetFirewall() (*agentproto.GetFirewallResult, error) {

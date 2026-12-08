@@ -124,7 +124,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
     onUpdated();
   };
 
-  const updateSettings = async (patch: Record<string, unknown>) => {
+  const updateSettings = async (patch: Record<string, unknown>): Promise<boolean> => {
     setSavingSettings(true);
     try {
       const msg = await HttpUtil.post(`/panel/api/nodes/firewall/settings/${node.id}`, patch, {
@@ -132,22 +132,26 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
       });
       if (msg.success) {
         invalidateFw();
-      } else {
-        getMessage().error(msg.msg || '更新防火墙设置失败');
+        return true;
       }
+      getMessage().error(msg.msg || '更新防火墙设置失败');
+      return false;
     } finally {
       setSavingSettings(false);
     }
   };
 
-  const handleSaveSshPort = async () => {
-    const portNum = Math.trunc(Number(sshPortInput) || 0);
+  const handleSaveSshPort = async (overridePort?: number) => {
+    const portNum = Math.trunc(Number(overridePort ?? sshPortInput) || 0);
     if (portNum < 1 || portNum > 65535) {
       getMessage().error('SSH 端口必须在 1–65535 之间');
       return;
     }
-    await updateSettings({ fwSshPort: portNum });
-    getMessage().success(`已将 SSH 保底端口设为 ${portNum}`);
+    const ok = await updateSettings({ fwSshPort: portNum });
+    if (ok) {
+      setSshPortInput(String(portNum));
+      getMessage().success(`已将 SSH 保底端口设为 ${portNum}`);
+    }
   };
 
   const openAddRule = () => {
@@ -473,28 +477,46 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
             </InnerTile>
           ) : null}
 
-          <div className="flex items-end gap-2">
-            <label className="block flex-1 space-y-1">
-              <span className="text-xs text-[color:var(--xmb-text-muted)]">节点 SSH 端口</span>
-              <Input
-                type="number"
-                min={1}
-                max={65535}
-                value={sshPortInput}
-                onChange={(e) => setSshPortInput(e.target.value)}
-                className="h-8 tabular-nums"
-              />
-            </label>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={savingSettings}
-              onClick={() => {
-                void handleSaveSshPort();
-              }}
-            >
-              保存端口
-            </Button>
+          <div className="space-y-1.5">
+            <div className="flex items-end gap-2">
+              <label className="block flex-1 space-y-1">
+                <span className="text-xs text-[color:var(--xmb-text-muted)]">节点 SSH 端口</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={sshPortInput}
+                  onChange={(e) => setSshPortInput(e.target.value)}
+                  className="h-8 tabular-nums"
+                />
+              </label>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={savingSettings}
+                onClick={() => {
+                  void handleSaveSshPort();
+                }}
+              >
+                保存端口
+              </Button>
+            </div>
+            {view.detectedSshPort &&
+            view.detectedSshPort > 0 &&
+            view.detectedSshPort !== view.fwSshPort ? (
+              <div className="flex items-center justify-between text-[11px] text-[color:var(--xmb-warn)]">
+                <span>检测到节点实际 SSH 监听端口：{view.detectedSshPort}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleSaveSshPort(view.detectedSshPort);
+                  }}
+                  className="font-medium underline cursor-pointer"
+                >
+                  一键填入并保存
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-2">
