@@ -32,7 +32,11 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
-const agentInstallScriptURL = "https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh"
+const (
+	agentInstallScriptURL = "https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh"
+	defaultNodeAPIJSON    = `{"tag":"api","services":["HandlerService","LoggerService","StatsService","RoutingService"]}`
+	defaultNodePolicyJSON = `{"system":{"statsInboundDownlink":true,"statsInboundUplink":true,"statsOutboundDownlink":true,"statsOutboundUplink":true},"levels":{"0":{"statsUserUplink":true,"statsUserDownlink":true,"statsUserOnline":true}}}`
+)
 
 var nodeXrayVersionRegex = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
@@ -1053,8 +1057,8 @@ func (s *NodeService) buildNodeXrayConfigWithSetting(nodeID int, setting *model.
 
 	cfg := &xray.Config{
 		LogConfig:       json_util.RawMessage(`{"loglevel":"warning","access":"","error":""}`),
-		API:             ensureAPIServices(nil),
-		Policy:          ensureStatsPolicy(nil),
+		API:             ensureAPIServices(json_util.RawMessage(defaultNodeAPIJSON)),
+		Policy:          ensureStatsPolicy(json_util.RawMessage(defaultNodePolicyJSON)),
 		Stats:           json_util.RawMessage(`{}`),
 		InboundConfigs:  builtInbounds,
 		OutboundConfigs: json_util.RawMessage(defaultNodeOutboundsJSON),

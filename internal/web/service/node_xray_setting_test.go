@@ -134,6 +134,18 @@ func TestNodeXraySettingSaveAndBuildConfigInvariants(t *testing.T) {
 		if len(cfg.DNSConfig) == 0 {
 			t.Fatalf("expected DNSConfig to be populated")
 		}
+
+		var apiCfg map[string]any
+		if err := json.Unmarshal(cfg.API, &apiCfg); err != nil || apiCfg == nil {
+			t.Fatalf("expected non-null API config in BuildNodeXrayConfig, got %q (%v)", string(cfg.API), err)
+		}
+		if apiCfg["tag"] != "api" {
+			t.Fatalf("expected API tag=api, got %+v", apiCfg)
+		}
+		var policyCfg map[string]any
+		if err := json.Unmarshal(cfg.Policy, &policyCfg); err != nil || policyCfg == nil {
+			t.Fatalf("expected non-null Policy config in BuildNodeXrayConfig, got %q (%v)", string(cfg.Policy), err)
+		}
 	})
 
 	t.Run("duplicate_outbound_tag_rejected", func(t *testing.T) {

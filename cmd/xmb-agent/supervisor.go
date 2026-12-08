@@ -1519,24 +1519,27 @@ func (s *XraySupervisor) withLocalAPIInbound(cfg *xray.Config) *xray.Config {
 		inbounds = append(inbounds, ib)
 	}
 	out.InboundConfigs = inbounds
-	if len(out.API) == 0 {
+	if isEmptyRawJSON(out.API) {
 		out.API = json_util.RawMessage(`{"tag":"api","services":["HandlerService","LoggerService","StatsService","RoutingService"]}`)
 	}
-	if len(out.Stats) == 0 {
+	if isEmptyRawJSON(out.Stats) {
 		out.Stats = json_util.RawMessage(`{}`)
 	}
-	if len(out.Policy) == 0 {
+	if isEmptyRawJSON(out.Policy) {
 		out.Policy = json_util.RawMessage(`{"system":{"statsInboundDownlink":true,"statsInboundUplink":true,"statsOutboundDownlink":true,"statsOutboundUplink":true},"levels":{"0":{"statsUserUplink":true,"statsUserDownlink":true,"statsUserOnline":true}}}`)
 	}
-	if len(out.OutboundConfigs) == 0 {
+	if isEmptyRawJSON(out.OutboundConfigs) {
 		out.OutboundConfigs = json_util.RawMessage(`[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"blocked"}]`)
 	}
-	if len(out.RouterConfig) == 0 {
+	if isEmptyRawJSON(out.RouterConfig) {
 		out.RouterConfig = json_util.RawMessage(`{"domainStrategy":"AsIs","rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"}]}`)
 	}
 	logMap := map[string]any{"loglevel": "warning"}
-	if len(out.LogConfig) > 0 {
+	if !isEmptyRawJSON(out.LogConfig) {
 		_ = json.Unmarshal(out.LogConfig, &logMap)
+		if logMap == nil {
+			logMap = map[string]any{"loglevel": "warning"}
+		}
 	}
 	if _, hasAccess := logMap["access"]; !hasAccess {
 		logMap["access"] = ""
@@ -1548,6 +1551,11 @@ func (s *XraySupervisor) withLocalAPIInbound(cfg *xray.Config) *xray.Config {
 		out.LogConfig = json_util.RawMessage(encodedLog)
 	}
 	return out
+}
+
+func isEmptyRawJSON(raw json_util.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
 }
 
 const maxSupervisorLogLines = 1000

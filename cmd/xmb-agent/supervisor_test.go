@@ -310,3 +310,20 @@ func TestSupervisorForwardRoutingRuleAndProbes(t *testing.T) {
 		t.Fatalf("unexpected probe targets: %+v", gotProbes)
 	}
 }
+
+func TestWithLocalAPIInboundReplacesNullBlocks(t *testing.T) {
+	sup := &XraySupervisor{apiPort: 19085}
+	var nullWireCfg xray.Config
+	if err := json.Unmarshal([]byte(`{"api":null,"policy":null,"stats":null,"inbounds":[],"outbounds":null,"routing":null,"log":null}`), &nullWireCfg); err != nil {
+		t.Fatalf("unmarshal wire config: %v", err)
+	}
+	runtimeCfg := sup.withLocalAPIInbound(&nullWireCfg)
+	var apiObj map[string]any
+	if err := json.Unmarshal(runtimeCfg.API, &apiObj); err != nil || apiObj == nil || apiObj["tag"] != "api" {
+		t.Fatalf("expected non-null api block with tag=api, got %q (%v)", string(runtimeCfg.API), err)
+	}
+	var policyObj map[string]any
+	if err := json.Unmarshal(runtimeCfg.Policy, &policyObj); err != nil || policyObj == nil {
+		t.Fatalf("expected non-null policy block, got %q (%v)", string(runtimeCfg.Policy), err)
+	}
+}

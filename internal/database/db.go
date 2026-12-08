@@ -629,7 +629,7 @@ func runSeeders(isUsersEmpty bool) error {
 	}
 
 	if empty && isUsersEmpty {
-		seeders := []string{"UserPasswordHash", "ClientsTable", "InboundClientsArrayFix", "InboundClientTgIdFix2", "InboundClientSubIdFix", "FreedomFinalRulesReverseFix", "ApiTokensHash", "LegacyProxySettingsCleanup", "NodeInboundsAdopted", "ResetIpLimitNoFail2ban", "FreedomDomainStrategyFix", "DNSOutboundLegacyKeysFix", "DNSOutboundQTypeZeroFix", "WireguardDomainStrategyFix", "XdnsFinalmaskNamesAddrsFix"}
+		seeders := []string{"UserPasswordHash", "ClientsTable", "InboundClientsArrayFix", "InboundClientTgIdFix2", "InboundClientSubIdFix", "FreedomFinalRulesReverseFix", "ApiTokensHash", "LegacyProxySettingsCleanup", "NodeInboundsAdopted", "AgentNodeApiServiceResync", "ResetIpLimitNoFail2ban", "FreedomDomainStrategyFix", "DNSOutboundLegacyKeysFix", "DNSOutboundQTypeZeroFix", "WireguardDomainStrategyFix", "XdnsFinalmaskNamesAddrsFix"}
 		for _, name := range seeders {
 			if err := db.Create(&model.HistoryOfSeeders{SeederName: name}).Error; err != nil {
 				return err
@@ -758,6 +758,12 @@ func runSeeders(isUsersEmpty bool) error {
 		}
 	}
 
+	if !slices.Contains(seedersHistory, "AgentNodeApiServiceResync") {
+		if err := resyncAgentNodesForApiService(); err != nil {
+			return err
+		}
+	}
+
 	if err := resetIpLimitsWithoutFail2ban(); err != nil {
 		return err
 	}
@@ -774,6 +780,21 @@ func seedNodeInboundsAdopted() error {
 		return err
 	}
 	return db.Create(&model.HistoryOfSeeders{SeederName: "NodeInboundsAdopted"}).Error
+}
+
+func resyncAgentNodesForApiService() error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Node{}).
+			Where("mode = ? OR agent_token_hash <> ''", "agent").
+			Updates(map[string]any{
+				"config_rev":      gorm.Expr("COALESCE(config_rev, 0) + 1"),
+				"config_dirty":    true,
+				"config_dirty_at": time.Now().UnixMilli(),
+			}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.HistoryOfSeeders{SeederName: "AgentNodeApiServiceResync"}).Error
+	})
 }
 
 func resetIpLimitsWithoutFail2ban() error {
