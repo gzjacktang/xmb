@@ -97,10 +97,11 @@ export function MiniTopology({
         return a.sortOrder - b.sortOrder || a.id - b.id;
       });
 
+    const relayIdSet = new Set(relayCandidates.map((n) => n.id));
     const landingCandidates: MiniLandingTarget[] = nodes
       .filter((n) => {
         const r = (n.role || 'landing').toLowerCase();
-        return r === 'landing' || r === 'both' || (fwdByLanding.get(n.id) || 0) > 0;
+        return (r === 'landing' && !relayIdSet.has(n.id)) || (fwdByLanding.get(n.id) || 0) > 0;
       })
       .map((n) => ({
         key: `landing-${n.id}`,
@@ -239,7 +240,7 @@ export function MiniTopology({
       >
         <Waypoints className="h-6 w-6 text-[color:var(--xmb-text-muted)]" />
         <p className="text-xs text-[color:var(--xmb-text-muted)]">
-          暂无节点与转发拓扑，点击进入拓扑画布开始编排
+          暂无节点与转发连线，点击进入节点图开始编排
         </p>
       </div>
     );
@@ -249,7 +250,7 @@ export function MiniTopology({
     <div
       role="button"
       tabIndex={0}
-      aria-label="迷你拓扑缩略图，点击进入拓扑画布"
+      aria-label="节点图缩略图，点击进入节点图"
       onClick={() => navigate('/topology')}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {

@@ -160,7 +160,7 @@ describe('P5 node quota helpers, Overview mini-topology & alerts, and CommandPal
     expect(screen.getByText('28ms')).toBeTruthy();
 
     const miniCanvas = screen.getByRole('button', {
-      name: '迷你拓扑缩略图，点击进入拓扑画布',
+      name: '节点图缩略图，点击进入节点图',
     });
     fireEvent.click(miniCanvas);
 

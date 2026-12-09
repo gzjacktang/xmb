@@ -241,7 +241,7 @@ export default function ForwardsPage() {
           <Button asChild variant="secondary" size="sm">
             <Link to="/topology">
               <Network className="h-4 w-4" />
-              查看拓扑画布
+              查看节点图
             </Link>
           </Button>
           <Button
@@ -440,7 +440,7 @@ export default function ForwardsPage() {
             ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={10} className="px-4 py-12 text-center text-xs text-[color:var(--xmb-text-muted)]">
-                  暂无符合条件的中转转发端口，可点击右上角「新建转发」或在拓扑画布拖线创建
+                  暂无符合条件的中转转发端口，可点击右上角「新建转发」或在节点图拖线创建
                 </td>
               </tr>
             ) : (

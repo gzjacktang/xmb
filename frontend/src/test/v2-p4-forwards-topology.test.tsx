@@ -42,6 +42,23 @@ const relayNodeB: Node = {
   topoY: 260,
 };
 
+const hybridNode: Node = {
+  ...(EXAMPLES.Node as Node),
+  id: 13,
+  name: 'HK-Hybrid-03',
+  mode: 'agent',
+  role: 'both',
+  status: 'online',
+  enable: true,
+  countryCode: 'HK',
+  publicHost: 'hk3.example.com',
+  provider: 'HKIX',
+  forwardCount: 0,
+  inboundCount: 1,
+  topoX: 80,
+  topoY: 420,
+};
+
 const landingNode: Node = {
   ...(EXAMPLES.Node as Node),
   id: 21,
@@ -100,7 +117,7 @@ const sampleForward: Forward = {
 function mockTopologyEndpoints() {
   vi.spyOn(HttpUtil, 'get').mockImplementation(async (url: string) => {
     if (url === '/panel/api/nodes/list') {
-      return { success: true, msg: '', obj: [relayNodeA, relayNodeB, landingNode] };
+      return { success: true, msg: '', obj: [relayNodeA, relayNodeB, hybridNode, landingNode] };
     }
     if (url === '/panel/api/forwards/list') {
       return { success: true, msg: '', obj: [sampleForward] };
@@ -350,10 +367,12 @@ describe('XMB v2 P4 forwards page, node forwards tab, and React Flow topology', 
     );
 
     await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '节点图' })).toBeTruthy();
       expect(screen.getByText('SH-Relay-01')).toBeTruthy();
       expect(screen.getByText('JP-Landing-20')).toBeTruthy();
     });
 
+    expect(screen.getAllByText('HK-Hybrid-03')).toHaveLength(1);
     expect(screen.getByText('JP-VLESS-Reality')).toBeTruthy();
 
     await waitFor(() => {

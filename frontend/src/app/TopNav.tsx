@@ -18,7 +18,7 @@ import { HttpUtil } from '@/utils';
 
 const NAV_ITEMS = [
   { to: '/', label: '总览', icon: Activity, end: true },
-  { to: '/topology', label: '拓扑', icon: Network, end: false },
+  { to: '/topology', label: '节点图', icon: Network, end: false },
   { to: '/nodes', label: '节点', icon: Server, end: false },
   { to: '/forwards', label: '转发', icon: ArrowLeftRight, end: false },
   { to: '/users', label: '用户', icon: Users, end: false },

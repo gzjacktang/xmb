@@ -22,8 +22,8 @@ import { Badge } from '@/components/ui/badge';
 import { Flag, RoleBadge, StatusDot } from '@/components/xmb/NodeBadges';
 
 const QUICK_ROUTES = [
-  { path: '/', label: '总览仪表盘', desc: 'KPI、迷你拓扑、节点卡片与实时告警' },
-  { path: '/topology', label: '拓扑画布', desc: '中转与落地节点可视化拖线编排' },
+  { path: '/', label: '总览仪表盘', desc: 'KPI、节点图概览、节点卡片与实时告警' },
+  { path: '/topology', label: '节点图', desc: '中转与落地节点可视化拖线编排' },
   { path: '/nodes', label: '节点管理', desc: '新增节点、安装命令、配置同步与入站管理' },
   { path: '/forwards', label: '转发端口', desc: '全部中转端口汇总与批量操作' },
   { path: '/users', label: '用户与订阅', desc: '全局客户端、配额到期与一键复制订阅' },

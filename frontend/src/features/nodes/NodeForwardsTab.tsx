@@ -282,7 +282,7 @@ export function NodeForwardsTab({
 
           {incomingForwards.length === 0 ? (
             <GlassCard className="py-10 text-center text-xs text-[color:var(--xmb-text-muted)]">
-              暂无中转节点转发至本节点，可前往拓扑画布从中转节点拖线到本节点入站
+              暂无中转节点转发至本节点，可前往节点图从中转节点拖线到本节点入站
             </GlassCard>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

@@ -287,14 +287,14 @@ export default function OverviewPage() {
         <GlassCard className="lg:col-span-2 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-[color:var(--xmb-text)]">迷你拓扑概览</h2>
+              <h2 className="text-sm font-semibold text-[color:var(--xmb-text)]">节点图概览</h2>
               <p className="text-xs text-[color:var(--xmb-text-muted)]">
-                中转入口与落地节点分布预览（点击进入完整拓扑画布）
+                中转入口与落地节点分布预览（点击进入完整节点图）
               </p>
             </div>
             <Button asChild variant="secondary" size="sm">
               <Link to="/topology">
-                打开拓扑
+                打开节点图
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </Button>

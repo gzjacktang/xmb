@@ -232,10 +232,10 @@ export default function TopologyPage() {
     const relayList = nodes.filter(
       (n) => n.role === 'relay' || n.role === 'both' || relayReferencedIds.has(n.id),
     );
+    const relayIdSet = new Set(relayList.map((n) => n.id));
     const landingRaw = nodes.filter(
       (n) =>
-        (n.role || 'landing') === 'landing' ||
-        n.role === 'both' ||
+        (!relayIdSet.has(n.id) && (n.role || 'landing') === 'landing') ||
         landingReferencedIds.has(n.id),
     );
 
@@ -713,7 +713,7 @@ export default function TopologyPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-bold text-[color:var(--xmb-text)]">中转与落地拓扑画布</h1>
+            <h1 className="text-lg font-bold text-[color:var(--xmb-text)]">节点图</h1>
             <Badge tone="purple">
               <Waypoints className="mr-1 inline h-3 w-3" />
               {forwards.length} 条线路
