@@ -453,11 +453,15 @@ func (s *NodeService) normalize(n *model.Node) error {
 	if strings.TrimSpace(n.Address) == "" && n.PublicHost != "" {
 		n.Address = n.PublicHost
 	}
-	addr, err := netsafe.NormalizeHost(n.Address)
-	if err != nil {
-		return common.NewError(err.Error())
+	if strings.TrimSpace(n.Address) == "" && n.IsAgent() {
+		n.Address = ""
+	} else {
+		addr, err := netsafe.NormalizeHost(n.Address)
+		if err != nil {
+			return common.NewError(err.Error())
+		}
+		n.Address = addr
 	}
-	n.Address = addr
 	if n.IsAgent() && n.Port <= 0 {
 		n.Port = 443
 	}

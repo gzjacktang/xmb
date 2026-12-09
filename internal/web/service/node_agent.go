@@ -555,6 +555,7 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 	db := database.GetDB()
 	if remoteIP != "" {
 		_ = db.Model(model.Node{}).Where("id = ? AND (public_host IS NULL OR public_host = '')", nodeID).Update("public_host", remoteIP).Error
+		_ = db.Model(model.Node{}).Where("id = ? AND (address IS NULL OR address = '')", nodeID).Update("address", remoteIP).Error
 	}
 	if hello.SSHPort >= 1 && hello.SSHPort <= 65535 {
 		_ = db.Model(model.Node{}).
