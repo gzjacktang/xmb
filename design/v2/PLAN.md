@@ -142,5 +142,16 @@ flowchart LR
 - ✅ 防火墙三组命名与端口互斥：统一命名为「保护组 / 自动关联组 / 自定义组」；保护组端口不出现在后两组（含 UFW 接管导入自动过滤），已在保护组或自动关联组中的端口禁止在自定义组再次添加或操作（v2.0.1 测试确认）。
 - ✅ 用户与入站默认值调整：新增全局订阅用户允许不挂载任何节点入站直接创建（后续按需挂载）；新建入站表单「流量嗅探 Sniffing」默认关闭（v2.0.1 测试确认）。
 
+### 已确认（2026-12-09 v2.0.2 测试补充）
+- ✅ 新增被控节点时「对外连接地址」允许留空：创建时跳过地址校验，Agent 首次握手时用远端出口 IP 回填 `address` 与 `public_host`；填写了才做格式校验。
+- ✅ 被控端（`xmb-agent`）随主控自动升级：
+  - **版本比对**：Agent 握手上报 `agentVersion`，与主控自身版本（正式版 `vX.Y.Z`）不一致且低于主控时视为「待升级」；主控为开发版（`dev+<commit>`）时不自动升级，避免拉到与主控不一致的滚动构建。
+  - **新增 RPC `upgrade_agent`**：参照 `upgrade_xray`，从 GitHub Release 下载与主控**同版本**的 `xmb-agent-linux-amd64.tar.gz`，校验同目录 `.sha256` 后只替换 `/usr/local/xmb-agent/xmb-agent` 二进制（不动 Xray 与 geo 数据，Xray 版本仍由「远程 Xray 升级」单独管理）；替换前先执行新二进制 `-version` 自检，旧版保留为 `xmb-agent.bak`。
+  - **重启**：Agent 回复主控后优雅退出，由 `xmb-agent.service`（`Restart=always`）拉起新版本。
+  - **失败回滚**：升级标记写入 `/etc/xmb-agent/upgrade.json`；新版启动后 3 分钟内未能与主控建立稳定会话，或连续 3 次启动都未确认成功，则自动恢复 `xmb-agent.bak` 并重启，回滚原因在下次握手时上报给主控显示。
+  - **触发方式**：设置里新增「自动升级被控端」开关（`agentAutoUpgrade`，默认开），开启时 Agent 握手发现版本落后即自动下发；同一目标版本失败后不再自动重试，节点详情保留「升级 Agent」手动按钮与升级状态显示。
+  - **协议兼容**：主控接受 `[MinCompatibleProtocolVersion, ProtocolVersion]` 区间内的 Agent 协议版本；`upgrade_agent` 的请求/响应格式视为长期稳定接口，后续协议升级不得破坏，保证旧 Agent 总能收到升级指令。
+  - **过渡**：`v2.0.2` 及更早的 Agent 没有 `upgrade_agent`，主控收到 `unsupported method` 时标记为「需手动重装」，升级到 `v2.0.3` 需在被控 VPS 上手动重跑一次 `install-agent.sh`；之后即可自动跟随。
+
 ### 待确认
 - 暂无，可以按 P0 第 8 节开工。
