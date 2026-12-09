@@ -18,7 +18,7 @@ func TestAlertServiceComputesAllP5AlertCategories(t *testing.T) {
 	fwdSvc := &ForwardService{}
 	alertSvc := &AlertService{}
 
-	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	nowMs := now.UnixMilli()
 
 	offlineProv, err := nodeSvc.CreateAgentNode(NodeFormInput{
