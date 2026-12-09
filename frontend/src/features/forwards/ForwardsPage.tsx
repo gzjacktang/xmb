@@ -80,10 +80,7 @@ export default function ForwardsPage() {
     }
   }, [searchParams, setSearchParams]);
 
-  const relayNodes = useMemo(
-    () => nodes.filter((n) => n.role === 'relay' || n.role === 'both' || n.forwardCount > 0),
-    [nodes],
-  );
+  const relayNodes = useMemo(() => nodes, [nodes]);
 
   const kpi = useMemo(() => {
     let active = 0;
@@ -101,7 +98,10 @@ export default function ForwardsPage() {
           latCount += 1;
         }
       }
-      if (f.autoDisabled || (f.enable && f.consecutiveFails >= 3)) {
+      if (
+        f.autoDisabled ||
+        (f.enable && (f.consecutiveFails >= 3 || Boolean(f.upstreamBrokenReason)))
+      ) {
         abnormal += 1;
       }
       liveUp += f.liveUp || 0;
@@ -135,6 +135,8 @@ export default function ForwardsPage() {
           (f.clientEmail || '').toLowerCase().includes(q) ||
           (f.relayNodeName || '').toLowerCase().includes(q) ||
           (f.landingNodeName || '').toLowerCase().includes(q) ||
+          (f.terminalNodeName || '').toLowerCase().includes(q) ||
+          (f.chainDisplay || '').toLowerCase().includes(q) ||
           (f.targetInboundRemark || '').toLowerCase().includes(q) ||
           f.targetHost.toLowerCase().includes(q);
         if (!hit) return false;
@@ -386,8 +388,7 @@ export default function ForwardsPage() {
               size="sm"
               disabled={bulkRunning}
               onClick={() => {
-                const first = nodes.find((n) => n.role === 'relay' || n.role === 'both');
-                setMigrateTargetNodeId(first?.id ?? nodes[0]?.id ?? 0);
+                setMigrateTargetNodeId(nodes[0]?.id ?? 0);
                 setMigrateOpen(true);
               }}
             >
@@ -420,7 +421,7 @@ export default function ForwardsPage() {
                 />
               </th>
               <th className="px-3.5 py-3 font-medium">端口</th>
-              <th className="px-3.5 py-3 font-medium">中转 → 落地入站</th>
+              <th className="px-3.5 py-3 font-medium">转发链路</th>
               <th className="px-3.5 py-3 font-medium">归属 / 备注</th>
               <th className="px-3.5 py-3 font-medium">已用 / 额度</th>
               <th className="px-3.5 py-3 font-medium">到期</th>
@@ -489,11 +490,16 @@ export default function ForwardsPage() {
                           <>
                             <Flag code={f.landingCountryCode} />
                             <Link
-                              to={`/nodes/${f.landingNodeId}/inbounds`}
+                              to={
+                                f.targetForwardId
+                                  ? `/nodes/${f.landingNodeId}/forwards`
+                                  : `/nodes/${f.landingNodeId}/inbounds`
+                              }
                               className="font-medium text-[color:var(--xmb-text)] hover:text-[color:var(--xmb-inbound)]"
                             >
                               {f.landingNodeName}
                             </Link>
+                            {f.targetForwardId ? <Badge tone="amber">多跳</Badge> : null}
                             {f.targetInboundProtocol ? (
                               <Badge tone="primary">{f.targetInboundProtocol.toUpperCase()}</Badge>
                             ) : null}
@@ -505,9 +511,18 @@ export default function ForwardsPage() {
                         )}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-[color:var(--xmb-text-muted)] tabular-nums">
-                        {f.targetInboundRemark ? `${f.targetInboundRemark} · ` : ''}
+                        {f.targetForwardId && f.chainDisplay
+                          ? `${f.chainDisplay} · `
+                          : f.targetInboundRemark
+                            ? `${f.targetInboundRemark} · `
+                            : ''}
                         {f.targetHost}:{f.targetPort}
                       </div>
+                      {f.upstreamBrokenReason ? (
+                        <div className="mt-0.5 text-[11px] text-[color:var(--xmb-danger)]">
+                          {f.upstreamBrokenReason}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-3.5 py-3 text-xs">
                       {f.clientEmail ? (
@@ -563,7 +578,7 @@ export default function ForwardsPage() {
                     </td>
                     <td className="px-3.5 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
-                        {f.targetInboundId ? (
+                        {f.targetInboundId || f.terminalInboundId || f.targetForwardId ? (
                           <Button
                             variant="ghost"
                             size="icon"

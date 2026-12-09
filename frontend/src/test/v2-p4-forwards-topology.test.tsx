@@ -7,8 +7,13 @@ import { EXAMPLES } from '@/generated/examples';
 import type { Forward, Node } from '@/generated/zod';
 import { HttpUtil } from '@/utils';
 import ForwardsPage from '@/features/forwards/ForwardsPage';
+import { ForwardFormDrawer } from '@/features/forwards/ForwardFormDrawer';
+import { NodeFormDrawer } from '@/features/nodes/NodeFormDrawer';
 import { NodeForwardsTab } from '@/features/nodes/NodeForwardsTab';
+import { MiniTopology } from '@/features/overview/MiniTopology';
+import { computeNodeDagLayout } from '@/features/topology/dagLayout';
 import TopologyPage from '@/features/topology/TopologyPage';
+import { loadClientShareLinks } from '@/lib/clients/share-links';
 
 const relayNodeA: Node = {
   ...(EXAMPLES.Node as Node),
@@ -392,5 +397,187 @@ describe('XMB v2 P4 forwards page, node forwards tab, and React Flow topology', 
       expect(screen.getByText(/线路 TCPing 延迟与丢包/)).toBeTruthy();
       expect(screen.getByText(/经过此中转的分享链接/)).toBeTruthy();
     });
+  });
+
+  it('layers multi-hop DAG into entry -> relay -> landing + direct zone with single card per node', async () => {
+    const gmHk: Node = { ...(EXAMPLES.Node as Node), id: 31, name: 'GM HK', countryCode: 'HK', enable: true, status: 'online' };
+    const akariHk: Node = { ...(EXAMPLES.Node as Node), id: 32, name: 'Akari HK', countryCode: 'HK', enable: true, status: 'online' };
+    const akariTw: Node = { ...(EXAMPLES.Node as Node), id: 33, name: 'Akari TW', countryCode: 'TW', enable: true, status: 'online', inboundCount: 1 };
+    const usDirect: Node = { ...(EXAMPLES.Node as Node), id: 34, name: 'US Direct', countryCode: 'US', enable: true, status: 'online', inboundCount: 2 };
+
+    const hop2: Forward = {
+      ...(EXAMPLES.Forward as Forward),
+      id: 202,
+      relayNodeId: 32,
+      relayNodeName: 'Akari HK',
+      listenPort: 30202,
+      targetInboundId: 601,
+      landingNodeId: 33,
+      landingNodeName: 'Akari TW',
+      targetHost: 'akari-tw.example.com',
+      targetPort: 443,
+      chainDisplay: 'Akari HK → Akari TW',
+      enable: true,
+      autoDisabled: false,
+      latencyMs: 18,
+    };
+    const hop1: Forward = {
+      ...(EXAMPLES.Forward as Forward),
+      id: 201,
+      relayNodeId: 31,
+      relayNodeName: 'GM HK',
+      listenPort: 30101,
+      targetInboundId: null,
+      targetForwardId: 202,
+      landingNodeId: 32,
+      landingNodeName: 'Akari HK',
+      terminalInboundId: 601,
+      terminalNodeId: 33,
+      terminalNodeName: 'Akari TW',
+      targetHost: 'akari-hk.example.com',
+      targetPort: 30202,
+      chainDisplay: 'GM HK → Akari HK → Akari TW',
+      enable: true,
+      autoDisabled: false,
+      latencyMs: 11,
+    };
+
+    const dag = computeNodeDagLayout([gmHk, akariHk, akariTw, usDirect], [hop1, hop2]);
+    expect(dag.columns).toHaveLength(3);
+    expect(dag.columns[0].title).toBe('入口列');
+    expect(dag.columns[0].nodes.map((n) => n.name)).toEqual(['GM HK']);
+    expect(dag.columns[1].title).toBe('中继列');
+    expect(dag.columns[1].nodes.map((n) => n.name)).toEqual(['Akari HK']);
+    expect(dag.columns[2].title).toBe('终点落地列');
+    expect(dag.columns[2].nodes.map((n) => n.name)).toEqual(['Akari TW']);
+    expect(dag.directNodes.map((n) => n.name)).toEqual(['US Direct']);
+
+    renderWithProviders(
+      <MemoryRouter>
+        <MiniTopology nodes={[gmHk, akariHk, akariTw, usDirect]} forwards={[hop1, hop2]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByText('Akari HK')).toHaveLength(1);
+    expect(screen.getByText('11ms')).toBeTruthy();
+    expect(screen.getByText('18ms')).toBeTruthy();
+    expect(screen.getByText('US Direct')).toBeTruthy();
+  });
+
+  it('supports targetForwardId + forceDirectSub in ForwardFormDrawer, removes role selector in NodeFormDrawer, and expands multi-hop share links', async () => {
+    const gmHk: Node = { ...(EXAMPLES.Node as Node), id: 31, name: 'GM HK', publicHost: 'gm.example.com' };
+    const akariHk: Node = { ...(EXAMPLES.Node as Node), id: 32, name: 'Akari HK', publicHost: 'akari-hk.example.com' };
+    const akariTw: Node = { ...(EXAMPLES.Node as Node), id: 33, name: 'Akari TW', publicHost: 'akari-tw.example.com' };
+
+    const hop2: Forward = {
+      ...(EXAMPLES.Forward as Forward),
+      id: 202,
+      relayNodeId: 32,
+      relayNodeName: 'Akari HK',
+      relayPublicHost: 'akari-hk.example.com',
+      listenPort: 30202,
+      targetInboundId: 601,
+      landingNodeId: 33,
+      landingNodeName: 'Akari TW',
+      chainDisplay: 'Akari HK → Akari TW',
+      enable: true,
+      autoDisabled: false,
+    };
+
+    const postSpy = vi.spyOn(HttpUtil, 'post').mockResolvedValue({
+      success: true,
+      msg: 'ok',
+      obj: null,
+    });
+    vi.spyOn(HttpUtil, 'get').mockImplementation(async (url: string) => {
+      if (url === '/panel/api/forwards/list') {
+        return {
+          success: true,
+          msg: '',
+          obj: [
+            hop2,
+            {
+              ...hop2,
+              id: 201,
+              relayNodeId: 31,
+              listenPort: 30101,
+              targetInboundId: null,
+              targetForwardId: 202,
+              forceDirectSub: false,
+            },
+          ],
+        };
+      }
+      if (url === '/panel/api/forwards/links/201') {
+        return {
+          success: true,
+          msg: '',
+          obj: [
+            {
+              clientId: 7,
+              clientEmail: 'alice@example.com',
+              remark: 'GM HK → Akari HK → Akari TW',
+              link: 'vless://uuid@gm.example.com:30101#GM-Akari-TW',
+            },
+          ],
+        };
+      }
+      if (url === '/panel/api/forwards/links/202') {
+        return {
+          success: true,
+          msg: '',
+          obj: [
+            {
+              clientId: 7,
+              clientEmail: 'alice@example.com',
+              remark: 'Akari HK → Akari TW',
+              link: 'vless://uuid@akari-hk.example.com:30202#Akari-TW',
+            },
+          ],
+        };
+      }
+      return { success: true, msg: '', obj: [] };
+    });
+
+    const { unmount } = renderWithProviders(
+      <NodeFormDrawer open={true} onOpenChange={() => {}} mode="add" node={null} onSaved={() => {}} />,
+    );
+    expect(screen.queryByText('节点角色')).toBeNull();
+    unmount();
+
+    renderWithProviders(
+      <ForwardFormDrawer
+        open={true}
+        onOpenChange={() => {}}
+        nodes={[gmHk, akariHk, akariTw]}
+        inbounds={[{ id: 601, remark: 'TW-IB', protocol: 'vless', port: 443, nodeId: 33 }]}
+        forwards={[hop2]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '关联已有转发规则' }));
+    const fwdSelect = screen.getByLabelText('选择目标转发规则') as HTMLSelectElement;
+    expect(fwdSelect.value).toBe('202');
+    expect(screen.getByText(/akari-hk\.example\.com:30202/)).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText('在订阅中强制保留本转发'));
+    fireEvent.click(screen.getByRole('button', { name: '创建并热更新' }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        '/panel/api/forwards/add',
+        expect.objectContaining({
+          relayNodeId: 31,
+          targetInboundId: null,
+          targetForwardId: 202,
+          forceDirectSub: true,
+        }),
+      );
+    });
+
+    const urls = await loadClientShareLinks(
+      { id: 7, email: 'alice@example.com', inboundIds: [601] },
+      { 601: { id: 601, nodeAddress: 'akari-tw.example.com', forceDirectSub: false } },
+    );
+    expect(urls).toEqual(['vless://uuid@gm.example.com:30101#GM-Akari-TW']);
   });
 });

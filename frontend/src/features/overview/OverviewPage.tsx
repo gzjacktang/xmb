@@ -27,7 +27,7 @@ import { NodeCard, NodeRow } from '@/components/xmb/NodeCard';
 import { Flag, nodeTrafficUsed } from '@/components/xmb/NodeBadges';
 import { MiniTopology } from './MiniTopology';
 
-type FilterTab = 'all' | 'landing' | 'relay' | 'offline' | 'quota' | 'sync_error';
+type FilterTab = 'all' | 'offline' | 'quota' | 'sync_error';
 
 export default function OverviewPage() {
   const { data: nodes = [], isLoading } = useNodesQuery();
@@ -39,22 +39,16 @@ export default function OverviewPage() {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   const kpi = useMemo(() => {
-    let landingTotal = 0;
-    let landingOnline = 0;
-    let relayTotal = 0;
+    const totalNodes = nodes.length;
+    let onlineNodes = 0;
     let totalInbounds = 0;
     let totalTraffic = 0;
     let liveUp = 0;
     let liveDown = 0;
 
     for (const n of nodes) {
-      const role = (n.role || 'landing').toLowerCase();
-      if (role === 'landing' || role === 'both') {
-        landingTotal += 1;
-        if (n.enable && n.status === 'online') landingOnline += 1;
-      }
-      if (role === 'relay' || role === 'both') {
-        relayTotal += 1;
+      if (n.mode === 'local' || (n.enable && n.status === 'online')) {
+        onlineNodes += 1;
       }
       totalInbounds += n.inboundCount || 0;
       totalTraffic += nodeTrafficUsed(n);
@@ -65,9 +59,11 @@ export default function OverviewPage() {
     let activeForwards = 0;
     let latSum = 0;
     let latCount = 0;
+    const relayNodeIds = new Set<number>();
     for (const f of forwards) {
       if (f.enable && !f.autoDisabled) {
         activeForwards += 1;
+        relayNodeIds.add(f.relayNodeId);
         if (f.latencyMs > 0 && f.consecutiveFails === 0) {
           latSum += f.latencyMs;
           latCount += 1;
@@ -77,9 +73,9 @@ export default function OverviewPage() {
     const avgForwardLatency = latCount > 0 ? Math.round(latSum / latCount) : 0;
 
     return {
-      landingOnline,
-      landingTotal,
-      relayTotal,
+      onlineNodes,
+      totalNodes,
+      relayNodeCount: relayNodeIds.size,
       activeForwards,
       avgForwardLatency,
       totalInbounds,
@@ -165,6 +161,18 @@ export default function OverviewPage() {
         });
         continue;
       }
+      if (f.upstreamBrokenReason) {
+        list.push({
+          id: `fwd-chain-${f.id}`,
+          level:
+            f.upstreamBrokenReason.includes('删除') || f.upstreamBrokenReason.includes('环路')
+              ? 'danger'
+              : 'warn',
+          category: 'forward',
+          text: `转发端口 ${label} 链路异常：${f.upstreamBrokenReason}`,
+          to: '/forwards',
+        });
+      }
       if (f.consecutiveFails >= 3) {
         list.push({
           id: `fwd-probe-${f.id}`,
@@ -205,9 +213,6 @@ export default function OverviewPage() {
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return nodes.filter((n) => {
-      const role = (n.role || 'landing').toLowerCase();
-      if (filter === 'landing' && role !== 'landing' && role !== 'both') return false;
-      if (filter === 'relay' && role !== 'relay' && role !== 'both') return false;
       if (filter === 'offline' && (n.mode === 'local' || !n.enable || n.status === 'online')) return false;
       if (filter === 'quota') {
         if (!n.quotaExceeded && (!n.quotaBytes || nodeTrafficUsed(n) / n.quotaBytes < 0.8)) {
@@ -240,20 +245,20 @@ export default function OverviewPage() {
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard
-          label="落地节点在线"
-          value={`${kpi.landingOnline}/${kpi.landingTotal}`}
-          subtitle="主控本机与 Agent 落地"
+          label="集群节点在线"
+          value={`${kpi.onlineNodes}/${kpi.totalNodes}`}
+          subtitle="主控本机与被控节点"
           icon={<Server className="h-4 w-4" />}
           accentVar="var(--xmb-online)"
         />
         <StatCard
-          label="中转节点"
-          value={kpi.relayTotal}
-          unit="台"
+          label="活跃转发线路"
+          value={kpi.activeForwards}
+          unit="条"
           subtitle={
             kpi.activeForwards > 0
-              ? `${kpi.activeForwards} 条转发${kpi.avgForwardLatency > 0 ? ` · 均 ${kpi.avgForwardLatency} ms` : ''}`
-              : '入口中转集群'
+              ? `${kpi.relayNodeCount} 台入口节点${kpi.avgForwardLatency > 0 ? ` · 均 ${kpi.avgForwardLatency} ms` : ''}`
+              : '支持单跳与多跳级联'
           }
           icon={<Waypoints className="h-4 w-4" />}
           accentVar="var(--xmb-forward)"
@@ -346,8 +351,6 @@ export default function OverviewPage() {
           {(
             [
               ['all', '全部'],
-              ['landing', '落地'],
-              ['relay', '中转'],
               ['offline', '离线'],
               ['quota', '流量告警'],
               ['sync_error', '同步异常'],

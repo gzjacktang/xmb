@@ -108,7 +108,11 @@ export function NodeForwardsTab({
                   <Flag code={f.landingCountryCode} />
                   {f.landingNodeId ? (
                     <Link
-                      to={`/nodes/${f.landingNodeId}/inbounds`}
+                      to={
+                        f.targetForwardId
+                          ? `/nodes/${f.landingNodeId}/forwards`
+                          : `/nodes/${f.landingNodeId}/inbounds`
+                      }
                       className="hover:text-[color:var(--xmb-inbound)]"
                     >
                       {f.landingNodeName}
@@ -118,6 +122,7 @@ export function NodeForwardsTab({
                       {f.targetHost}:{f.targetPort}
                     </span>
                   )}
+                  {f.targetForwardId ? <Badge tone="amber">多跳</Badge> : null}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[color:var(--xmb-text)]">
@@ -129,7 +134,11 @@ export function NodeForwardsTab({
                     {f.relayNodeName || `#${f.relayNodeId}`}
                   </Link>
                   <ArrowRight className="h-3.5 w-3.5 text-[color:var(--xmb-text-muted)]" />
-                  <span>{f.targetInboundRemark || `:${f.targetPort}`}</span>
+                  <span>
+                    {f.targetForwardId
+                      ? `:${f.targetForwardListenPort || f.targetPort}`
+                      : f.targetInboundRemark || `:${f.targetPort}`}
+                  </span>
                 </span>
               )}
               <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
@@ -141,8 +150,12 @@ export function NodeForwardsTab({
                 {f.targetHost}:{f.targetPort}
               </span>
               {f.clientEmail ? <Badge tone="purple">{f.clientEmail}</Badge> : null}
+              {f.targetForwardId && f.chainDisplay ? <span>· {f.chainDisplay}</span> : null}
               {f.remark ? <span>· {f.remark}</span> : null}
             </div>
+            {f.upstreamBrokenReason ? (
+              <div className="text-xs text-[color:var(--xmb-danger)]">{f.upstreamBrokenReason}</div>
+            ) : null}
           </div>
 
           <Switch
@@ -174,7 +187,7 @@ export function NodeForwardsTab({
         </div>
 
         <div className="flex items-center justify-end gap-1 border-t border-[color:var(--xmb-border-subtle)] pt-2">
-          {f.targetInboundId ? (
+          {f.targetInboundId || f.terminalInboundId || f.targetForwardId ? (
             <Button variant="ghost" size="sm" onClick={() => setLinksForward(f)}>
               <Share2 className="h-3.5 w-3.5" />
               中转链接
@@ -210,8 +223,8 @@ export function NodeForwardsTab({
     );
   };
 
-  const showRelaySection = node.role === 'relay' || node.role === 'both' || outgoingForwards.length > 0;
-  const showLandingSection = node.role !== 'relay' || incomingForwards.length > 0;
+  const showRelaySection = true;
+  const showLandingSection = true;
 
   return (
     <div className="space-y-5">
@@ -300,6 +313,7 @@ export function NodeForwardsTab({
         presetTargetInboundId={presetInboundId}
         nodes={nodes}
         inbounds={inboundOptions}
+        forwards={forwards}
         onSaved={() => void refresh()}
       />
 

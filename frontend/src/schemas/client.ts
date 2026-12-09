@@ -56,6 +56,7 @@ export const InboundOptionSchema = z.object({
   listen: z.string().optional(),
   shareAddr: z.string().optional(),
   shareAddrStrategy: z.string().optional(),
+  forceDirectSub: z.boolean().optional(),
 }).loose();
 
 export const InboundOptionsSchema = z.array(InboundOptionSchema);

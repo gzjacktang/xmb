@@ -251,6 +251,7 @@ export function NodeInboundDrawer({
   const [sniffingEnabled, setSniffingEnabled] = useState(false);
   const [shareAddrStrategy, setShareAddrStrategy] = useState<'node' | 'listen' | 'custom'>('node');
   const [shareAddr, setShareAddr] = useState('');
+  const [forceDirectSub, setForceDirectSub] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [genKeyLoading, setGenKeyLoading] = useState(false);
@@ -401,6 +402,7 @@ export function NodeInboundDrawer({
           : 'node',
       );
       setShareAddr(form.shareAddr || '');
+      setForceDirectSub(Boolean(form.forceDirectSub));
 
       const stream = (form.streamSettings || {}) as Record<string, unknown>;
       const net = typeof stream.network === 'string' ? stream.network : 'tcp';
@@ -524,6 +526,7 @@ export function NodeInboundDrawer({
       setSniffingEnabled(false);
       setShareAddrStrategy('node');
       setShareAddr('');
+      setForceDirectSub(false);
       if (realityPreset) {
         void handleGenerateRealityKeys(true);
       }
@@ -861,6 +864,7 @@ export function NodeInboundDrawer({
       }),
       shareAddrStrategy,
       shareAddr: shareAddrStrategy === 'custom' ? shareAddr.trim() : '',
+      forceDirectSub,
       settings: nextSettings,
       streamSettings: streamSeed,
       sniffing: {
@@ -1829,6 +1833,22 @@ export function NodeInboundDrawer({
                 </div>
                 <Switch checked={enable} onCheckedChange={setEnable} aria-label="启用该入站" />
               </div>
+            </div>
+
+            <div className="xmb-inner flex items-center justify-between px-3.5 py-2.5">
+              <div>
+                <div className="text-sm font-medium text-[color:var(--xmb-text)]">
+                  在订阅中强制保留本项
+                </div>
+                <div className="text-xs text-[color:var(--xmb-text-muted)]">
+                  默认被转发规则指向时自动隐藏直连；开启后即使已配置中转，也在用户订阅中同时导出本入站直连链接
+                </div>
+              </div>
+              <Switch
+                checked={forceDirectSub}
+                onCheckedChange={setForceDirectSub}
+                aria-label="在订阅中强制保留本入站"
+              />
             </div>
 
             <div className="xmb-inner grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">

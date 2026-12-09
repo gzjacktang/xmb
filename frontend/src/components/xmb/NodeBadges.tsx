@@ -46,18 +46,11 @@ export function StatusDot({
   );
 }
 
-export function RoleBadge({ role, isLocal }: { role?: string; isLocal?: boolean }) {
+export function RoleBadge({ isLocal }: { role?: string; isLocal?: boolean }) {
   if (isLocal) {
     return <Badge tone="purple">主控</Badge>;
   }
-  const r = (role || 'landing').toLowerCase();
-  if (r === 'relay') {
-    return <Badge tone="amber">中转</Badge>;
-  }
-  if (r === 'both') {
-    return <Badge tone="green">混合</Badge>;
-  }
-  return <Badge tone="primary">落地</Badge>;
+  return null;
 }
 
 export function Flag({ code, className }: { code?: string; className?: string }) {
@@ -149,6 +142,15 @@ export function forwardStatusBadge(fwd: Forward): { label: string; tone: BadgeTo
       return { label: '到期停用', tone: 'red' };
     }
     return { label: '超额停用', tone: 'red' };
+  }
+  if (fwd.upstreamBrokenReason) {
+    if (
+      fwd.upstreamBrokenReason.includes('删除') ||
+      fwd.upstreamBrokenReason.includes('环路')
+    ) {
+      return { label: '链路中断', tone: 'red' };
+    }
+    return { label: '下游停用', tone: 'amber' };
   }
   if (fwd.consecutiveFails >= 3) {
     return { label: '探测异常', tone: 'amber' };

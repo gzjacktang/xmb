@@ -26,6 +26,12 @@ export type ForwardFlowEdge = FlowEdge<ForwardEdgeData, 'forward'>;
 
 function latencyDotColor(forward: Forward): string {
   if (!forward.enable || forward.autoDisabled) return 'var(--xmb-text-muted)';
+  if (forward.upstreamBrokenReason) {
+    return forward.upstreamBrokenReason.includes('删除') ||
+      forward.upstreamBrokenReason.includes('环路')
+      ? 'var(--xmb-danger)'
+      : 'var(--xmb-warn)';
+  }
   if (forward.consecutiveFails >= 3) return 'var(--xmb-danger)';
   if (forward.latencyMs <= 0 && forward.probeSamples.length === 0) {
     return 'var(--xmb-text-muted)';
@@ -44,6 +50,13 @@ function edgeMetricText(forward: Forward, mode: TopoMetricMode): string {
     return speed > 0
       ? `${SizeFormatter.speedFormat(speed)} · ${SizeFormatter.sizeFormat(used)}`
       : SizeFormatter.sizeFormat(used);
+  }
+  if (
+    forward.upstreamBrokenReason &&
+    (forward.upstreamBrokenReason.includes('删除') ||
+      forward.upstreamBrokenReason.includes('环路'))
+  ) {
+    return '链路中断';
   }
   if (forward.consecutiveFails >= 3) return '不可达';
   if (forward.latencyMs > 0) return `${forward.latencyMs} ms`;
@@ -88,7 +101,12 @@ export function TopoEdge({
   });
 
   const isActive = forward.enable && !forward.autoDisabled;
-  const isFailing = isActive && forward.consecutiveFails >= 3;
+  const isBroken = Boolean(
+    forward.upstreamBrokenReason &&
+      (forward.upstreamBrokenReason.includes('删除') ||
+        forward.upstreamBrokenReason.includes('环路')),
+  );
+  const isFailing = isActive && (forward.consecutiveFails >= 3 || isBroken);
   const strokeColor = !isActive
     ? 'var(--xmb-text-muted)'
     : isFailing

@@ -76,7 +76,7 @@ export function ForwardLinksModal({
       title={`中转节点链接 · :${forward?.listenPort ?? ''}`}
       description={
         forward
-          ? `${forward.relayNodeName || '中转'} → ${forward.landingNodeName || forward.targetHost}（协议与密钥自动沿用落地入站）`
+          ? `${forward.chainDisplay || `${forward.relayNodeName || '中转'} → ${forward.landingNodeName || forward.targetHost}`}（协议与密钥自动沿用末端落地入站）`
           : undefined
       }
       className="max-w-2xl"
@@ -119,9 +119,11 @@ export function ForwardLinksModal({
           </div>
         ) : links.length === 0 ? (
           <InnerTile className="p-4 text-center text-xs text-[color:var(--xmb-text-muted)]">
-            {forward?.targetInboundId
-              ? '目标落地入站尚未挂载启用中的客户端，请先在「用户」页将用户挂载到该落地入站。'
-              : '该转发指向外部自定义地址（未关联面板入站），不支持自动拼装代理协议链接。'}
+            {forward?.upstreamBrokenReason
+              ? `当前转发链路异常（${forward.upstreamBrokenReason}），请先恢复下游规则或入站。`
+              : forward?.targetInboundId || forward?.terminalInboundId
+                ? '目标落地入站尚未挂载启用中的客户端，请先在「用户」页将用户挂载到该落地入站。'
+                : '该转发链末端指向外部自定义地址（未关联面板入站），不支持自动拼装代理协议链接。'}
           </InnerTile>
         ) : (
           <div className="max-h-64 space-y-2 overflow-y-auto">

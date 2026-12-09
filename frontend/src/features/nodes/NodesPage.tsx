@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Modal } from '@/components/ui/dialog';
 import { GlassCard } from '@/components/xmb/GlassCard';
 import { NodeCard, NodeRow, type NodeItemActions } from '@/components/xmb/NodeCard';
+import { Flag } from '@/components/xmb/NodeBadges';
 import { NodeFormDrawer } from './NodeFormDrawer';
 import { NodeInstallModal } from './NodeInstallModal';
 
@@ -25,7 +26,8 @@ export default function NodesPage() {
   const { data: nodes = [], isLoading } = useNodesQuery();
 
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | 'landing' | 'relay'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>('all');
+  const [countryFilter, setCountryFilter] = useState<string>('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -45,12 +47,22 @@ export default function NodesPage() {
     void queryClient.invalidateQueries({ queryKey: keys.inbounds.root() });
   }, [queryClient]);
 
+  const countries = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of nodes) {
+      const cc = (n.countryCode || '').trim().toUpperCase();
+      if (cc.length === 2) set.add(cc);
+    }
+    return Array.from(set).sort();
+  }, [nodes]);
+
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return nodes.filter((n) => {
-      const r = (n.role || 'landing').toLowerCase();
-      if (roleFilter === 'landing' && r !== 'landing' && r !== 'both') return false;
-      if (roleFilter === 'relay' && r !== 'relay' && r !== 'both') return false;
+      const isOnline = n.mode === 'local' || (n.enable && n.status === 'online');
+      if (statusFilter === 'online' && !isOnline) return false;
+      if (statusFilter === 'offline' && isOnline) return false;
+      if (countryFilter && (n.countryCode || '').toUpperCase() !== countryFilter) return false;
       if (!q) return true;
       return (
         n.name.toLowerCase().includes(q) ||
@@ -60,7 +72,7 @@ export default function NodesPage() {
         (n.remark || '').toLowerCase().includes(q)
       );
     });
-  }, [nodes, roleFilter, search]);
+  }, [nodes, statusFilter, countryFilter, search]);
 
   const openAdd = useCallback(() => {
     setDrawerMode('add');
@@ -162,20 +174,20 @@ export default function NodesPage() {
       </div>
 
       <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-3">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
               ['all', '全部节点'],
-              ['landing', '落地'],
-              ['relay', '中转'],
+              ['online', '在线'],
+              ['offline', '离线/停用'],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
-              onClick={() => setRoleFilter(key)}
+              onClick={() => setStatusFilter(key)}
               className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
-                roleFilter === key
+                statusFilter === key
                   ? 'bg-[color:var(--xmb-inbound)] text-white'
                   : 'bg-[color:var(--xmb-card-inner)] text-[color:var(--xmb-text-muted)] hover:text-[color:var(--xmb-text)]'
               }`}
@@ -183,6 +195,26 @@ export default function NodesPage() {
               {label}
             </button>
           ))}
+
+          {countries.length > 0 ? (
+            <div className="ml-1 flex flex-wrap items-center gap-1 border-l border-[color:var(--xmb-border-subtle)] pl-2.5">
+              {countries.map((cc) => (
+                <button
+                  key={cc}
+                  type="button"
+                  onClick={() => setCountryFilter((prev) => (prev === cc ? '' : cc))}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
+                    countryFilter === cc
+                      ? 'bg-[color:var(--xmb-traffic)] text-white'
+                      : 'bg-[color:var(--xmb-card-inner)] text-[color:var(--xmb-text-muted)] hover:text-[color:var(--xmb-text)]'
+                  }`}
+                >
+                  <Flag code={cc} className="text-[11px]" />
+                  {cc}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">

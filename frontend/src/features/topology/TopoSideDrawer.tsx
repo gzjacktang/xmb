@@ -77,7 +77,15 @@ export function TopoSideDrawer({
 }: TopoSideDrawerProps) {
   const linksQuery = useQuery({
     queryKey: keys.forwards.links(selectedForward?.id ?? 0),
-    enabled: open && Boolean(selectedForward && selectedForward.id > 0 && selectedForward.targetInboundId),
+    enabled:
+      open &&
+      Boolean(
+        selectedForward &&
+          selectedForward.id > 0 &&
+          (selectedForward.targetInboundId ||
+            selectedForward.terminalInboundId ||
+            selectedForward.targetForwardId),
+      ),
     queryFn: async (): Promise<ForwardShareLink[]> => {
       if (!selectedForward) return [];
       const msg = await HttpUtil.get(
@@ -131,9 +139,11 @@ export function TopoSideDrawer({
           </span>
         }
         description={
-          f.targetInboundRemark
-            ? `落地入站：${f.targetInboundRemark} (${(f.targetInboundProtocol || 'vless').toUpperCase()} · ${f.targetHost}:${f.targetPort})`
-            : `外部目标：${f.targetHost}:${f.targetPort}`
+          f.targetForwardId && f.chainDisplay
+            ? `多跳链路：${f.chainDisplay} (${f.targetHost}:${f.targetPort})`
+            : f.targetInboundRemark
+              ? `落地入站：${f.targetInboundRemark} (${(f.targetInboundProtocol || 'vless').toUpperCase()} · ${f.targetHost}:${f.targetPort})`
+              : `外部目标：${f.targetHost}:${f.targetPort}`
         }
         footer={
           <div className="flex w-full items-center justify-between gap-2">
@@ -167,6 +177,7 @@ export function TopoSideDrawer({
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
               <Badge tone="neutral">{f.network.toUpperCase()}</Badge>
+              {f.targetForwardId ? <Badge tone="amber">多跳级联</Badge> : null}
               {f.clientEmail ? <Badge tone="purple">专属 · {f.clientEmail}</Badge> : null}
               {f.remark ? (
                 <span className="text-xs text-[color:var(--xmb-text-muted)]">{f.remark}</span>
@@ -178,6 +189,12 @@ export function TopoSideDrawer({
               onCheckedChange={(checked) => onToggleForwardEnable(f, checked)}
             />
           </InnerTile>
+
+          {f.upstreamBrokenReason ? (
+            <InnerTile className="px-3.5 py-2.5 text-xs text-[color:var(--xmb-danger)]">
+              链路异常：{f.upstreamBrokenReason}
+            </InnerTile>
+          ) : null}
 
           <InnerTile className="space-y-3 p-3.5">
             <div className="flex items-center justify-between">
@@ -269,7 +286,7 @@ export function TopoSideDrawer({
             </div>
           </InnerTile>
 
-          {f.targetInboundId ? (
+          {f.targetInboundId || f.terminalInboundId || f.targetForwardId ? (
             <InnerTile className="space-y-2.5 p-3.5">
               <div className="flex items-center justify-between">
                 <div>
@@ -456,8 +473,8 @@ export function TopoSideDrawer({
                             {f.landingNodeName || f.targetHost}
                           </span>
                         </div>
-                        <div className="truncate text-[11px] text-[color:var(--xmb-text-muted)]">
-                          {f.targetInboundRemark || `${f.targetHost}:${f.targetPort}`}
+                         <div className="truncate text-[11px] text-[color:var(--xmb-text-muted)]">
+                          {f.chainDisplay || f.targetInboundRemark || `${f.targetHost}:${f.targetPort}`}
                         </div>
                       </div>
                       <Badge tone={lat.tone}>{lat.label}</Badge>

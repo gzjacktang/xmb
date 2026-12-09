@@ -33,6 +33,7 @@ import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/dialog';
 import { GlassCard } from '@/components/xmb/GlassCard';
 import { ForwardFormDrawer } from '@/features/forwards/ForwardFormDrawer';
+import { computeNodeDagLayout } from './dagLayout';
 import {
   TopoEdge,
   type ForwardFlowEdge,
@@ -40,22 +41,24 @@ import {
 } from './TopoEdge';
 import {
   TopoExternalNode,
-  TopoLandingNode,
-  TopoRelayNode,
+  TopoPanelNode,
   type AnyTopoFlowNode,
   type TopoInboundItem,
 } from './TopoNodes';
 import { TopoSideDrawer } from './TopoSideDrawer';
 
 const NODE_TYPES: NodeTypes = {
-  relay: TopoRelayNode,
-  landing: TopoLandingNode,
+  panelNode: TopoPanelNode,
   external: TopoExternalNode,
 };
 
 const EDGE_TYPES: EdgeTypes = {
   forward: TopoEdge,
 };
+
+const COL_X_START = 64;
+const COL_X_STRIDE = 376;
+const DIRECT_COLS_PER_ROW = 3;
 
 interface InboundFullRow extends RawInboundRow {
   id: number;
@@ -78,12 +81,8 @@ function parseStreamMeta(raw: unknown): { network: string; security: string } {
 }
 
 function parseFlowNodePanelId(flowId: string): number | null {
-  if (flowId.startsWith('relay-')) {
-    const num = Number(flowId.slice('relay-'.length));
-    return Number.isFinite(num) && num > 0 ? num : null;
-  }
-  if (flowId.startsWith('landing-')) {
-    const num = Number(flowId.slice('landing-'.length));
+  if (flowId.startsWith('node-')) {
+    const num = Number(flowId.slice('node-'.length));
     return Number.isFinite(num) && num > 0 ? num : null;
   }
   return null;
@@ -91,7 +90,12 @@ function parseFlowNodePanelId(flowId: string): number | null {
 
 function isForwardAbnormal(f: Forward): boolean {
   if (!f.enable) return false;
-  return f.autoDisabled || f.consecutiveFails > 0 || f.lossPct > 0;
+  return (
+    f.autoDisabled ||
+    Boolean(f.upstreamBrokenReason) ||
+    f.consecutiveFails > 0 ||
+    f.lossPct > 0
+  );
 }
 
 export default function TopologyPage() {
@@ -131,6 +135,8 @@ export default function TopologyPage() {
   const [editingForward, setEditingForward] = useState<Forward | null>(null);
   const [presetRelayNodeId, setPresetRelayNodeId] = useState<number | undefined>(undefined);
   const [presetTargetInboundId, setPresetTargetInboundId] = useState<number | undefined>(undefined);
+  const [presetTargetForwardId, setPresetTargetForwardId] = useState<number | undefined>(undefined);
+  const [presetTargetNodeId, setPresetTargetNodeId] = useState<number | undefined>(undefined);
   const [deletingForward, setDeletingForward] = useState<Forward | null>(null);
 
   const localMasterId = useMemo(
@@ -195,63 +201,205 @@ export default function TopologyPage() {
     return map;
   }, [inboundsByNodeId]);
 
+  const outgoingForwardsByNodeId = useMemo(() => {
+    const map = new Map<number, Forward[]>();
+    for (const f of forwards) {
+      const list = map.get(f.relayNodeId) ?? [];
+      list.push(f);
+      map.set(f.relayNodeId, list);
+    }
+    return map;
+  }, [forwards]);
+
   const visibleForwards = useMemo(
     () => (onlyAbnormal ? forwards.filter(isForwardAbnormal) : forwards),
     [forwards, onlyAbnormal],
   );
 
-  const relayColorMap = useMemo(() => {
+  const nodeColorMap = useMemo(() => {
     const map = new Map<number, number>();
-    let colorCounter = 0;
+    let counter = 0;
     for (const n of nodes) {
-      if (n.role === 'relay' || n.role === 'both') {
-        map.set(n.id, colorCounter);
-        colorCounter += 1;
-      }
+      map.set(n.id, counter);
+      counter += 1;
     }
     for (const f of forwards) {
       if (!map.has(f.relayNodeId)) {
-        map.set(f.relayNodeId, colorCounter);
-        colorCounter += 1;
+        map.set(f.relayNodeId, counter);
+        counter += 1;
       }
     }
     return map;
   }, [nodes, forwards]);
 
+  const dagSummary = useMemo(
+    () => computeNodeDagLayout(nodes, forwards, inboundOwnerNodeMap, groupByCountry),
+    [nodes, forwards, inboundOwnerNodeMap, groupByCountry],
+  );
+
   const { baseNodes, baseEdges } = useMemo(() => {
-    const relayReferencedIds = new Set<number>();
-    const landingReferencedIds = new Set<number>();
-    for (const f of visibleForwards) {
-      relayReferencedIds.add(f.relayNodeId);
-      const targetNodeId =
-        f.landingNodeId ||
-        (f.targetInboundId ? inboundOwnerNodeMap.get(f.targetInboundId) : undefined);
-      if (targetNodeId) landingReferencedIds.add(targetNodeId);
+    const { columns, directNodes, placements } = dagSummary;
+    const nodeIdSet = new Set(nodes.map((n) => n.id));
+    const forwardById = new Map(forwards.map((f) => [f.id, f]));
+
+    const builtNodes: AnyTopoFlowNode[] = [];
+    let maxDagBottomY = 48;
+
+    const buildPanelFlowNode = (
+      n: PanelNode,
+      defaultX: number,
+      defaultY: number,
+      sectionHeader?: string,
+      groupHeader?: { countryCode: string; count: number },
+    ): { flowNode: AnyTopoFlowNode; estimatedHeight: number } => {
+      const flowId = `node-${n.id}`;
+      const inbounds = inboundsByNodeId.get(n.id) ?? [];
+      const outgoing = outgoingForwardsByNodeId.get(n.id) ?? [];
+      const placement = placements.get(n.id);
+      const override = dragOverrides[flowId];
+      const hasSaved = n.topoX != null && n.topoY != null && (n.topoX !== 0 || n.topoY !== 0);
+      const pos = override ?? {
+        x: hasSaved ? n.topoX! : defaultX,
+        y: hasSaved ? n.topoY! : defaultY,
+      };
+
+      let latSum = 0;
+      let latCnt = 0;
+      for (const f of outgoing) {
+        if (f.enable && !f.autoDisabled && f.latencyMs > 0 && f.consecutiveFails === 0) {
+          latSum += f.latencyMs;
+          latCnt += 1;
+        }
+      }
+
+      const detailCount = inbounds.length + outgoing.length;
+      const headerHeight = sectionHeader || groupHeader ? 28 : 0;
+      const estimatedHeight = 122 + detailCount * 48 + headerHeight;
+
+      return {
+        estimatedHeight,
+        flowNode: {
+          id: flowId,
+          type: 'panelNode',
+          position: pos,
+          initialWidth: 292,
+          initialHeight: estimatedHeight,
+          measured: measuredOverrides[flowId],
+          selected: selectedPanelNodeId === n.id && selectedForwardId == null,
+          data: {
+            node: n,
+            tier: placement?.tier ?? 'direct',
+            colorIndex: nodeColorMap.get(n.id) ?? 0,
+            inbounds,
+            outgoingForwards: outgoing,
+            incomingForwardCount: placement?.incomingCount ?? 0,
+            avgLatencyMs: latCnt > 0 ? Math.round(latSum / latCnt) : 0,
+            sectionHeader,
+            groupHeader,
+            highlighted: false,
+            dimmed: false,
+          },
+        },
+      };
+    };
+
+    for (const col of columns) {
+      const colX = COL_X_START + col.index * COL_X_STRIDE;
+      let cursorY = 56;
+      const countryCounts = new Map<string, number>();
+      for (const n of col.nodes) {
+        const cc = (n.countryCode || '').toUpperCase();
+        countryCounts.set(cc, (countryCounts.get(cc) ?? 0) + 1);
+      }
+      const seenCountries = new Set<string>();
+
+      col.nodes.forEach((n, idx) => {
+        const cc = (n.countryCode || '').toUpperCase();
+        let groupHeader: { countryCode: string; count: number } | undefined;
+        if (groupByCountry && !seenCountries.has(cc)) {
+          seenCountries.add(cc);
+          groupHeader = {
+            countryCode: cc,
+            count: countryCounts.get(cc) ?? 1,
+          };
+        }
+        const sectionHeader = idx === 0 ? `${col.title} (${col.nodes.length + col.externals.length})` : undefined;
+        const { flowNode, estimatedHeight } = buildPanelFlowNode(
+          n,
+          colX,
+          cursorY,
+          sectionHeader,
+          groupHeader,
+        );
+        builtNodes.push(flowNode);
+        cursorY += estimatedHeight + 24;
+      });
+
+      col.externals.forEach((ext, idx) => {
+        const flowId = `ext-${ext.key}`;
+        const override = dragOverrides[flowId];
+        const sectionHeader =
+          col.nodes.length === 0 && idx === 0
+            ? `${col.title} (${col.externals.length})`
+            : undefined;
+        builtNodes.push({
+          id: flowId,
+          type: 'external',
+          position: override ?? { x: colX, y: cursorY },
+          initialWidth: 244,
+          initialHeight: 96,
+          measured: measuredOverrides[flowId],
+          data: {
+            host: ext.host,
+            port: ext.port,
+            forwardCount: ext.forwardCount,
+            sectionHeader,
+            highlighted: false,
+            dimmed: false,
+          },
+        });
+        cursorY += 120;
+      });
+
+      if (cursorY > maxDagBottomY) {
+        maxDagBottomY = cursorY;
+      }
     }
 
-    const relayList = nodes.filter(
-      (n) => n.role === 'relay' || n.role === 'both' || relayReferencedIds.has(n.id),
-    );
-    const relayIdSet = new Set(relayList.map((n) => n.id));
-    const landingRaw = nodes.filter(
-      (n) =>
-        (!relayIdSet.has(n.id) && (n.role || 'landing') === 'landing') ||
-        landingReferencedIds.has(n.id),
-    );
+    if (directNodes.length > 0) {
+      const directBaseY = columns.length > 0 ? maxDagBottomY + 48 : 56;
+      const colCursors = Array.from({ length: DIRECT_COLS_PER_ROW }, () => directBaseY);
+      const countryCounts = new Map<string, number>();
+      for (const n of directNodes) {
+        const cc = (n.countryCode || '').toUpperCase();
+        countryCounts.set(cc, (countryCounts.get(cc) ?? 0) + 1);
+      }
+      const seenCountries = new Set<string>();
 
-    const landingList = groupByCountry
-      ? [...landingRaw].sort((a, b) => {
-          const ca = (a.countryCode || 'ZZ').toUpperCase();
-          const cb = (b.countryCode || 'ZZ').toUpperCase();
-          if (ca !== cb) return ca.localeCompare(cb);
-          return a.id - b.id;
-        })
-      : landingRaw;
-
-    const countryCounts = new Map<string, number>();
-    for (const n of landingList) {
-      const cc = (n.countryCode || '').toUpperCase();
-      countryCounts.set(cc, (countryCounts.get(cc) ?? 0) + 1);
+      directNodes.forEach((n, idx) => {
+        const slot = idx % DIRECT_COLS_PER_ROW;
+        const colX = COL_X_START + slot * COL_X_STRIDE;
+        const cc = (n.countryCode || '').toUpperCase();
+        let groupHeader: { countryCode: string; count: number } | undefined;
+        if (groupByCountry && !seenCountries.has(cc)) {
+          seenCountries.add(cc);
+          groupHeader = {
+            countryCode: cc,
+            count: countryCounts.get(cc) ?? 1,
+          };
+        }
+        const sectionHeader =
+          idx === 0 ? `独立直连节点 (${directNodes.length})` : undefined;
+        const { flowNode, estimatedHeight } = buildPanelFlowNode(
+          n,
+          colX,
+          colCursors[slot],
+          sectionHeader,
+          groupHeader,
+        );
+        builtNodes.push(flowNode);
+        colCursors[slot] += estimatedHeight + 24;
+      });
     }
 
     const builtEdgesMeta: Array<{
@@ -262,41 +410,53 @@ export default function TopologyPage() {
       parallelOffsetY: number;
     }> = [];
 
-    const externalTargets = new Map<string, { host: string; port: number; count: number }>();
     const pairCounters = new Map<string, number>();
     const pairTotals = new Map<string, number>();
 
-    const resolvedTargets = visibleForwards.map((f) => {
-      const sourceId = `relay-${f.relayNodeId}`;
-      const ownerNodeId =
-        (f.targetInboundId ? inboundOwnerNodeMap.get(f.targetInboundId) : undefined) ||
-        f.landingNodeId;
-      if (ownerNodeId && landingList.some((ln) => ln.id === ownerNodeId)) {
-        const nodeIbs = inboundsByNodeId.get(ownerNodeId) ?? [];
-        const hasIbHandle = Boolean(
-          f.targetInboundId && nodeIbs.some((ib) => ib.id === f.targetInboundId),
-        );
+    const resolvedTargets = visibleForwards
+      .filter((f) => nodeIdSet.has(f.relayNodeId))
+      .map((f) => {
+        const sourceId = `node-${f.relayNodeId}`;
+
+        if (f.targetForwardId && f.targetForwardId > 0) {
+          const tf = forwardById.get(f.targetForwardId);
+          const ownerNodeId = tf?.relayNodeId ?? f.landingNodeId;
+          if (ownerNodeId && nodeIdSet.has(ownerNodeId)) {
+            const nodeOutFwds = outgoingForwardsByNodeId.get(ownerNodeId) ?? [];
+            const hasFwdHandle = nodeOutFwds.some((cand) => cand.id === f.targetForwardId);
+            return {
+              forward: f,
+              sourceId,
+              targetId: `node-${ownerNodeId}`,
+              targetHandle: hasFwdHandle ? `fwd-${f.targetForwardId}` : 'node-in',
+            };
+          }
+        }
+
+        const ownerNodeId =
+          (f.targetInboundId ? inboundOwnerNodeMap.get(f.targetInboundId) : undefined) ||
+          f.landingNodeId;
+        if (ownerNodeId && nodeIdSet.has(ownerNodeId)) {
+          const nodeIbs = inboundsByNodeId.get(ownerNodeId) ?? [];
+          const hasIbHandle = Boolean(
+            f.targetInboundId && nodeIbs.some((ib) => ib.id === f.targetInboundId),
+          );
+          return {
+            forward: f,
+            sourceId,
+            targetId: `node-${ownerNodeId}`,
+            targetHandle: hasIbHandle ? `ib-${f.targetInboundId}` : 'node-in',
+          };
+        }
+
+        const extKey = `${f.targetHost || '外部目标'}:${f.targetPort}`;
         return {
           forward: f,
           sourceId,
-          targetId: `landing-${ownerNodeId}`,
-          targetHandle: hasIbHandle ? `ib-${f.targetInboundId}` : 'landing-card',
+          targetId: `ext-${extKey}`,
+          targetHandle: 'external-in',
         };
-      }
-      const extKey = `${f.targetHost}:${f.targetPort}`;
-      const prev = externalTargets.get(extKey);
-      externalTargets.set(extKey, {
-        host: f.targetHost || '外部目标',
-        port: f.targetPort,
-        count: (prev?.count ?? 0) + 1,
       });
-      return {
-        forward: f,
-        sourceId,
-        targetId: `ext-${extKey}`,
-        targetHandle: 'external-in',
-      };
-    });
 
     for (const item of resolvedTargets) {
       const pairKey = `${item.sourceId}->${item.targetId}:${item.targetHandle}`;
@@ -315,131 +475,19 @@ export default function TopologyPage() {
       });
     }
 
-    const builtNodes: AnyTopoFlowNode[] = [];
-    let relayCursorY = 48;
-    for (const n of relayList) {
-      const flowId = `relay-${n.id}`;
-      const override = dragOverrides[flowId];
-      const savedX = n.topoX != null && n.topoX !== 0 ? n.topoX : null;
-      const savedY = n.topoY != null && n.topoY !== 0 ? n.topoY : null;
-      const pos = override ?? {
-        x: savedX ?? 64,
-        y: savedY ?? relayCursorY,
-      };
-      relayCursorY += 156;
-
-      const nodeFwds = forwards.filter((f) => f.relayNodeId === n.id);
-      let latSum = 0;
-      let latCnt = 0;
-      for (const f of nodeFwds) {
-        if (f.enable && !f.autoDisabled && f.latencyMs > 0 && f.consecutiveFails === 0) {
-          latSum += f.latencyMs;
-          latCnt += 1;
-        }
-      }
-
-      builtNodes.push({
-        id: flowId,
-        type: 'relay',
-        position: pos,
-        initialWidth: 256,
-        initialHeight: 122,
-        measured: measuredOverrides[flowId],
-        selected: selectedPanelNodeId === n.id && selectedForwardId == null,
-        data: {
-          node: n,
-          colorIndex: relayColorMap.get(n.id) ?? 0,
-          forwardCount: nodeFwds.length,
-          avgLatencyMs: latCnt > 0 ? Math.round(latSum / latCnt) : 0,
-          highlighted: false,
-          dimmed: false,
-        },
-      });
-    }
-
-    let landingCursorY = 48;
-    const seenCountries = new Set<string>();
-    for (const n of landingList) {
-      const flowId = `landing-${n.id}`;
-      const inbounds = inboundsByNodeId.get(n.id) ?? [];
-      const cc = (n.countryCode || '').toUpperCase();
-      let groupHeader: { countryCode: string; count: number } | undefined;
-      if (groupByCountry && !seenCountries.has(cc)) {
-        seenCountries.add(cc);
-        groupHeader = {
-          countryCode: cc,
-          count: countryCounts.get(cc) ?? 1,
-        };
-      }
-
-      const alsoInRelay = relayList.some((rn) => rn.id === n.id);
-      const override = dragOverrides[flowId];
-      const savedX = !alsoInRelay && n.topoX != null && n.topoX !== 0 ? n.topoX : null;
-      const savedY = !alsoInRelay && n.topoY != null && n.topoY !== 0 ? n.topoY : null;
-      const pos = override ?? {
-        x: savedX ?? 580,
-        y: savedY ?? landingCursorY,
-      };
-      const estimatedHeight = 112 + Math.max(1, inbounds.length) * 54 + (groupHeader ? 30 : 0);
-      landingCursorY += estimatedHeight + 24;
-
-      const incomingCount = forwards.filter(
-        (f) =>
-          f.landingNodeId === n.id ||
-          (f.targetInboundId != null && inboundOwnerNodeMap.get(f.targetInboundId) === n.id),
-      ).length;
-
-      builtNodes.push({
-        id: flowId,
-        type: 'landing',
-        position: pos,
-        initialWidth: 292,
-        initialHeight: estimatedHeight,
-        measured: measuredOverrides[flowId],
-        selected: selectedPanelNodeId === n.id && selectedForwardId == null,
-        data: {
-          node: n,
-          inbounds,
-          incomingForwardCount: incomingCount,
-          groupHeader,
-          highlighted: false,
-          dimmed: false,
-        },
-      });
-    }
-
-    for (const [extKey, ext] of externalTargets.entries()) {
-      const flowId = `ext-${extKey}`;
-      const override = dragOverrides[flowId];
-      builtNodes.push({
-        id: flowId,
-        type: 'external',
-        position: override ?? { x: 580, y: landingCursorY },
-        initialWidth: 240,
-        initialHeight: 92,
-        measured: measuredOverrides[flowId],
-        data: {
-          host: ext.host,
-          port: ext.port,
-          forwardCount: ext.count,
-          highlighted: false,
-          dimmed: false,
-        },
-      });
-      landingCursorY += 116;
-    }
-
     return { baseNodes: builtNodes, baseEdges: builtEdgesMeta };
   }, [
+    dagSummary,
     nodes,
     forwards,
     visibleForwards,
     groupByCountry,
     inboundsByNodeId,
     inboundOwnerNodeMap,
+    outgoingForwardsByNodeId,
     dragOverrides,
     measuredOverrides,
-    relayColorMap,
+    nodeColorMap,
     selectedPanelNodeId,
     selectedForwardId,
   ]);
@@ -476,13 +524,7 @@ export default function TopologyPage() {
     const decoratedNodes: AnyTopoFlowNode[] = baseNodes.map((fn) => {
       const isHi = highlightedNodeIds.has(fn.id);
       const isDim = hasHover && !isHi;
-      if (fn.type === 'relay') {
-        return {
-          ...fn,
-          data: { ...fn.data, highlighted: isHi, dimmed: isDim },
-        };
-      }
-      if (fn.type === 'landing') {
+      if (fn.type === 'panelNode') {
         return {
           ...fn,
           data: { ...fn.data, highlighted: isHi, dimmed: isDim },
@@ -501,13 +543,13 @@ export default function TopologyPage() {
         id: `fwd-edge-${em.forward.id}`,
         type: 'forward',
         source: em.sourceId,
-        sourceHandle: 'relay-out',
+        sourceHandle: 'node-out',
         target: em.targetId,
         targetHandle: em.targetHandle,
         selected: selectedForwardId === em.forward.id,
         data: {
           forward: em.forward,
-          colorIndex: relayColorMap.get(em.forward.relayNodeId) ?? 0,
+          colorIndex: nodeColorMap.get(em.forward.relayNodeId) ?? 0,
           metricMode,
           parallelOffsetY: em.parallelOffsetY,
           highlighted: isHi,
@@ -525,7 +567,7 @@ export default function TopologyPage() {
     hoveredFlowNodeId,
     hoveredForwardId,
     selectedForwardId,
-    relayColorMap,
+    nodeColorMap,
     metricMode,
     handleSelectForward,
   ]);
@@ -611,27 +653,43 @@ export default function TopologyPage() {
   const handleConnect = useCallback(
     (conn: Connection) => {
       if (!conn.source || !conn.target) return;
-      const relayId = conn.source.startsWith('relay-')
-        ? Number(conn.source.slice('relay-'.length))
-        : 0;
+      const relayId = parseFlowNodePanelId(conn.source) ?? 0;
       if (relayId <= 0) return;
 
+      const dstNodeId = parseFlowNodePanelId(conn.target) ?? undefined;
+      if (dstNodeId && dstNodeId === relayId && conn.targetHandle?.startsWith('fwd-')) {
+        return;
+      }
+
       let targetIbId: number | undefined;
+      let targetFwdId: number | undefined;
+
       if (conn.targetHandle && conn.targetHandle.startsWith('ib-')) {
         const parsed = Number(conn.targetHandle.slice('ib-'.length));
         if (parsed > 0) targetIbId = parsed;
-      } else if (conn.target.startsWith('landing-')) {
-        const landingId = Number(conn.target.slice('landing-'.length));
-        const firstIb = (inboundsByNodeId.get(landingId) ?? [])[0];
-        if (firstIb) targetIbId = firstIb.id;
+      } else if (conn.targetHandle && conn.targetHandle.startsWith('fwd-')) {
+        const parsed = Number(conn.targetHandle.slice('fwd-'.length));
+        if (parsed > 0) targetFwdId = parsed;
+      } else if (dstNodeId) {
+        const firstIb = (inboundsByNodeId.get(dstNodeId) ?? [])[0];
+        if (firstIb) {
+          targetIbId = firstIb.id;
+        } else {
+          const firstFwd = (outgoingForwardsByNodeId.get(dstNodeId) ?? [])[0];
+          if (firstFwd && dstNodeId !== relayId) {
+            targetFwdId = firstFwd.id;
+          }
+        }
       }
 
       setEditingForward(null);
       setPresetRelayNodeId(relayId);
       setPresetTargetInboundId(targetIbId);
+      setPresetTargetForwardId(targetFwdId);
+      setPresetTargetNodeId(dstNodeId);
       setFormOpen(true);
     },
-    [inboundsByNodeId],
+    [inboundsByNodeId, outgoingForwardsByNodeId],
   );
 
   const handleNodeClick: NodeMouseHandler<AnyTopoFlowNode> = useCallback((_event, clicked) => {
@@ -670,6 +728,7 @@ export default function TopologyPage() {
       (f) =>
         f.relayNodeId === selectedNode.id ||
         f.landingNodeId === selectedNode.id ||
+        f.terminalNodeId === selectedNode.id ||
         (f.targetInboundId != null &&
           inboundOwnerNodeMap.get(f.targetInboundId) === selectedNode.id),
     );
@@ -718,12 +777,15 @@ export default function TopologyPage() {
               <Waypoints className="mr-1 inline h-3 w-3" />
               {forwards.length} 条线路
             </Badge>
+            {dagSummary.columns.length > 0 ? (
+              <Badge tone="primary">{dagSummary.columns.length} 级拓扑</Badge>
+            ) : null}
             {abnormalCount > 0 ? (
               <Badge tone="red">{abnormalCount} 条异常</Badge>
             ) : null}
           </div>
           <p className="text-xs text-[color:var(--xmb-text-muted)]">
-            从左侧中转节点右侧触点拖线到右侧落地节点的指定入站，即可创建 Xray tunnel 转发并自动同步至用户订阅
+            每节点单卡展示并按实际转发关系自动分层；从任意节点右侧触点拖线到目标节点的入站或已有转发规则，即可创建单跳/多跳级联转发
           </p>
         </div>
 
@@ -807,6 +869,8 @@ export default function TopologyPage() {
               setEditingForward(null);
               setPresetRelayNodeId(undefined);
               setPresetTargetInboundId(undefined);
+              setPresetTargetForwardId(undefined);
+              setPresetTargetNodeId(undefined);
               setFormOpen(true);
             }}
           >
@@ -819,7 +883,7 @@ export default function TopologyPage() {
       {nodes.length === 0 ? (
         <GlassCard className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <p className="text-sm text-[color:var(--xmb-text-muted)]">
-            尚未配置节点，请先前往节点页添加中转或落地机器
+            尚未配置节点，请先前往节点页添加集群节点
           </p>
           <Button asChild size="sm">
             <Link to="/nodes">前往节点管理</Link>
@@ -827,15 +891,20 @@ export default function TopologyPage() {
         </GlassCard>
       ) : (
         <GlassCard className="relative h-[640px] overflow-hidden p-0">
-          <div className="pointer-events-none absolute left-4 top-3 z-10 flex items-center gap-2">
-            <span className="rounded-full border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--xmb-text-muted)]">
-              中转入口列
-            </span>
-          </div>
-          <div className="pointer-events-none absolute right-4 top-3 z-10 flex items-center gap-2">
-            <span className="rounded-full border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--xmb-text-muted)]">
-              落地入站列
-            </span>
+          <div className="pointer-events-none absolute left-4 top-3 z-10 flex flex-wrap items-center gap-1.5">
+            {dagSummary.columns.map((col) => (
+              <span
+                key={`dag-pill-${col.index}`}
+                className="rounded-full border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--xmb-text-muted)]"
+              >
+                {col.title} · {col.nodes.length + col.externals.length}
+              </span>
+            ))}
+            {dagSummary.directNodes.length > 0 ? (
+              <span className="rounded-full border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--xmb-text-muted)]">
+                独立直连区 · {dagSummary.directNodes.length}
+              </span>
+            ) : null}
           </div>
 
           <ReactFlow<AnyTopoFlowNode, ForwardFlowEdge>
@@ -884,6 +953,8 @@ export default function TopologyPage() {
           setEditingForward(f);
           setPresetRelayNodeId(undefined);
           setPresetTargetInboundId(undefined);
+          setPresetTargetForwardId(undefined);
+          setPresetTargetNodeId(undefined);
           setFormOpen(true);
         }}
         onToggleForwardEnable={(f, next) => {
@@ -895,14 +966,10 @@ export default function TopologyPage() {
         onDeleteForward={(f) => setDeletingForward(f)}
         onCreateForwardForNode={(n: PanelNode) => {
           setEditingForward(null);
-          if (n.role === 'relay' || n.role === 'both') {
-            setPresetRelayNodeId(n.id);
-            setPresetTargetInboundId(undefined);
-          } else {
-            const firstIb = (inboundsByNodeId.get(n.id) ?? [])[0];
-            setPresetRelayNodeId(undefined);
-            setPresetTargetInboundId(firstIb?.id);
-          }
+          setPresetRelayNodeId(n.id);
+          setPresetTargetInboundId(undefined);
+          setPresetTargetForwardId(undefined);
+          setPresetTargetNodeId(undefined);
           setFormOpen(true);
         }}
       />
@@ -913,8 +980,11 @@ export default function TopologyPage() {
         editingForward={editingForward}
         presetRelayNodeId={presetRelayNodeId}
         presetTargetInboundId={presetTargetInboundId}
+        presetTargetForwardId={presetTargetForwardId}
+        presetTargetNodeId={presetTargetNodeId}
         nodes={nodes}
         inbounds={inboundOptions}
+        forwards={forwards}
         onSaved={(saved) => {
           setSelectedPanelNodeId(null);
           setSelectedForwardId(saved.id);
@@ -941,7 +1011,8 @@ export default function TopologyPage() {
       >
         <p className="text-xs text-[color:var(--xmb-text-muted)]">
           {deletingForward
-            ? `${deletingForward.relayNodeName || '中转'} :${deletingForward.listenPort} → ${deletingForward.landingNodeName || deletingForward.targetHost}`
+            ? deletingForward.chainDisplay ||
+              `${deletingForward.relayNodeName || '中转'} :${deletingForward.listenPort} → ${deletingForward.landingNodeName || deletingForward.targetHost}`
             : ''}
         </p>
       </Modal>

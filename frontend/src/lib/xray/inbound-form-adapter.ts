@@ -40,6 +40,7 @@ export interface RawInboundRow {
   nodeId?: number | null;
   shareAddrStrategy?: string;
   shareAddr?: string;
+  forceDirectSub?: boolean;
   clientStats?: unknown;
 }
 
@@ -66,6 +67,7 @@ export interface WireInboundPayload {
   nodeId?: number;
   shareAddrStrategy: ShareAddrStrategy;
   shareAddr: string;
+  forceDirectSub: boolean;
 }
 
 function coerceJsonObject(value: unknown): Record<string, unknown> {
@@ -191,6 +193,7 @@ export function rawInboundToFormValues(row: RawInboundRow): InboundFormValues {
     nodeId: row.nodeId ?? null,
     shareAddrStrategy: coerceShareAddrStrategy(row.shareAddrStrategy),
     shareAddr: row.shareAddr ?? '',
+    forceDirectSub: Boolean(row.forceDirectSub),
     protocol,
     settings,
   } as InboundFormValues;
@@ -336,6 +339,7 @@ export function formValuesToWirePayload(values: InboundFormValues): WireInboundP
     tag: values.tag,
     shareAddrStrategy: values.shareAddrStrategy,
     shareAddr: values.shareAddr,
+    forceDirectSub: Boolean(values.forceDirectSub),
   };
   if (values.nodeId != null) payload.nodeId = values.nodeId;
   return payload;

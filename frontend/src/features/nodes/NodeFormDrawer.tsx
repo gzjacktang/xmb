@@ -36,7 +36,6 @@ export function NodeFormDrawer({
 
   const [name, setName] = useState('');
   const [publicHost, setPublicHost] = useState('');
-  const [role, setRole] = useState('landing');
   const [countryCode, setCountryCode] = useState('');
   const [provider, setProvider] = useState('');
   const [quotaGB, setQuotaGB] = useState('0');
@@ -63,7 +62,6 @@ export function NodeFormDrawer({
     if (isEdit && node) {
       setName(node.name || '');
       setPublicHost(node.publicHost || node.address || '');
-      setRole(node.role || 'landing');
       setCountryCode(node.countryCode || '');
       setProvider(node.provider || '');
       setQuotaGB(
@@ -82,7 +80,6 @@ export function NodeFormDrawer({
     } else {
       setName('');
       setPublicHost('');
-      setRole('landing');
       setCountryCode('');
       setProvider('');
       setQuotaGB('0');
@@ -105,7 +102,7 @@ export function NodeFormDrawer({
       name: name.trim(),
       publicHost: publicHost.trim(),
       address: publicHost.trim(),
-      role,
+      role: node?.role || 'landing',
       countryCode: countryCode.trim().toUpperCase(),
       provider: provider.trim(),
       quotaBytes: Math.round(gb * ONE_GB),
@@ -160,25 +157,14 @@ export function NodeFormDrawer({
       }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">节点名称 *</span>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如 JP-Tokyo-01"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">节点角色</span>
-            <NativeSelect value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="landing">落地节点（承载代理入站）</option>
-              <option value="relay">中转节点（承载入口转发）</option>
-              <option value="both">混合（同时可做中转与落地）</option>
-            </NativeSelect>
-          </label>
-        </div>
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">节点名称 *</span>
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="例如 JP-Tokyo-01"
+          />
+        </label>
 
         <label className="block space-y-1">
           <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">

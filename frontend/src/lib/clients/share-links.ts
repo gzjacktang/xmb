@@ -32,33 +32,75 @@ export async function loadClientShareLinks(
       silent: true,
     }).catch(() => null);
     if (fwdMsg?.success && Array.isArray(fwdMsg.obj)) {
-      const applicableForwards = fwdMsg.obj.filter(
-        (f) =>
-          f.targetInboundId != null &&
-          attachedSet.has(f.targetInboundId) &&
-          (f.clientId == null || f.clientId <= 0 || f.clientId === client.id),
-      );
-      for (const f of applicableForwards) {
-        if (f.targetInboundId != null) {
-          configuredRelayInboundIds.add(f.targetInboundId);
+      const applicableById = new Map<number, Forward>();
+      for (const f of fwdMsg.obj) {
+        if (f.clientId == null || f.clientId <= 0 || f.clientId === client.id) {
+          applicableById.set(f.id, f);
         }
       }
-      const activeForwards = applicableForwards.filter((f) => f.enable && !f.autoDisabled);
+
+      interface ResolvedChain {
+        entry: Forward;
+        hops: Forward[];
+        terminalInboundId: number;
+      }
+
+      const resolvedChains: ResolvedChain[] = [];
+      const hasApplicableUpstream = new Set<number>();
+
+      for (const f of applicableById.values()) {
+        const hops: Forward[] = [];
+        const visited = new Set<number>();
+        let curr: Forward | undefined = f;
+        let terminalInboundId = 0;
+        for (let depth = 0; depth < 16 && curr; depth += 1) {
+          if (visited.has(curr.id)) {
+            terminalInboundId = 0;
+            break;
+          }
+          visited.add(curr.id);
+          hops.push(curr);
+          if (curr.targetInboundId != null && curr.targetInboundId > 0) {
+            if (attachedSet.has(curr.targetInboundId)) {
+              terminalInboundId = curr.targetInboundId;
+            }
+            break;
+          }
+          if (curr.targetForwardId != null && curr.targetForwardId > 0) {
+            curr = applicableById.get(curr.targetForwardId);
+            continue;
+          }
+          break;
+        }
+        if (terminalInboundId <= 0) continue;
+        configuredRelayInboundIds.add(terminalInboundId);
+        for (let i = 1; i < hops.length; i += 1) {
+          hasApplicableUpstream.add(hops[i].id);
+        }
+        resolvedChains.push({ entry: f, hops, terminalInboundId });
+      }
+
+      const exportableChains = resolvedChains.filter(
+        (c) =>
+          (!hasApplicableUpstream.has(c.entry.id) || Boolean(c.entry.forceDirectSub)) &&
+          c.hops.every((h) => h.enable && !h.autoDisabled),
+      );
+
       const resolvedForwards = await Promise.all(
-        activeForwards.map(async (f) => {
+        exportableChains.map(async (c) => {
           const res = await HttpUtil.get<ForwardShareLink[]>(
-            `/panel/api/forwards/links/${f.id}`,
+            `/panel/api/forwards/links/${c.entry.id}`,
             undefined,
             { silent: true },
           ).catch(() => null);
-          if (!res?.success || !Array.isArray(res.obj) || f.targetInboundId == null) {
+          if (!res?.success || !Array.isArray(res.obj)) {
             return null;
           }
           const urls = res.obj
             .filter((item) => item.clientEmail.toLowerCase() === client.email.toLowerCase())
             .map((item) => item.link)
             .filter(Boolean);
-          return { inboundId: f.targetInboundId, urls };
+          return { inboundId: c.terminalInboundId, urls };
         }),
       );
       for (const entry of resolvedForwards) {
@@ -71,21 +113,26 @@ export async function loadClientShareLinks(
 
   const orderedBatches = await Promise.all(
     inboundIds.map(async (id) => {
-      if (configuredRelayInboundIds.has(id)) {
-        return relayLinksByInbound.get(id) ?? [];
+      const relayUrls = relayLinksByInbound.get(id) ?? [];
+      const hasRelay = configuredRelayInboundIds.has(id);
+      const option = inboundsById[id];
+      if (hasRelay && !option?.forceDirectSub) {
+        return relayUrls;
       }
       const msg = await HttpUtil.get(`/panel/api/inbounds/get/${id}`, undefined, { silent: true });
-      if (!msg?.success || !msg.obj) return [];
+      if (!msg?.success || !msg.obj) return relayUrls;
       const parsed = InboundDetailSchema.safeParse(msg.obj);
-      if (!parsed.success) return [];
+      if (!parsed.success) return relayUrls;
+      if (hasRelay && !parsed.data.forceDirectSub) {
+        return relayUrls;
+      }
 
       const inbound = inboundFromDb(parsed.data as unknown as Parameters<typeof inboundFromDb>[0]);
       const attached = getInboundClients(inbound)?.find((entry) => entry.email === client.email);
-      if (!attached) return [];
+      if (!attached) return relayUrls;
 
-      const option = inboundsById[id];
       const fallbackHostname = preferPublicHost(window.location.hostname, '');
-      return genAllLinks({
+      const directUrls = genAllLinks({
         inbound,
         remark: typeof parsed.data.remark === 'string' ? parsed.data.remark : '',
         client: attached,
@@ -94,6 +141,7 @@ export async function loadClientShareLinks(
       })
         .map((entry) => entry.link)
         .filter(Boolean);
+      return [...directUrls, ...relayUrls];
     }),
   );
 

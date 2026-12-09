@@ -10,6 +10,7 @@ export const SlimInboundListSchema = z.array(SlimInboundSchema);
 export const InboundDetailSchema = z.object({
   id: z.number(),
   protocol: z.string(),
+  forceDirectSub: z.boolean().optional(),
 }).loose();
 
 export const LastOnlineMapSchema = z.record(z.string(), z.number());

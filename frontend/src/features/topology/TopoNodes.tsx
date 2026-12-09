@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Handle, Position, type Node as FlowNode, type NodeProps } from '@xyflow/react';
-import { ChevronDown, ChevronRight, Globe } from 'lucide-react';
-import type { Node as PanelNode } from '@/generated/zod';
+import { ArrowRight, ChevronDown, ChevronRight, Globe } from 'lucide-react';
+import type { Forward, Node as PanelNode } from '@/generated/zod';
 import { SizeFormatter } from '@/utils';
-import { Badge } from '@/components/ui/badge';
+import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Flag, ProtoTag, RoleBadge, StatusDot } from '@/components/xmb/NodeBadges';
+import type { NodeDagTier } from './dagLayout';
 
 export function relayColorVar(colorIndex: number): string {
   const idx = ((colorIndex % 6) + 6) % 6;
@@ -24,19 +25,15 @@ export interface TopoInboundItem {
   enable: boolean;
 }
 
-export interface RelayFlowNodeData extends Record<string, unknown> {
+export interface PanelFlowNodeData extends Record<string, unknown> {
   node: PanelNode;
+  tier: NodeDagTier;
   colorIndex: number;
-  forwardCount: number;
-  avgLatencyMs: number;
-  highlighted: boolean;
-  dimmed: boolean;
-}
-
-export interface LandingFlowNodeData extends Record<string, unknown> {
-  node: PanelNode;
   inbounds: TopoInboundItem[];
+  outgoingForwards: Forward[];
   incomingForwardCount: number;
+  avgLatencyMs: number;
+  sectionHeader?: string;
   groupHeader?: {
     countryCode: string;
     count: number;
@@ -49,140 +46,107 @@ export interface ExternalTargetNodeData extends Record<string, unknown> {
   host: string;
   port: number;
   forwardCount: number;
+  sectionHeader?: string;
   highlighted: boolean;
   dimmed: boolean;
 }
 
-export type RelayFlowNode = FlowNode<RelayFlowNodeData, 'relay'>;
-export type LandingFlowNode = FlowNode<LandingFlowNodeData, 'landing'>;
+export type PanelFlowNode = FlowNode<PanelFlowNodeData, 'panelNode'>;
 export type ExternalFlowNode = FlowNode<ExternalTargetNodeData, 'external'>;
-export type AnyTopoFlowNode = RelayFlowNode | LandingFlowNode | ExternalFlowNode;
+export type AnyTopoFlowNode = PanelFlowNode | ExternalFlowNode;
 
-export function TopoRelayNode({ data, selected }: NodeProps<RelayFlowNode>) {
-  const { node, colorIndex, forwardCount, avgLatencyMs, highlighted, dimmed } = data;
-  const accent = relayColorVar(colorIndex);
-  const liveSpeed = (node.liveUp || 0) + (node.liveDown || 0);
-  const activeRing = selected || highlighted;
-
-  return (
-    <div
-      className={`xmb-glass-solid relative min-w-[244px] max-w-[272px] rounded-2xl px-3.5 py-3 transition-opacity duration-150 ${
-        dimmed ? 'opacity-30' : 'opacity-100'
-      }`}
-      style={{
-        borderLeft: `3px solid ${accent}`,
-        boxShadow: activeRing
-          ? `0 0 0 2px ${accent}, var(--xmb-shadow)`
-          : 'var(--xmb-shadow)',
-      }}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <StatusDot status={node.status} enable={node.enable} />
-          <Flag code={node.countryCode} />
-          <span className="truncate text-sm font-semibold text-[color:var(--xmb-text)]">
-            {node.name}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <RoleBadge role={node.role} isLocal={node.mode === 'local'} />
-        </div>
-      </div>
-
-      <div className="mt-1.5 truncate text-[11px] text-[color:var(--xmb-text-muted)]">
-        {node.provider || node.publicHost || node.address || '主控本机'}
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] px-2.5 py-1.5 text-[11px] tabular-nums">
-        <span className="font-medium text-[color:var(--xmb-text)]">
-          {forwardCount} 条转发
-        </span>
-        <span
-          className="font-medium"
-          style={{
-            color:
-              avgLatencyMs <= 0
-                ? 'var(--xmb-text-muted)'
-                : avgLatencyMs > 120
-                  ? 'var(--xmb-danger)'
-                  : avgLatencyMs > 50
-                    ? 'var(--xmb-warn)'
-                    : 'var(--xmb-online)',
-          }}
-        >
-          {avgLatencyMs > 0 ? `均 ${avgLatencyMs} ms` : '待探测'}
-        </span>
-        <span className="text-[color:var(--xmb-text-muted)]">
-          {liveSpeed > 0 ? SizeFormatter.speedFormat(liveSpeed) : `● ${node.onlineCount || 0}`}
-        </span>
-      </div>
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="relay-out"
-        title="按住拖线到右侧落地入站即可新建转发"
-        className="!h-3.5 !w-3.5 !rounded-full !border-2 !border-[color:var(--xmb-card-solid)]"
-        style={{ background: accent, right: -7 }}
-      />
-    </div>
-  );
+function tierMeta(tier: NodeDagTier): { label: string; tone: BadgeTone } {
+  switch (tier) {
+    case 'entry':
+      return { label: '入口', tone: 'amber' };
+    case 'relay':
+      return { label: '中继', tone: 'purple' };
+    case 'landing':
+      return { label: '落地', tone: 'primary' };
+    default:
+      return { label: '直连', tone: 'neutral' };
+  }
 }
 
-export function TopoLandingNode({ data, selected }: NodeProps<LandingFlowNode>) {
-  const { node, inbounds, incomingForwardCount, groupHeader, highlighted, dimmed } = data;
+export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
+  const {
+    node,
+    tier,
+    colorIndex,
+    inbounds,
+    outgoingForwards,
+    incomingForwardCount,
+    avgLatencyMs,
+    sectionHeader,
+    groupHeader,
+    highlighted,
+    dimmed,
+  } = data;
   const [expanded, setExpanded] = useState(true);
+  const accent =
+    outgoingForwards.length > 0 ? relayColorVar(colorIndex) : 'var(--xmb-inbound)';
+  const liveSpeed = (node.liveUp || 0) + (node.liveDown || 0);
   const activeRing = selected || highlighted;
+  const tMeta = tierMeta(tier);
+  const hasDetails = inbounds.length > 0 || outgoingForwards.length > 0;
 
   return (
     <div
-      className={`relative min-w-[276px] max-w-[310px] transition-opacity duration-150 ${
+      className={`relative min-w-[276px] max-w-[316px] transition-opacity duration-150 ${
         dimmed ? 'opacity-30' : 'opacity-100'
       }`}
     >
-      {groupHeader ? (
-        <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-semibold text-[color:var(--xmb-text-muted)]">
-          <Flag code={groupHeader.countryCode} className="text-xs" />
-          <span>{groupHeader.countryCode || '未分组'}</span>
-          <span className="tabular-nums">· {groupHeader.count} 台</span>
+      {sectionHeader || groupHeader ? (
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+          {sectionHeader ? (
+            <span className="inline-flex items-center rounded-full border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-semibold text-[color:var(--xmb-text)]">
+              {sectionHeader}
+            </span>
+          ) : null}
+          {groupHeader ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-semibold text-[color:var(--xmb-text-muted)]">
+              <Flag code={groupHeader.countryCode} className="text-xs" />
+              <span>{groupHeader.countryCode || '未分组'}</span>
+              <span className="tabular-nums">· {groupHeader.count} 台</span>
+            </span>
+          ) : null}
         </div>
       ) : null}
 
       <div
         className="xmb-glass-solid relative rounded-2xl px-3.5 py-3"
         style={{
+          borderLeft: outgoingForwards.length > 0 ? `3px solid ${accent}` : undefined,
           boxShadow: activeRing
-            ? '0 0 0 2px var(--xmb-inbound), var(--xmb-shadow)'
+            ? `0 0 0 2px ${accent}, var(--xmb-shadow)`
             : 'var(--xmb-shadow)',
         }}
       >
         <Handle
           type="target"
           position={Position.Left}
-          id="landing-card"
-          title="拖线到此落地节点新建转发"
+          id="node-in"
+          title={`拖线到 ${node.name} 新建转发`}
           className="!h-3 !w-3 !rounded-full !border-2 !border-[color:var(--xmb-card-solid)] !bg-[color:var(--xmb-inbound)]"
           style={{ left: -6, top: 24 }}
         />
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <StatusDot status={node.status} enable={node.enable} />
+            <StatusDot status={node.status} enable={node.enable && !node.quotaExceeded} />
             <Flag code={node.countryCode} />
             <span className="truncate text-sm font-semibold text-[color:var(--xmb-text)]">
               {node.name}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="text-[11px] tabular-nums text-[color:var(--xmb-user)]">
-              ● {node.onlineCount || 0}
-            </span>
-            <RoleBadge role={node.role} isLocal={node.mode === 'local'} />
-            {inbounds.length > 0 ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <RoleBadge isLocal={node.mode === 'local'} />
+            <Badge tone={tMeta.tone}>{tMeta.label}</Badge>
+            {hasDetails ? (
               <button
                 type="button"
-                aria-label={expanded ? '收起入站列表' : '展开入站列表'}
+                aria-label={expanded ? '收起节点明细' : '展开节点明细'}
                 onClick={(e) => {
                   e.stopPropagation();
                   setExpanded((prev) => !prev);
@@ -199,22 +163,73 @@ export function TopoLandingNode({ data, selected }: NodeProps<LandingFlowNode>) 
           </div>
         </div>
 
-        <div className="mt-1 flex items-center justify-between text-[11px] text-[color:var(--xmb-text-muted)]">
+        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[color:var(--xmb-text-muted)]">
           <span className="truncate">
             {node.provider || node.publicHost || node.address || '主控本机'}
           </span>
-          <span className="shrink-0 tabular-nums">
-            {inbounds.length} 入站 · {incomingForwardCount} 接入
+          <span className="shrink-0 tabular-nums text-[color:var(--xmb-user)]">
+            {liveSpeed > 0 ? SizeFormatter.speedFormat(liveSpeed) : `● ${node.onlineCount || 0}`}
           </span>
         </div>
 
-        {expanded && inbounds.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] px-2.5 py-1 text-[11px] tabular-nums">
+          <span className="font-medium text-[color:var(--xmb-text)]">
+            {inbounds.length} 入站 · {outgoingForwards.length} 转发
+            {incomingForwardCount > 0 ? ` · ${incomingForwardCount} 接入` : ''}
+          </span>
+          {outgoingForwards.length > 0 ? (
+            <span
+              className="font-medium"
+              style={{
+                color:
+                  avgLatencyMs <= 0
+                    ? 'var(--xmb-text-muted)'
+                    : avgLatencyMs > 120
+                      ? 'var(--xmb-danger)'
+                      : avgLatencyMs > 50
+                        ? 'var(--xmb-warn)'
+                        : 'var(--xmb-online)',
+              }}
+            >
+              {avgLatencyMs > 0 ? `均 ${avgLatencyMs} ms` : '待探测'}
+            </span>
+          ) : null}
+        </div>
+
+        {expanded && hasDetails ? (
           <div className="mt-2.5 space-y-1.5">
+            {outgoingForwards.map((fwd) => (
+              <div
+                key={`fwd-chip-${fwd.id}`}
+                className="relative flex items-center justify-between gap-2 rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] px-2.5 py-1.5 text-xs"
+              >
+                <Handle
+                  type="target"
+                  position={Position.Left}
+                  id={`fwd-${fwd.id}`}
+                  title={`拖线到此转发规则 (:${fwd.listenPort}) 创建多跳级联`}
+                  className="!h-3 !w-3 !rounded-full !border-2 !border-[color:var(--xmb-card-solid)] !bg-[color:var(--xmb-forward)]"
+                  style={{ left: -19 }}
+                />
+
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[color:var(--xmb-forward)]">
+                    :{fwd.listenPort}
+                  </span>
+                  <ArrowRight className="h-3 w-3 shrink-0 text-[color:var(--xmb-text-muted)]" />
+                  <span className="truncate font-mono text-[11px] text-[color:var(--xmb-text-muted)]">
+                    {fwd.remark || `${fwd.targetHost}:${fwd.targetPort}`}
+                  </span>
+                </div>
+                <Badge tone="amber">转发</Badge>
+              </div>
+            ))}
+
             {inbounds.map((ib) => {
               const ibBytes = (ib.up || 0) + (ib.down || 0);
               return (
                 <div
-                  key={ib.id}
+                  key={`ib-chip-${ib.id}`}
                   className="relative flex items-center justify-between gap-2 rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] px-2.5 py-1.5 text-xs"
                 >
                   <Handle
@@ -249,47 +264,64 @@ export function TopoLandingNode({ data, selected }: NodeProps<LandingFlowNode>) 
               );
             })}
           </div>
-        ) : inbounds.length === 0 ? (
-          <div className="mt-2 rounded-[10px] border border-dashed border-[color:var(--xmb-border-subtle)] px-2.5 py-2 text-center text-[11px] text-[color:var(--xmb-text-muted)]">
-            暂无代理入站，可在节点详情新建
-          </div>
         ) : null}
+
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="node-out"
+          title="按住拖线到任意其他节点的入站或已有转发规则即可新建单跳/多跳转发"
+          className="!h-3.5 !w-3.5 !rounded-full !border-2 !border-[color:var(--xmb-card-solid)]"
+          style={{ background: accent, right: -7, top: 24 }}
+        />
       </div>
     </div>
   );
 }
 
 export function TopoExternalNode({ data, selected }: NodeProps<ExternalFlowNode>) {
-  const { host, port, forwardCount, highlighted, dimmed } = data;
+  const { host, port, forwardCount, sectionHeader, highlighted, dimmed } = data;
   const activeRing = selected || highlighted;
 
   return (
     <div
-      className={`xmb-glass-solid relative min-w-[236px] rounded-2xl px-3.5 py-3 transition-opacity duration-150 ${
+      className={`relative min-w-[236px] transition-opacity duration-150 ${
         dimmed ? 'opacity-30' : 'opacity-100'
       }`}
-      style={{
-        boxShadow: activeRing
-          ? '0 0 0 2px var(--xmb-forward), var(--xmb-shadow)'
-          : 'var(--xmb-shadow)',
-      }}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="external-in"
-        className="!h-3 !w-3 !rounded-full !border-2 !border-[color:var(--xmb-card-solid)] !bg-[color:var(--xmb-forward)]"
-        style={{ left: -6 }}
-      />
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--xmb-text)]">
-          <Globe className="h-3.5 w-3.5 text-[color:var(--xmb-forward)]" />
-          外部目标
-        </span>
-        <Badge tone="amber">{forwardCount} 条转发</Badge>
-      </div>
-      <div className="mt-1.5 truncate font-mono text-xs text-[color:var(--xmb-text-muted)]">
-        {host}:{port}
+      {sectionHeader ? (
+        <div className="mb-1.5">
+          <span className="inline-flex items-center rounded-full border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-2.5 py-0.5 text-[11px] font-semibold text-[color:var(--xmb-text)]">
+            {sectionHeader}
+          </span>
+        </div>
+      ) : null}
+
+      <div
+        className="xmb-glass-solid relative rounded-2xl px-3.5 py-3"
+        style={{
+          boxShadow: activeRing
+            ? '0 0 0 2px var(--xmb-forward), var(--xmb-shadow)'
+            : 'var(--xmb-shadow)',
+        }}
+      >
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="external-in"
+          className="!h-3 !w-3 !rounded-full !border-2 !border-[color:var(--xmb-card-solid)] !bg-[color:var(--xmb-forward)]"
+          style={{ left: -6 }}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[color:var(--xmb-text)]">
+            <Globe className="h-3.5 w-3.5 text-[color:var(--xmb-forward)]" />
+            外部目标
+          </span>
+          <Badge tone="amber">{forwardCount} 条转发</Badge>
+        </div>
+        <div className="mt-1.5 truncate font-mono text-xs text-[color:var(--xmb-text-muted)]">
+          {host}:{port}
+        </div>
       </div>
     </div>
   );
