@@ -376,10 +376,6 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 	}, nil
 }
 
-func composeRelaySubRemark(relayName string, landingNode *model.Node, ib *model.Inbound) string {
-	return composeChainSubRemark([]string{relayName}, landingNode, ib)
-}
-
 func composeChainSubRemark(hopNames []string, landingNode *model.Node, ib *model.Inbound) string {
 	parts := make([]string, 0, len(hopNames)+1)
 	for _, raw := range hopNames {
