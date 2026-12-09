@@ -199,6 +199,7 @@ export interface FirewallRule {
 
 export interface Forward {
   autoDisabled: boolean;
+  chainDisplay?: string;
   clientEmail?: string;
   clientId?: number | null;
   consecutiveFails: number;
@@ -206,6 +207,7 @@ export interface Forward {
   down: number;
   enable: boolean;
   expiryTime: number;
+  forceDirectSub: boolean;
   id: number;
   landingCountryCode?: string;
   landingNodeId?: number;
@@ -223,14 +225,21 @@ export interface Forward {
   relayPublicHost?: string;
   remark: string;
   tag: string;
+  targetForwardId?: number | null;
+  targetForwardListenPort?: number;
+  targetForwardRemark?: string;
   targetHost: string;
   targetInboundId?: number | null;
   targetInboundProtocol?: string;
   targetInboundRemark?: string;
   targetPort: number;
+  terminalInboundId?: number;
+  terminalNodeId?: number;
+  terminalNodeName?: string;
   totalBytes: number;
   up: number;
   updatedAt: number;
+  upstreamBrokenReason?: string;
 }
 
 export interface ForwardBulkInput {
@@ -256,10 +265,12 @@ export interface ForwardFormInput {
   clientId?: number | null;
   enable?: boolean | null;
   expiryTime: number;
+  forceDirectSub?: boolean | null;
   listenPort: number;
   network: string;
   relayNodeId: number;
   remark: string;
+  targetForwardId?: number | null;
   targetHost: string;
   targetInboundId?: number | null;
   targetPort: number;
@@ -298,6 +309,7 @@ export interface Inbound {
   enable: boolean;
   expiryTime: number;
   fallbackParent?: FallbackParentInfo | null;
+  forceDirectSub: boolean;
   id: number;
   lastTrafficResetTime: number;
   listen: string;
@@ -338,6 +350,7 @@ export interface InboundFallback {
 
 export interface InboundOption {
   enable: boolean;
+  forceDirectSub: boolean;
   id: number;
   listen?: string;
   nodeAddress?: string;

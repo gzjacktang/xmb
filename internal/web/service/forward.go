@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +36,7 @@ type ForwardFormInput struct {
 	ListenPort      int    `json:"listenPort" form:"listenPort" example:"30012"`
 	Network         string `json:"network" form:"network" example:"tcp,udp"`
 	TargetInboundID *int   `json:"targetInboundId,omitempty" form:"targetInboundId"`
+	TargetForwardID *int   `json:"targetForwardId,omitempty" form:"targetForwardId"`
 	TargetHost      string `json:"targetHost" form:"targetHost" example:"jp1.example.com"`
 	TargetPort      int    `json:"targetPort" form:"targetPort" example:"443"`
 	Remark          string `json:"remark" form:"remark" example:"专线转发"`
@@ -41,6 +44,7 @@ type ForwardFormInput struct {
 	TotalBytes      int64  `json:"totalBytes" form:"totalBytes"`
 	ExpiryTime      int64  `json:"expiryTime" form:"expiryTime"`
 	Enable          *bool  `json:"enable,omitempty" form:"enable"`
+	ForceDirectSub  *bool  `json:"forceDirectSub,omitempty" form:"forceDirectSub"`
 }
 
 type ForwardShareLink struct {
@@ -172,7 +176,7 @@ func (s *ForwardService) List(filter ForwardListFilter) ([]*model.Forward, error
 	if filter.LandingNodeID > 0 {
 		filtered := make([]*model.Forward, 0, len(rows))
 		for _, f := range rows {
-			if f.LandingNodeID == filter.LandingNodeID {
+			if f.LandingNodeID == filter.LandingNodeID || f.TerminalNodeID == filter.LandingNodeID {
 				filtered = append(filtered, f)
 			}
 		}
@@ -181,7 +185,7 @@ func (s *ForwardService) List(filter ForwardListFilter) ([]*model.Forward, error
 	if filter.NodeID > 0 {
 		filtered := make([]*model.Forward, 0, len(rows))
 		for _, f := range rows {
-			if f.RelayNodeID == filter.NodeID || f.LandingNodeID == filter.NodeID {
+			if f.RelayNodeID == filter.NodeID || f.LandingNodeID == filter.NodeID || f.TerminalNodeID == filter.NodeID {
 				filtered = append(filtered, f)
 			}
 		}
@@ -210,10 +214,32 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 	if len(rows) == 0 {
 		return nil
 	}
+
+	const maxForwardChainHops = 16
+	allFwdsByID := make(map[int]*model.Forward, len(rows))
+	hasChained := false
+	for _, r := range rows {
+		allFwdsByID[r.Id] = r
+		if r.TargetForwardID != nil && *r.TargetForwardID > 0 {
+			hasChained = true
+		}
+	}
+	if hasChained {
+		var allRows []model.Forward
+		if err := db.Find(&allRows).Error; err == nil {
+			for i := range allRows {
+				item := &allRows[i]
+				if _, exists := allFwdsByID[item.Id]; !exists {
+					allFwdsByID[item.Id] = item
+				}
+			}
+		}
+	}
+
 	nodeIDSet := make(map[int]struct{})
 	inboundIDSet := make(map[int]struct{})
 	clientIDSet := make(map[int]struct{})
-	for _, r := range rows {
+	for _, r := range allFwdsByID {
 		if r.RelayNodeID > 0 {
 			nodeIDSet[r.RelayNodeID] = struct{}{}
 		}
@@ -225,6 +251,7 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 		}
 	}
 
+	localID := database.LocalNodeID()
 	inboundsByID := make(map[int]*model.Inbound, len(inboundIDSet))
 	if len(inboundIDSet) > 0 {
 		ids := make([]int, 0, len(inboundIDSet))
@@ -232,8 +259,7 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 			ids = append(ids, id)
 		}
 		var inbounds []model.Inbound
-		if err := db.Select("id", "remark", "tag", "protocol", "port", "node_id").Where("id IN ?", ids).Find(&inbounds).Error; err == nil {
-			localID := database.LocalNodeID()
+		if err := db.Select("id", "remark", "tag", "protocol", "port", "enable", "node_id").Where("id IN ?", ids).Find(&inbounds).Error; err == nil {
 			for i := range inbounds {
 				ib := &inbounds[i]
 				inboundsByID[ib.Id] = ib
@@ -278,7 +304,25 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 
 	probesByFwd := SnapshotForwardProbes()
 	liveUpByFwd, liveDownByFwd := snapshotForwardLiveSpeeds()
-	localID := database.LocalNodeID()
+
+	nodeDisplay := func(nodeID int) string {
+		if n := nodesByID[nodeID]; n != nil && strings.TrimSpace(n.Name) != "" {
+			return strings.TrimSpace(n.Name)
+		}
+		return fmt.Sprintf("#%d", nodeID)
+	}
+	landingDisplay := func(n *model.Node, ib *model.Inbound) string {
+		if n != nil && strings.TrimSpace(n.Name) != "" {
+			return strings.TrimSpace(n.Name)
+		}
+		if ib != nil && strings.TrimSpace(ib.Remark) != "" {
+			return strings.TrimSpace(ib.Remark)
+		}
+		if ib != nil {
+			return ib.Tag
+		}
+		return ""
+	}
 
 	for _, r := range rows {
 		r.Tag = r.InboundTag()
@@ -298,8 +342,17 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 			r.RelayCountryCode = relay.CountryCode
 			r.RelayPublicHost = relay.EffectivePublicHost()
 		}
+		if r.ClientID != nil && *r.ClientID > 0 {
+			r.ClientEmail = clientsByID[*r.ClientID]
+		}
+
+		hopNames := []string{nodeDisplay(r.RelayNodeID)}
+
 		if r.TargetInboundID != nil && *r.TargetInboundID > 0 {
-			if ib := inboundsByID[*r.TargetInboundID]; ib != nil {
+			ib := inboundsByID[*r.TargetInboundID]
+			if ib == nil {
+				r.UpstreamBrokenReason = "关联的目标入站已被删除"
+			} else {
 				r.TargetInboundRemark = ib.Remark
 				if r.TargetInboundRemark == "" {
 					r.TargetInboundRemark = ib.Tag
@@ -310,16 +363,324 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 					nid = *ib.NodeID
 				}
 				r.LandingNodeID = nid
-				if landing := nodesByID[nid]; landing != nil {
+				r.TerminalInboundID = ib.Id
+				r.TerminalNodeID = nid
+				landing := nodesByID[nid]
+				if landing != nil {
 					r.LandingNodeName = landing.Name
 					r.LandingCountryCode = landing.CountryCode
+					r.TerminalNodeName = landing.Name
+					if !landing.Enable {
+						r.UpstreamBrokenReason = fmt.Sprintf("目标节点 %s 已停用", landing.Name)
+					} else if landing.QuotaExceeded {
+						r.UpstreamBrokenReason = fmt.Sprintf("目标节点 %s 月流量超额已暂停", landing.Name)
+					}
+				}
+				if !ib.Enable && r.UpstreamBrokenReason == "" {
+					r.UpstreamBrokenReason = fmt.Sprintf("目标入站 %s 已停用", r.TargetInboundRemark)
+				}
+				if disp := landingDisplay(landing, ib); disp != "" {
+					hopNames = append(hopNames, disp)
 				}
 			}
+		} else if r.TargetForwardID != nil && *r.TargetForwardID > 0 {
+			next := allFwdsByID[*r.TargetForwardID]
+			if next == nil {
+				r.UpstreamBrokenReason = "关联的下一跳转发规则已被删除"
+			} else {
+				r.TargetForwardListenPort = next.ListenPort
+				r.TargetForwardRemark = strings.TrimSpace(next.Remark)
+				if r.TargetForwardRemark == "" {
+					r.TargetForwardRemark = next.InboundTag()
+				}
+				r.LandingNodeID = next.RelayNodeID
+				if nextNode := nodesByID[next.RelayNodeID]; nextNode != nil {
+					r.LandingNodeName = nextNode.Name
+					r.LandingCountryCode = nextNode.CountryCode
+				}
+
+				visited := map[int]bool{r.Id: true}
+				step := next
+				for depth := 0; depth < maxForwardChainHops && step != nil; depth++ {
+					if visited[step.Id] {
+						r.UpstreamBrokenReason = "转发链路存在环路"
+						break
+					}
+					visited[step.Id] = true
+					stepNode := nodesByID[step.RelayNodeID]
+					stepNodeName := nodeDisplay(step.RelayNodeID)
+					hopNames = append(hopNames, stepNodeName)
+
+					if r.UpstreamBrokenReason == "" {
+						if stepNode != nil && !stepNode.Enable {
+							r.UpstreamBrokenReason = fmt.Sprintf("下游节点 %s 已停用", stepNodeName)
+						} else if stepNode != nil && stepNode.QuotaExceeded {
+							r.UpstreamBrokenReason = fmt.Sprintf("下游节点 %s 月流量超额已暂停", stepNodeName)
+						} else if !step.Enable {
+							r.UpstreamBrokenReason = fmt.Sprintf("下游转发 %s:%d 已停用", stepNodeName, step.ListenPort)
+						} else if step.AutoDisabled {
+							r.UpstreamBrokenReason = fmt.Sprintf("下游转发 %s:%d 因超额或到期已自动停用", stepNodeName, step.ListenPort)
+						}
+					}
+
+					if step.TargetForwardID != nil && *step.TargetForwardID > 0 {
+						nextStep := allFwdsByID[*step.TargetForwardID]
+						if nextStep == nil {
+							if r.UpstreamBrokenReason == "" {
+								r.UpstreamBrokenReason = "下游关联的转发规则已被删除"
+							}
+							break
+						}
+						step = nextStep
+						continue
+					}
+					if step.TargetInboundID != nil && *step.TargetInboundID > 0 {
+						ib := inboundsByID[*step.TargetInboundID]
+						if ib == nil {
+							if r.UpstreamBrokenReason == "" {
+								r.UpstreamBrokenReason = "末端落地入站已被删除"
+							}
+						} else {
+							r.TerminalInboundID = ib.Id
+							r.TargetInboundRemark = ib.Remark
+							if r.TargetInboundRemark == "" {
+								r.TargetInboundRemark = ib.Tag
+							}
+							r.TargetInboundProtocol = string(ib.Protocol)
+							termNID := localID
+							if ib.NodeID != nil && *ib.NodeID > 0 {
+								termNID = *ib.NodeID
+							}
+							r.TerminalNodeID = termNID
+							termNode := nodesByID[termNID]
+							if termNode != nil {
+								r.TerminalNodeName = termNode.Name
+								if r.UpstreamBrokenReason == "" {
+									if !termNode.Enable {
+										r.UpstreamBrokenReason = fmt.Sprintf("末端节点 %s 已停用", termNode.Name)
+									} else if termNode.QuotaExceeded {
+										r.UpstreamBrokenReason = fmt.Sprintf("末端节点 %s 月流量超额已暂停", termNode.Name)
+									}
+								}
+							}
+							if !ib.Enable && r.UpstreamBrokenReason == "" {
+								r.UpstreamBrokenReason = fmt.Sprintf("末端落地入站 %s 已停用", r.TargetInboundRemark)
+							}
+							if disp := landingDisplay(termNode, ib); disp != "" {
+								hopNames = append(hopNames, disp)
+							}
+						}
+						break
+					}
+					if strings.TrimSpace(step.TargetHost) != "" && step.TargetPort > 0 {
+						hopNames = append(hopNames, fmt.Sprintf("%s:%d", step.TargetHost, step.TargetPort))
+					}
+					break
+				}
+			}
+		} else if strings.TrimSpace(r.TargetHost) != "" && r.TargetPort > 0 {
+			hopNames = append(hopNames, fmt.Sprintf("%s:%d", r.TargetHost, r.TargetPort))
 		}
-		if r.ClientID != nil && *r.ClientID > 0 {
-			r.ClientEmail = clientsByID[*r.ClientID]
+
+		if len(hopNames) >= 2 {
+			r.ChainDisplay = strings.Join(hopNames, " → ")
 		}
 	}
+	return nil
+}
+
+func resolveForwardTargetEndpoint(tf *model.Forward, tfRelayNode *model.Node) (string, int, error) {
+	if tf == nil {
+		return "", 0, common.NewError("目标转发规则不存在")
+	}
+	if tf.ListenPort < 1 || tf.ListenPort > 65535 {
+		return "", 0, common.NewError("目标转发监听端口无效")
+	}
+	host := ""
+	if tfRelayNode != nil {
+		host = tfRelayNode.EffectivePublicHost()
+	}
+	if host == "" {
+		return "", 0, common.NewError("目标转发所在节点尚未配置对外连接地址（PublicHost / Address），请先完善该节点信息")
+	}
+	normHost, err := normalizeForwardTargetHost(host)
+	if err != nil {
+		return "", 0, err
+	}
+	return normHost, tf.ListenPort, nil
+}
+
+func validateForwardNoCycle(
+	db *gorm.DB,
+	candidateID int,
+	candidateRelayNodeID int,
+	targetInboundID *int,
+	targetForwardID *int,
+) error {
+	const maxChainDepth = 16
+	if candidateID > 0 && targetForwardID != nil && *targetForwardID == candidateID {
+		return common.NewError("转发规则不能指向自身（检测到环形转发）")
+	}
+
+	var allFwds []model.Forward
+	if err := db.Find(&allFwds).Error; err != nil {
+		return err
+	}
+	fwdsByID := make(map[int]model.Forward, len(allFwds)+1)
+	upstreamByTargetFwd := make(map[int][]int)
+	for _, f := range allFwds {
+		if candidateID > 0 && f.Id == candidateID {
+			continue
+		}
+		fwdsByID[f.Id] = f
+		if f.TargetForwardID != nil && *f.TargetForwardID > 0 {
+			upstreamByTargetFwd[*f.TargetForwardID] = append(upstreamByTargetFwd[*f.TargetForwardID], f.Id)
+		}
+	}
+	synID := candidateID
+	if synID <= 0 {
+		synID = -1
+	}
+	cand := model.Forward{
+		Id:              synID,
+		RelayNodeID:     candidateRelayNodeID,
+		TargetInboundID: targetInboundID,
+		TargetForwardID: targetForwardID,
+	}
+	fwdsByID[synID] = cand
+
+	localID := database.LocalNodeID()
+	resolveInboundNodeID := func(ibID int) int {
+		if ibID <= 0 {
+			return 0
+		}
+		var ib model.Inbound
+		if err := db.Select("id", "node_id").Where("id = ?", ibID).First(&ib).Error; err != nil {
+			return 0
+		}
+		if ib.NodeID != nil && *ib.NodeID > 0 {
+			return *ib.NodeID
+		}
+		return localID
+	}
+	formatNodeChain := func(nodeIDs []int) string {
+		if len(nodeIDs) == 0 {
+			return ""
+		}
+		var nodes []model.Node
+		nameByID := make(map[int]string, len(nodeIDs))
+		if db.Select("id", "name").Where("id IN ?", nodeIDs).Find(&nodes).Error == nil {
+			for _, n := range nodes {
+				nameByID[n.Id] = strings.TrimSpace(n.Name)
+			}
+		}
+		parts := make([]string, 0, len(nodeIDs))
+		for _, nid := range nodeIDs {
+			name := nameByID[nid]
+			if name == "" {
+				name = fmt.Sprintf("#%d", nid)
+			}
+			parts = append(parts, name)
+		}
+		return strings.Join(parts, " → ")
+	}
+
+	downstreamFwds := []int{synID}
+	downstreamNodes := []int{candidateRelayNodeID}
+	seenDownFwds := map[int]bool{synID: true}
+	var terminalNodeID int
+
+	curr := cand
+	for depth := 0; ; depth++ {
+		if depth >= maxChainDepth {
+			return common.NewError("转发链路跳数超过上限（最多 16 跳），请检查是否存在环路")
+		}
+		if curr.TargetForwardID != nil && *curr.TargetForwardID > 0 {
+			nextID := *curr.TargetForwardID
+			if seenDownFwds[nextID] {
+				nextFwd, ok := fwdsByID[nextID]
+				if ok {
+					downstreamNodes = append(downstreamNodes, nextFwd.RelayNodeID)
+				}
+				return common.NewError("检测到环形转发链路（", formatNodeChain(downstreamNodes), "），禁止创建循环转发")
+			}
+			nextFwd, ok := fwdsByID[nextID]
+			if !ok {
+				return common.NewError("目标转发规则不存在")
+			}
+			seenDownFwds[nextID] = true
+			downstreamFwds = append(downstreamFwds, nextID)
+			downstreamNodes = append(downstreamNodes, nextFwd.RelayNodeID)
+			curr = nextFwd
+			continue
+		}
+		if curr.TargetInboundID != nil && *curr.TargetInboundID > 0 {
+			terminalNodeID = resolveInboundNodeID(*curr.TargetInboundID)
+		}
+		break
+	}
+
+	checkFullPathNodes := func(hopNodeIDs []int, termNID int) error {
+		if len(hopNodeIDs) < 2 {
+			return nil
+		}
+		fullNodes := make([]int, 0, len(hopNodeIDs)+1)
+		fullNodes = append(fullNodes, hopNodeIDs...)
+		if termNID > 0 {
+			fullNodes = append(fullNodes, termNID)
+		}
+		seenNode := make(map[int]bool, len(fullNodes))
+		for _, nid := range fullNodes {
+			if nid <= 0 {
+				continue
+			}
+			if seenNode[nid] {
+				return common.NewError("检测到环形转发链路（", formatNodeChain(fullNodes), "），同一条多跳链路中不能重复经过同一节点")
+			}
+			seenNode[nid] = true
+		}
+		return nil
+	}
+
+	if err := checkFullPathNodes(downstreamNodes, terminalNodeID); err != nil {
+		return err
+	}
+
+	if candidateID > 0 && len(upstreamByTargetFwd[candidateID]) > 0 {
+		var walkUpstream func(currFwdID int, prefixFwds []int, prefixNodes []int) error
+		walkUpstream = func(currFwdID int, prefixFwds []int, prefixNodes []int) error {
+			if len(prefixFwds) > maxChainDepth {
+				return common.NewError("转发链路跳数超过上限（最多 16 跳），请检查是否存在环路")
+			}
+			parents := upstreamByTargetFwd[currFwdID]
+			if len(parents) == 0 {
+				revNodes := slices.Clone(prefixNodes)
+				slices.Reverse(revNodes)
+				combinedNodes := append(revNodes, downstreamNodes...)
+				return checkFullPathNodes(combinedNodes, terminalNodeID)
+			}
+			for _, pid := range parents {
+				pFwd, ok := fwdsByID[pid]
+				if !ok {
+					continue
+				}
+				if seenDownFwds[pid] || slices.Contains(prefixFwds, pid) {
+					revNodes := slices.Clone(append(prefixNodes, pFwd.RelayNodeID))
+					slices.Reverse(revNodes)
+					combinedNodes := append(revNodes, downstreamNodes...)
+					return common.NewError("检测到环形转发链路（", formatNodeChain(combinedNodes), "），禁止创建循环转发")
+				}
+				if err := walkUpstream(pid, append(prefixFwds, pid), append(prefixNodes, pFwd.RelayNodeID)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := walkUpstream(candidateID, nil, nil); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -335,10 +696,17 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 
 	network := normalizeForwardNetwork(in.Network)
 	var targetInboundID *int
+	var targetForwardID *int
 	targetHost := strings.TrimSpace(in.TargetHost)
 	targetPort := in.TargetPort
 
-	if in.TargetInboundID != nil && *in.TargetInboundID > 0 {
+	hasTargetInbound := in.TargetInboundID != nil && *in.TargetInboundID > 0
+	hasTargetForward := in.TargetForwardID != nil && *in.TargetForwardID > 0
+	if hasTargetInbound && hasTargetForward {
+		return nil, common.NewError("转发目标不能同时关联节点入站和已有转发规则")
+	}
+
+	if hasTargetInbound {
 		ibID := *in.TargetInboundID
 		targetInboundID = &ibID
 		var ib model.Inbound
@@ -372,12 +740,48 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 		if targetPort <= 0 {
 			targetPort = autoPort
 		}
+	} else if hasTargetForward {
+		tfID := *in.TargetForwardID
+		targetForwardID = &tfID
+		var tf model.Forward
+		if err := db.Where("id = ?", tfID).First(&tf).Error; err != nil {
+			return nil, common.NewError("目标转发规则不存在")
+		}
+		var tfRelayNode *model.Node
+		if tf.RelayNodeID > 0 {
+			var rn model.Node
+			if err := db.Where("id = ?", tf.RelayNodeID).First(&rn).Error; err == nil {
+				tfRelayNode = &rn
+			}
+		}
+		autoHost, autoPort, epErr := resolveForwardTargetEndpoint(&tf, tfRelayNode)
+		if epErr != nil {
+			if targetHost == "" {
+				return nil, epErr
+			}
+			normHost, hErr := normalizeForwardTargetHost(targetHost)
+			if hErr != nil {
+				return nil, hErr
+			}
+			targetHost = normHost
+		} else {
+			targetHost = autoHost
+		}
+		targetPort = autoPort
 	} else {
 		normHost, hErr := normalizeForwardTargetHost(targetHost)
 		if hErr != nil {
 			return nil, hErr
 		}
 		targetHost = normHost
+	}
+
+	candID := 0
+	if existing != nil {
+		candID = existing.Id
+	}
+	if err := validateForwardNoCycle(db, candID, in.RelayNodeID, targetInboundID, targetForwardID); err != nil {
+		return nil, err
 	}
 
 	if targetPort < 1 || targetPort > 65535 {
@@ -431,11 +835,16 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 	}
 
 	enable := true
+	forceDirectSub := false
 	if existing != nil {
 		enable = existing.Enable
+		forceDirectSub = existing.ForceDirectSub
 	}
 	if in.Enable != nil {
 		enable = *in.Enable
+	}
+	if in.ForceDirectSub != nil {
+		forceDirectSub = *in.ForceDirectSub
 	}
 	totalBytes := max(int64(0), in.TotalBytes)
 	expiryTime := max(int64(0), in.ExpiryTime)
@@ -452,6 +861,7 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 		ListenPort:      listenPort,
 		Network:         network,
 		TargetInboundID: targetInboundID,
+		TargetForwardID: targetForwardID,
 		TargetHost:      targetHost,
 		TargetPort:      targetPort,
 		Remark:          strings.TrimSpace(in.Remark),
@@ -461,6 +871,7 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 		Up:              up,
 		Down:            down,
 		Enable:          enable,
+		ForceDirectSub:  forceDirectSub,
 		AutoDisabled:    autoDisabled,
 	}
 	if existing != nil {
@@ -526,6 +937,7 @@ func (s *ForwardService) Update(ctx context.Context, id int, in ForwardFormInput
 			"listen_port":       prepared.ListenPort,
 			"network":           prepared.Network,
 			"target_inbound_id": prepared.TargetInboundID,
+			"target_forward_id": prepared.TargetForwardID,
 			"target_host":       prepared.TargetHost,
 			"target_port":       prepared.TargetPort,
 			"remark":            prepared.Remark,
@@ -533,6 +945,7 @@ func (s *ForwardService) Update(ctx context.Context, id int, in ForwardFormInput
 			"total_bytes":       prepared.TotalBytes,
 			"expiry_time":       prepared.ExpiryTime,
 			"enable":            prepared.Enable,
+			"force_direct_sub":  prepared.ForceDirectSub,
 			"auto_disabled":     prepared.AutoDisabled,
 			"updated_at":        time.Now().UnixMilli(),
 		}
@@ -569,6 +982,10 @@ func (s *ForwardService) Update(ctx context.Context, id int, in ForwardFormInput
 		} else {
 			s.syncRelayProbesOnly(ctx, prepared.RelayNodeID)
 		}
+	}
+
+	if oldRelayNodeID != prepared.RelayNodeID || existing.ListenPort != prepared.ListenPort {
+		SyncDependentForwardsEndpoint(ctx, id, prepared.RelayNodeID, prepared.ListenPort)
 	}
 
 	updated, err := s.GetByID(id)
@@ -758,11 +1175,13 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 				nextExpiry = base + int64(in.AddDays)*86400000
 			}
 			en := f.Enable
+			forceSub := f.ForceDirectSub
 			if _, err := s.Update(ctx, id, ForwardFormInput{
 				RelayNodeID:     f.RelayNodeID,
 				ListenPort:      f.ListenPort,
 				Network:         f.Network,
 				TargetInboundID: f.TargetInboundID,
+				TargetForwardID: f.TargetForwardID,
 				TargetHost:      f.TargetHost,
 				TargetPort:      f.TargetPort,
 				Remark:          f.Remark,
@@ -770,6 +1189,7 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 				TotalBytes:      nextTotal,
 				ExpiryTime:      nextExpiry,
 				Enable:          &en,
+				ForceDirectSub:  &forceSub,
 			}); err != nil {
 				res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: err.Error()})
 				continue
@@ -809,11 +1229,13 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 				nextPort = 0
 			}
 			en := f.Enable
+			forceSub := f.ForceDirectSub
 			if _, err := s.Update(ctx, id, ForwardFormInput{
 				RelayNodeID:     in.TargetRelayNodeID,
 				ListenPort:      nextPort,
 				Network:         f.Network,
 				TargetInboundID: f.TargetInboundID,
+				TargetForwardID: f.TargetForwardID,
 				TargetHost:      f.TargetHost,
 				TargetPort:      f.TargetPort,
 				Remark:          f.Remark,
@@ -821,6 +1243,7 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 				TotalBytes:      f.TotalBytes,
 				ExpiryTime:      f.ExpiryTime,
 				Enable:          &en,
+				ForceDirectSub:  &forceSub,
 			}); err != nil {
 				res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: err.Error()})
 				continue
@@ -924,11 +1347,53 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 	if err := db.Where("id = ?", id).First(&fwd).Error; err != nil {
 		return nil, err
 	}
-	if fwd.TargetInboundID == nil || *fwd.TargetInboundID <= 0 {
+
+	const maxHops = 16
+	hops := []model.Forward{fwd}
+	visited := map[int]bool{fwd.Id: true}
+	var terminalInboundID int
+	var scopedClientID *int
+	if fwd.ClientID != nil && *fwd.ClientID > 0 {
+		cid := *fwd.ClientID
+		scopedClientID = &cid
+	}
+
+	curr := fwd
+	for depth := 0; depth < maxHops; depth++ {
+		if curr.TargetInboundID != nil && *curr.TargetInboundID > 0 {
+			terminalInboundID = *curr.TargetInboundID
+			break
+		}
+		if curr.TargetForwardID != nil && *curr.TargetForwardID > 0 {
+			nextID := *curr.TargetForwardID
+			if visited[nextID] {
+				return []ForwardShareLink{}, nil
+			}
+			visited[nextID] = true
+			var nextFwd model.Forward
+			if err := db.Where("id = ?", nextID).First(&nextFwd).Error; err != nil {
+				return []ForwardShareLink{}, nil
+			}
+			if nextFwd.ClientID != nil && *nextFwd.ClientID > 0 {
+				if scopedClientID != nil && *scopedClientID != *nextFwd.ClientID {
+					return []ForwardShareLink{}, nil
+				}
+				cid := *nextFwd.ClientID
+				scopedClientID = &cid
+			}
+			hops = append(hops, nextFwd)
+			curr = nextFwd
+			continue
+		}
+		break
+	}
+
+	if terminalInboundID <= 0 {
 		return []ForwardShareLink{}, nil
 	}
+
 	var ib model.Inbound
-	if err := db.Where("id = ?", *fwd.TargetInboundID).First(&ib).Error; err != nil {
+	if err := db.Where("id = ?", terminalInboundID).First(&ib).Error; err != nil {
 		return []ForwardShareLink{}, nil
 	}
 	var relayNode model.Node
@@ -936,17 +1401,29 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 		return nil, err
 	}
 
-	var landingNode *model.Node
+	hopNodeIDs := make([]int, 0, len(hops)+1)
+	for _, h := range hops {
+		if h.RelayNodeID > 0 {
+			hopNodeIDs = append(hopNodeIDs, h.RelayNodeID)
+		}
+	}
 	landingID := database.LocalNodeID()
 	if ib.NodeID != nil && *ib.NodeID > 0 {
 		landingID = *ib.NodeID
 	}
 	if landingID > 0 {
-		var ln model.Node
-		if db.Where("id = ?", landingID).First(&ln).Error == nil {
-			landingNode = &ln
+		hopNodeIDs = append(hopNodeIDs, landingID)
+	}
+	nodesByID := make(map[int]*model.Node, len(hopNodeIDs))
+	if len(hopNodeIDs) > 0 {
+		var nodes []model.Node
+		if db.Where("id IN ?", hopNodeIDs).Find(&nodes).Error == nil {
+			for i := range nodes {
+				nodesByID[nodes[i].Id] = &nodes[i]
+			}
 		}
 	}
+	landingNode := nodesByID[landingID]
 
 	webDomain, _ := (&SettingService{}).GetWebDomain()
 	fallbackHost := preferPublicSubHost(extractBareSubHost(reqHost), webDomain)
@@ -958,12 +1435,20 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 		return []ForwardShareLink{}, nil
 	}
 
-	remark := composeRelaySubRemark(relayNode.Name, landingNode, &ib)
+	hopNames := make([]string, 0, len(hops))
+	for _, h := range hops {
+		if n := nodesByID[h.RelayNodeID]; n != nil && strings.TrimSpace(n.Name) != "" {
+			hopNames = append(hopNames, strings.TrimSpace(n.Name))
+		} else {
+			hopNames = append(hopNames, fmt.Sprintf("#%d", h.RelayNodeID))
+		}
+	}
+	remark := composeChainSubRemark(hopNames, landingNode, &ib)
 
 	var links []model.ClientInbound
 	q := db.Where("inbound_id = ?", ib.Id)
-	if fwd.ClientID != nil && *fwd.ClientID > 0 {
-		q = q.Where("client_id = ?", *fwd.ClientID)
+	if scopedClientID != nil && *scopedClientID > 0 {
+		q = q.Where("client_id = ?", *scopedClientID)
 	}
 	if err := q.Order("client_id ASC").Find(&links).Error; err != nil || len(links) == 0 {
 		return []ForwardShareLink{}, nil
@@ -1232,6 +1717,10 @@ func SyncLandingNodeForwardsTargetHost(ctx context.Context, landingNodeID int, n
 	if landingNodeID <= 0 || strings.TrimSpace(newPublicHost) == "" {
 		return
 	}
+	normHost, err := normalizeForwardTargetHost(newPublicHost)
+	if err != nil {
+		return
+	}
 	db := database.GetDB()
 	var inboundIDs []int
 	q := db.Model(&model.Inbound{}).Select("id")
@@ -1240,25 +1729,42 @@ func SyncLandingNodeForwardsTargetHost(ctx context.Context, landingNodeID int, n
 	} else {
 		q = q.Where("node_id = ?", landingNodeID)
 	}
-	if err := q.Where("share_addr_strategy <> 'custom' OR share_addr = ''").Pluck("id", &inboundIDs).Error; err != nil || len(inboundIDs) == 0 {
+	_ = q.Where("share_addr_strategy <> 'custom' OR share_addr = ''").Pluck("id", &inboundIDs).Error
+
+	var relayFwdIDs []int
+	_ = db.Model(&model.Forward{}).Select("id").Where("relay_node_id = ?", landingNodeID).Pluck("id", &relayFwdIDs).Error
+
+	if len(inboundIDs) == 0 && len(relayFwdIDs) == 0 {
 		return
 	}
+
 	var forwards []model.Forward
-	if err := db.Where("target_inbound_id IN ? AND target_host <> ?", inboundIDs, newPublicHost).Find(&forwards).Error; err != nil || len(forwards) == 0 {
+	fq := db.Where("target_host <> ?", normHost)
+	switch {
+	case len(inboundIDs) > 0 && len(relayFwdIDs) > 0:
+		fq = fq.Where("target_inbound_id IN ? OR target_forward_id IN ?", inboundIDs, relayFwdIDs)
+	case len(inboundIDs) > 0:
+		fq = fq.Where("target_inbound_id IN ?", inboundIDs)
+	default:
+		fq = fq.Where("target_forward_id IN ?", relayFwdIDs)
+	}
+	if err := fq.Find(&forwards).Error; err != nil || len(forwards) == 0 {
 		return
+	}
+	fwdIDs := make([]int, 0, len(forwards))
+	dirtyRelays := make(map[int]struct{})
+	for _, f := range forwards {
+		fwdIDs = append(fwdIDs, f.Id)
+		dirtyRelays[f.RelayNodeID] = struct{}{}
 	}
 	nodeSvc := &NodeService{}
 	fwdSvc := &ForwardService{}
-	dirtyRelays := make(map[int]struct{})
 	_ = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Forward{}).Where("target_inbound_id IN ?", inboundIDs).Updates(map[string]any{
-			"target_host": newPublicHost,
+		if err := tx.Model(&model.Forward{}).Where("id IN ?", fwdIDs).Updates(map[string]any{
+			"target_host": normHost,
 			"updated_at":  time.Now().UnixMilli(),
 		}).Error; err != nil {
 			return err
-		}
-		for _, f := range forwards {
-			dirtyRelays[f.RelayNodeID] = struct{}{}
 		}
 		for rid := range dirtyRelays {
 			if err := nodeSvc.MarkNodeDirtyTx(tx, rid); err != nil {
@@ -1268,9 +1774,75 @@ func SyncLandingNodeForwardsTargetHost(ctx context.Context, landingNodeID int, n
 		return nil
 	})
 	for i := range forwards {
-		forwards[i].TargetHost = newPublicHost
+		forwards[i].TargetHost = normHost
 		if forwards[i].IsActive() {
 			fwdSvc.applyRelayInboundUpdate(ctx, forwards[i].RelayNodeID, forwards[i].InboundTag(), &forwards[i])
+		}
+	}
+	fwdSvc.BroadcastForwardsIfConnected()
+}
+
+func SyncDependentForwardsEndpoint(ctx context.Context, targetForwardID int, newRelayNodeID int, newListenPort int) {
+	if targetForwardID <= 0 || newRelayNodeID <= 0 || newListenPort < 1 || newListenPort > 65535 {
+		return
+	}
+	db := database.GetDB()
+	var relayNode model.Node
+	if err := db.Where("id = ?", newRelayNodeID).First(&relayNode).Error; err != nil {
+		return
+	}
+	rawHost := relayNode.EffectivePublicHost()
+	normHost := ""
+	if rawHost != "" {
+		if h, err := normalizeForwardTargetHost(rawHost); err == nil {
+			normHost = h
+		}
+	}
+
+	var dependents []model.Forward
+	if err := db.Where("target_forward_id = ?", targetForwardID).Find(&dependents).Error; err != nil || len(dependents) == 0 {
+		return
+	}
+	toUpdate := make([]model.Forward, 0, len(dependents))
+	for _, dep := range dependents {
+		nextHost := dep.TargetHost
+		if normHost != "" {
+			nextHost = normHost
+		}
+		if nextHost != dep.TargetHost || newListenPort != dep.TargetPort {
+			dep.TargetHost = nextHost
+			dep.TargetPort = newListenPort
+			toUpdate = append(toUpdate, dep)
+		}
+	}
+	if len(toUpdate) == 0 {
+		return
+	}
+	nodeSvc := &NodeService{}
+	fwdSvc := &ForwardService{}
+	dirtyRelays := make(map[int]struct{})
+	_ = db.Transaction(func(tx *gorm.DB) error {
+		nowMs := time.Now().UnixMilli()
+		for _, dep := range toUpdate {
+			if err := tx.Model(&model.Forward{}).Where("id = ?", dep.Id).Updates(map[string]any{
+				"target_host": dep.TargetHost,
+				"target_port": dep.TargetPort,
+				"updated_at":  nowMs,
+			}).Error; err != nil {
+				return err
+			}
+			dirtyRelays[dep.RelayNodeID] = struct{}{}
+		}
+		for rid := range dirtyRelays {
+			if err := nodeSvc.MarkNodeDirtyTx(tx, rid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for i := range toUpdate {
+		if toUpdate[i].IsActive() {
+			fwdSvc.applyRelayInboundUpdate(ctx, toUpdate[i].RelayNodeID, toUpdate[i].InboundTag(), &toUpdate[i])
 		}
 	}
 	fwdSvc.BroadcastForwardsIfConnected()

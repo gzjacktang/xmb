@@ -796,6 +796,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "autoDisabled": {
         "type": "boolean"
       },
+      "chainDisplay": {
+        "type": "string"
+      },
       "clientEmail": {
         "type": "string"
       },
@@ -822,6 +825,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "expiryTime": {
         "format": "int64",
         "type": "integer"
+      },
+      "forceDirectSub": {
+        "example": false,
+        "type": "boolean"
       },
       "id": {
         "example": 1,
@@ -885,6 +892,16 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": "fwd-1",
         "type": "string"
       },
+      "targetForwardId": {
+        "nullable": true,
+        "type": "integer"
+      },
+      "targetForwardListenPort": {
+        "type": "integer"
+      },
+      "targetForwardRemark": {
+        "type": "string"
+      },
       "targetHost": {
         "example": "jp1.example.com",
         "type": "string"
@@ -903,6 +920,15 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 443,
         "type": "integer"
       },
+      "terminalInboundId": {
+        "type": "integer"
+      },
+      "terminalNodeId": {
+        "type": "integer"
+      },
+      "terminalNodeName": {
+        "type": "string"
+      },
       "totalBytes": {
         "format": "int64",
         "type": "integer"
@@ -915,6 +941,9 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 1700000000,
         "format": "int64",
         "type": "integer"
+      },
+      "upstreamBrokenReason": {
+        "type": "string"
       }
     },
     "required": [
@@ -924,6 +953,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "down",
       "enable",
       "expiryTime",
+      "forceDirectSub",
       "id",
       "latencyMs",
       "listenPort",
@@ -1025,6 +1055,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "format": "int64",
         "type": "integer"
       },
+      "forceDirectSub": {
+        "nullable": true,
+        "type": "boolean"
+      },
       "listenPort": {
         "example": 30012,
         "type": "integer"
@@ -1040,6 +1074,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "remark": {
         "example": "专线转发",
         "type": "string"
+      },
+      "targetForwardId": {
+        "nullable": true,
+        "type": "integer"
       },
       "targetHost": {
         "example": "jp1.example.com",
@@ -1204,6 +1242,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "description": "FallbackParent is populated by the API layer when this inbound is\nattached as a fallback child of a VLESS/Trojan TCP-TLS master.\nThe frontend uses it to rewrite client-share links so they advertise\nthe master's externally reachable endpoint instead of the child's\nloopback listen. Not persisted.",
         "nullable": true
       },
+      "forceDirectSub": {
+        "example": false,
+        "type": "boolean"
+      },
       "id": {
         "description": "Unique identifier",
         "example": 1,
@@ -1303,6 +1345,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "down",
       "enable",
       "expiryTime",
+      "forceDirectSub",
       "id",
       "lastTrafficResetTime",
       "listen",
@@ -1389,6 +1432,9 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": true,
         "type": "boolean"
       },
+      "forceDirectSub": {
+        "type": "boolean"
+      },
       "id": {
         "example": 1,
         "type": "integer"
@@ -1435,6 +1481,7 @@ export const SCHEMAS: Record<string, unknown> = {
     },
     "required": [
       "enable",
+      "forceDirectSub",
       "id",
       "port",
       "protocol",

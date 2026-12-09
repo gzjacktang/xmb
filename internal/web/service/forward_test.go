@@ -478,3 +478,316 @@ func TestForwardTrafficQuotaProbesSubscriptionAndBulk(t *testing.T) {
 		}
 	})
 }
+
+func TestMultiHopForwardsCyclePreventionForceDirectSubAndAlerts(t *testing.T) {
+	setupForwardTestDB(t)
+	db := database.GetDB()
+	nodeSvc := &NodeService{}
+	fwdSvc := &ForwardService{}
+	inboundSvc := &InboundService{}
+	subSvc := &SubService{}
+	alertSvc := &AlertService{}
+
+	entryProv, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:        "GM HK",
+		Address:     "203.0.113.101",
+		PublicHost:  "gm-hk.example.com",
+		CountryCode: "HK",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("create entry node: %v", err)
+	}
+	entryNode := entryProv.Node
+
+	midProv, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:        "Akari HK",
+		Address:     "203.0.113.102",
+		PublicHost:  "akari-hk.example.com",
+		CountryCode: "HK",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("create mid node: %v", err)
+	}
+	midNode := midProv.Node
+
+	endProv, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:        "Akari TW",
+		Address:     "198.51.100.103",
+		PublicHost:  "akari-tw.example.com",
+		CountryCode: "TW",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("create end node: %v", err)
+	}
+	endNode := endProv.Node
+
+	for _, nid := range []int{entryNode.Id, midNode.Id, endNode.Id} {
+		if err := db.Model(&model.Node{}).Where("id = ?", nid).Updates(map[string]any{
+			"status":     "online",
+			"xray_state": "running",
+		}).Error; err != nil {
+			t.Fatalf("mark node online: %v", err)
+		}
+	}
+
+	futureMs := time.Now().Add(7 * 24 * time.Hour).UnixMilli()
+	clients := []model.Client{
+		{
+			Email:      "multi@xmb",
+			ID:         "22222222-3333-4444-5555-666666666666",
+			SubID:      "submulti00000001",
+			Flow:       "xtls-rprx-vision",
+			ExpiryTime: futureMs,
+			Enable:     true,
+		},
+	}
+	settingsJSON := clientsSettings(t, clients)
+
+	endNodeID := endNode.Id
+	endIb := &model.Inbound{
+		UserId:         1,
+		NodeID:         &endNodeID,
+		Tag:            "tw-vless-443",
+		Remark:         "TW-Reality",
+		Enable:         true,
+		Port:           443,
+		Protocol:       model.VLESS,
+		SubSortIndex:   1,
+		Settings:       `{"clients":` + extractClientsArrayJSON(t, settingsJSON) + `,"decryption":"none"}`,
+		StreamSettings: `{"network":"tcp","security":"reality","realitySettings":{"serverNames":["www.apple.com"],"shortIds":["01ab"],"settings":{"publicKey":"realityPubKeyMulti","fingerprint":"chrome","spiderX":"/"}}}`,
+	}
+	if err := db.Create(endIb).Error; err != nil {
+		t.Fatalf("create end inbound: %v", err)
+	}
+	if err := inboundSvc.clientService.SyncInbound(nil, endIb.Id, clients); err != nil {
+		t.Fatalf("SyncInbound: %v", err)
+	}
+
+	entryNodeID := entryNode.Id
+	entryIb := &model.Inbound{
+		UserId:   1,
+		NodeID:   &entryNodeID,
+		Tag:      "gm-hk-vless-8443",
+		Remark:   "GM-Direct",
+		Enable:   true,
+		Port:     8443,
+		Protocol: model.VLESS,
+		Settings: `{"clients":[],"decryption":"none"}`,
+	}
+	if err := db.Create(entryIb).Error; err != nil {
+		t.Fatalf("create entry inbound: %v", err)
+	}
+
+	endIbID := endIb.Id
+	hop2, err := fwdSvc.Create(context.Background(), ForwardFormInput{
+		RelayNodeID:     midNode.Id,
+		ListenPort:      30202,
+		Network:         "tcp,udp",
+		TargetInboundID: &endIbID,
+		Remark:          "HK-to-TW",
+	})
+	if err != nil {
+		t.Fatalf("create hop2: %v", err)
+	}
+
+	hop2ID := hop2.Id
+	hop1, err := fwdSvc.Create(context.Background(), ForwardFormInput{
+		RelayNodeID:     entryNode.Id,
+		ListenPort:      30101,
+		Network:         "tcp,udp",
+		TargetForwardID: &hop2ID,
+		Remark:          "GM-to-Akari",
+	})
+	if err != nil {
+		t.Fatalf("create hop1: %v", err)
+	}
+
+	t.Run("resolves multi-hop endpoint enrichment and cascades downstream port and host updates", func(t *testing.T) {
+		if hop1.TargetHost != "akari-hk.example.com" || hop1.TargetPort != 30202 {
+			t.Fatalf("expected hop1 target akari-hk.example.com:30202, got %s:%d", hop1.TargetHost, hop1.TargetPort)
+		}
+		if hop1.LandingNodeID != midNode.Id || hop1.TerminalNodeID != endNode.Id || hop1.TerminalInboundID != endIb.Id {
+			t.Fatalf("unexpected hop1 enrichment: landing=%d termNode=%d termIb=%d", hop1.LandingNodeID, hop1.TerminalNodeID, hop1.TerminalInboundID)
+		}
+		if hop1.ChainDisplay != "GM HK → Akari HK → Akari TW" {
+			t.Fatalf("unexpected hop1 ChainDisplay: %q", hop1.ChainDisplay)
+		}
+
+		en := true
+		if _, uErr := fwdSvc.Update(context.Background(), hop2.Id, ForwardFormInput{
+			RelayNodeID:     midNode.Id,
+			ListenPort:      30299,
+			Network:         "tcp,udp",
+			TargetInboundID: &endIbID,
+			Remark:          "HK-to-TW",
+			Enable:          &en,
+		}); uErr != nil {
+			t.Fatalf("update hop2 port: %v", uErr)
+		}
+		reloadedHop1, gErr := fwdSvc.GetByID(hop1.Id)
+		if gErr != nil {
+			t.Fatalf("GetByID hop1: %v", gErr)
+		}
+		if reloadedHop1.TargetPort != 30299 {
+			t.Fatalf("expected hop1 TargetPort cascaded to 30299, got %d", reloadedHop1.TargetPort)
+		}
+
+		SyncLandingNodeForwardsTargetHost(context.Background(), midNode.Id, "akari-hk-v2.example.com")
+		reloadedHop1AfterHost, _ := fwdSvc.GetByID(hop1.Id)
+		if reloadedHop1AfterHost.TargetHost != "akari-hk-v2.example.com" {
+			t.Fatalf("expected hop1 TargetHost cascaded to akari-hk-v2.example.com, got %q", reloadedHop1AfterHost.TargetHost)
+		}
+	})
+
+	t.Run("rejects mutual target conflict self-loop same-node chain and multi-hop cycle", func(t *testing.T) {
+		if _, cErr := fwdSvc.Create(context.Background(), ForwardFormInput{
+			RelayNodeID:     entryNode.Id,
+			TargetInboundID: &endIbID,
+			TargetForwardID: &hop2ID,
+		}); cErr == nil || !strings.Contains(cErr.Error(), "不能同时") {
+			t.Fatalf("expected mutual exclusion error, got %v", cErr)
+		}
+
+		hop1ID := hop1.Id
+		if _, uErr := fwdSvc.Update(context.Background(), hop1.Id, ForwardFormInput{
+			RelayNodeID:     entryNode.Id,
+			ListenPort:      30101,
+			TargetForwardID: &hop1ID,
+		}); uErr == nil || !strings.Contains(uErr.Error(), "环") {
+			t.Fatalf("expected self-loop error, got %v", uErr)
+		}
+
+		if _, cErr := fwdSvc.Create(context.Background(), ForwardFormInput{
+			RelayNodeID:     midNode.Id,
+			ListenPort:      30300,
+			TargetForwardID: &hop2ID,
+		}); cErr == nil || !strings.Contains(cErr.Error(), "环") {
+			t.Fatalf("expected same-node forward chain rejection, got %v", cErr)
+		}
+
+		if _, uErr := fwdSvc.Update(context.Background(), hop2.Id, ForwardFormInput{
+			RelayNodeID:     midNode.Id,
+			ListenPort:      30299,
+			TargetForwardID: &hop1ID,
+		}); uErr == nil || !strings.Contains(uErr.Error(), "环") {
+			t.Fatalf("expected A -> B -> A forward cycle rejection, got %v", uErr)
+		}
+
+		entryIbID := entryIb.Id
+		if _, uErr := fwdSvc.Update(context.Background(), hop2.Id, ForwardFormInput{
+			RelayNodeID:     midNode.Id,
+			ListenPort:      30299,
+			TargetInboundID: &entryIbID,
+		}); uErr == nil || !strings.Contains(uErr.Error(), "环") {
+			t.Fatalf("expected A -> B -> A inbound cycle rejection, got %v", uErr)
+		}
+	})
+
+	t.Run("subscription exports only chain head by default and respects forceDirectSub on hop and inbound", func(t *testing.T) {
+		sub1, err := subSvc.Resolve("submulti00000001", "panel.example.com:2053")
+		if err != nil {
+			t.Fatalf("Resolve default: %v", err)
+		}
+		raw1, _ := base64.StdEncoding.DecodeString(sub1.Body)
+		lines1 := strings.Split(strings.TrimSpace(string(raw1)), "\n")
+		if len(lines1) != 1 {
+			t.Fatalf("expected 1 URI (chain head only), got %d:\n%s", len(lines1), string(raw1))
+		}
+		if !strings.Contains(lines1[0], "@gm-hk.example.com:30101?") ||
+			!strings.Contains(lines1[0], "#GM%20HK%20%E2%86%92%20Akari%20HK%20%E2%86%92%20Akari%20TW") {
+			t.Fatalf("unexpected chain head URI: %s", lines1[0])
+		}
+
+		hop1Links, lErr := fwdSvc.GetShareLinks(hop1.Id, "panel.example.com:2053")
+		if lErr != nil || len(hop1Links) != 1 || hop1Links[0].Remark != "GM HK → Akari HK → Akari TW" {
+			t.Fatalf("unexpected multi-hop GetShareLinks: %+v (%v)", hop1Links, lErr)
+		}
+
+		forceTrue := true
+		en := true
+		if _, err := fwdSvc.Update(context.Background(), hop2.Id, ForwardFormInput{
+			RelayNodeID:     midNode.Id,
+			ListenPort:      30299,
+			Network:         "tcp,udp",
+			TargetInboundID: &endIbID,
+			Remark:          "HK-to-TW",
+			Enable:          &en,
+			ForceDirectSub:  &forceTrue,
+		}); err != nil {
+			t.Fatalf("enable hop2 forceDirectSub: %v", err)
+		}
+		if err := db.Model(&model.Inbound{}).Where("id = ?", endIb.Id).Update("force_direct_sub", true).Error; err != nil {
+			t.Fatalf("enable inbound forceDirectSub: %v", err)
+		}
+
+		sub2, err := subSvc.Resolve("submulti00000001", "panel.example.com:2053")
+		if err != nil {
+			t.Fatalf("Resolve with forceDirectSub: %v", err)
+		}
+		raw2, _ := base64.StdEncoding.DecodeString(sub2.Body)
+		lines2 := strings.Split(strings.TrimSpace(string(raw2)), "\n")
+		if len(lines2) != 3 {
+			t.Fatalf("expected 3 URIs (direct + middle hop + chain head), got %d:\n%s", len(lines2), string(raw2))
+		}
+		joined2 := string(raw2)
+		if !strings.Contains(joined2, "@akari-tw.example.com:443?") ||
+			!strings.Contains(joined2, "@akari-hk.example.com:30299?") ||
+			!strings.Contains(joined2, "@gm-hk.example.com:30101?") {
+			t.Fatalf("expected all 3 endpoints present in:\n%s", joined2)
+		}
+
+		forceFalse := false
+		_, _ = fwdSvc.Update(context.Background(), hop2.Id, ForwardFormInput{
+			RelayNodeID:     midNode.Id,
+			ListenPort:      30299,
+			Network:         "tcp,udp",
+			TargetInboundID: &endIbID,
+			Enable:          &en,
+			ForceDirectSub:  &forceFalse,
+		})
+		_ = db.Model(&model.Inbound{}).Where("id = ?", endIb.Id).Update("force_direct_sub", false).Error
+	})
+
+	t.Run("disabling or deleting downstream hop suppresses dead sub link and raises broken-chain alert", func(t *testing.T) {
+		if _, err := fwdSvc.SetEnable(context.Background(), hop2.Id, false); err != nil {
+			t.Fatalf("disable hop2: %v", err)
+		}
+		subDisabled, _ := subSvc.Resolve("submulti00000001", "panel.example.com:2053")
+		if subDisabled.Body != "" {
+			raw, _ := base64.StdEncoding.DecodeString(subDisabled.Body)
+			t.Fatalf("expected broken chain omitted from subscription when hop2 disabled, got:\n%s", string(raw))
+		}
+
+		alerts1, aErr := alertSvc.List(time.Now().UTC())
+		if aErr != nil {
+			t.Fatalf("AlertService.List: %v", aErr)
+		}
+		wantAlertID := "fwd-chain-" + itoaTest(hop1.Id)
+		foundWarn := false
+		for _, a := range alerts1 {
+			if a.ID == wantAlertID && a.Level == "warn" && strings.Contains(a.Text, "已停用") {
+				foundWarn = true
+			}
+		}
+		if !foundWarn {
+			t.Fatalf("expected warn broken-chain alert %s in %+v", wantAlertID, alerts1)
+		}
+
+		if err := fwdSvc.Delete(context.Background(), hop2.Id); err != nil {
+			t.Fatalf("delete hop2: %v", err)
+		}
+		alerts2, aErr := alertSvc.List(time.Now().UTC())
+		if aErr != nil {
+			t.Fatalf("AlertService.List after delete: %v", aErr)
+		}
+		foundDanger := false
+		for _, a := range alerts2 {
+			if a.ID == wantAlertID && a.Level == "danger" && strings.Contains(a.Text, "删除") {
+				foundDanger = true
+			}
+		}
+		if !foundDanger {
+			t.Fatalf("expected danger broken-chain alert %s after hop2 deletion in %+v", wantAlertID, alerts2)
+		}
+	})
+}

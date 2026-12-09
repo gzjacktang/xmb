@@ -303,6 +303,7 @@ type InboundOption struct {
 	Listen            string `json:"listen,omitempty"`
 	ShareAddr         string `json:"shareAddr,omitempty"`
 	ShareAddrStrategy string `json:"shareAddrStrategy,omitempty"`
+	ForceDirectSub    bool   `json:"forceDirectSub"`
 }
 
 func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) {
@@ -319,11 +320,12 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 		Listen            string `gorm:"column:listen"`
 		ShareAddr         string `gorm:"column:share_addr"`
 		ShareAddrStrategy string `gorm:"column:share_addr_strategy"`
+		ForceDirectSub    bool   `gorm:"column:force_direct_sub"`
 		NodeId            *int   `gorm:"column:node_id"`
 		NodeAddress       string `gorm:"column:node_address"`
 	}
 	err := db.Table("inbounds").
-		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.enable, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.node_id, COALESCE(NULLIF(nodes.public_host, ''), NULLIF(nodes.address, ''), nodes.remote_ip, '') AS node_address").
+		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.enable, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.force_direct_sub, inbounds.node_id, COALESCE(NULLIF(nodes.public_host, ''), NULLIF(nodes.address, ''), nodes.remote_ip, '') AS node_address").
 		Joins("LEFT JOIN nodes ON nodes.id = inbounds.node_id").
 		Where("inbounds.user_id = ?", userId).
 		Order("inbounds.id ASC").
@@ -351,6 +353,7 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 			Listen:            r.Listen,
 			ShareAddr:         r.ShareAddr,
 			ShareAddrStrategy: shareAddrStrategy,
+			ForceDirectSub:    r.ForceDirectSub,
 		})
 	}
 	return out, nil
@@ -760,9 +763,6 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 	}
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Forward{}).Where("target_inbound_id = ?", id).Update("target_inbound_id", nil).Error; err != nil {
-			return err
-		}
 		if err := s.clientService.DetachInbound(tx, id); err != nil {
 			return err
 		}
@@ -779,6 +779,7 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 	if postCommitApply != nil {
 		postCommitApply()
 	}
+	(&ForwardService{}).BroadcastForwardsIfConnected()
 	if loadErr == nil && ib.Tag != "" {
 		if routingChanged, syncErr := (&XraySettingService{}).RemoveInboundTagReferences(ib.Tag); syncErr != nil {
 			logger.Warning("DelInbound: sync routing on inbound delete failed:", syncErr)
@@ -1009,6 +1010,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		oldInbound.Settings = inbound.Settings
 		oldInbound.StreamSettings = inbound.StreamSettings
 		oldInbound.Sniffing = inbound.Sniffing
+		oldInbound.ForceDirectSub = inbound.ForceDirectSub
 		if strings.TrimSpace(inbound.ShareAddrStrategy) == "" {
 			normalizeInboundShareAddress(oldInbound)
 			inbound.ShareAddrStrategy = oldInbound.ShareAddrStrategy

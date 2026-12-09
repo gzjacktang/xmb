@@ -184,6 +184,20 @@ func (s *AlertService) List(now time.Time) ([]PanelAlert, error) {
 			continue
 		}
 
+		if reason := strings.TrimSpace(f.UpstreamBrokenReason); reason != "" {
+			level := "warn"
+			if strings.Contains(reason, "删除") || strings.Contains(reason, "环路") {
+				level = "danger"
+			}
+			push(PanelAlert{
+				ID:       fmt.Sprintf("fwd-chain-%d", f.Id),
+				Level:    level,
+				Category: "forward",
+				Text:     fmt.Sprintf("转发端口 %s 链路异常：%s", label, reason),
+				To:       "/forwards",
+			})
+		}
+
 		if f.ConsecutiveFails >= 3 {
 			targetLabel := strings.TrimSpace(f.LandingNodeName)
 			if targetLabel == "" {

@@ -134,34 +134,83 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		nodeIDSet[localID] = struct{}{}
 	}
 	activeInboundIDs := make([]int, 0, len(inbounds))
+	activeInboundSet := make(map[int]bool, len(inbounds))
 	for _, ib := range inbounds {
 		activeInboundIDs = append(activeInboundIDs, ib.Id)
+		activeInboundSet[ib.Id] = true
 		if ib.NodeID != nil && *ib.NodeID > 0 {
 			nodeIDSet[*ib.NodeID] = struct{}{}
 		}
 	}
 
-	var forwards []model.Forward
-	if len(activeInboundIDs) > 0 {
-		_ = db.Where("target_inbound_id IN ? AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
-			activeInboundIDs, rec.Id).
-			Order("id ASC").
-			Find(&forwards).Error
+	type resolvedSubForwardChain struct {
+		entry             model.Forward
+		hops              []model.Forward
+		terminalInboundID int
 	}
+
+	var candidateForwards []model.Forward
+	if len(activeInboundIDs) > 0 {
+		_ = db.Where("(target_inbound_id IS NOT NULL OR target_forward_id IS NOT NULL) AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
+			rec.Id).
+			Order("id ASC").
+			Find(&candidateForwards).Error
+	}
+	candByID := make(map[int]model.Forward, len(candidateForwards))
+	for _, fwd := range candidateForwards {
+		candByID[fwd.Id] = fwd
+	}
+
+	const maxSubChainHops = 16
 	hasConfiguredForward := make(map[int]bool, len(activeInboundIDs))
-	forwardsByInbound := make(map[int][]model.Forward, len(activeInboundIDs))
-	for _, fwd := range forwards {
-		if fwd.TargetInboundID == nil || *fwd.TargetInboundID <= 0 {
+	hasApplicableUpstream := make(map[int]bool, len(candidateForwards))
+	chainsByInbound := make(map[int][]resolvedSubForwardChain, len(activeInboundIDs))
+
+	for _, fwd := range candidateForwards {
+		hops := make([]model.Forward, 0, 4)
+		visited := make(map[int]bool, 4)
+		curr := fwd
+		terminalIB := 0
+		for depth := 0; depth < maxSubChainHops; depth++ {
+			if visited[curr.Id] {
+				terminalIB = 0
+				break
+			}
+			visited[curr.Id] = true
+			hops = append(hops, curr)
+			if curr.TargetInboundID != nil && *curr.TargetInboundID > 0 {
+				if activeInboundSet[*curr.TargetInboundID] {
+					terminalIB = *curr.TargetInboundID
+				}
+				break
+			}
+			if curr.TargetForwardID != nil && *curr.TargetForwardID > 0 {
+				nextFwd, ok := candByID[*curr.TargetForwardID]
+				if !ok {
+					break
+				}
+				curr = nextFwd
+				continue
+			}
+			break
+		}
+		if terminalIB <= 0 {
 			continue
 		}
-		hasConfiguredForward[*fwd.TargetInboundID] = true
-		if !fwd.Enable || fwd.AutoDisabled {
-			continue
+		hasConfiguredForward[terminalIB] = true
+		for i, h := range hops {
+			if h.RelayNodeID > 0 {
+				nodeIDSet[h.RelayNodeID] = struct{}{}
+			}
+			if i > 0 {
+				hasApplicableUpstream[h.Id] = true
+			}
 		}
-		if fwd.RelayNodeID > 0 {
-			nodeIDSet[fwd.RelayNodeID] = struct{}{}
-		}
-		forwardsByInbound[*fwd.TargetInboundID] = append(forwardsByInbound[*fwd.TargetInboundID], fwd)
+		chainsByInbound[terminalIB] = append(chainsByInbound[terminalIB], resolvedSubForwardChain{
+			entry:             fwd,
+			hops:              hops,
+			terminalInboundID: terminalIB,
+		})
 	}
 	nodesByID := make(map[int]*model.Node, len(nodeIDSet))
 	if len(nodeIDSet) > 0 {
@@ -253,7 +302,7 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			client.Flow = override
 		}
 
-		if !hasConfiguredForward[ib.Id] {
+		if !hasConfiguredForward[ib.Id] || ib.ForceDirectSub {
 			remark := strings.TrimSpace(ib.Remark)
 			if remark == "" {
 				if node != nil && strings.TrimSpace(node.Name) != "" {
@@ -266,17 +315,33 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			for _, link := range buildSubLinksForInbound(ib, client, remark, hostOverride, fallbackHost) {
 				appendURI(link)
 			}
-			continue
+			if !hasConfiguredForward[ib.Id] {
+				continue
+			}
 		}
 
-		for _, fwd := range forwardsByInbound[ib.Id] {
-			if shouldAutoDisableForward(fwd.TotalBytes, fwd.Up, fwd.Down, fwd.ExpiryTime, nowMs) {
+		for _, chain := range chainsByInbound[ib.Id] {
+			if hasApplicableUpstream[chain.entry.Id] && !chain.entry.ForceDirectSub {
 				continue
 			}
-			relayNode := nodesByID[fwd.RelayNodeID]
-			if relayNode == nil || !relayNode.Enable || relayNode.QuotaExceeded {
+			chainHealthy := true
+			hopNames := make([]string, 0, len(chain.hops))
+			for _, h := range chain.hops {
+				if !h.Enable || h.AutoDisabled || shouldAutoDisableForward(h.TotalBytes, h.Up, h.Down, h.ExpiryTime, nowMs) {
+					chainHealthy = false
+					break
+				}
+				hNode := nodesByID[h.RelayNodeID]
+				if hNode == nil || !hNode.Enable || hNode.QuotaExceeded {
+					chainHealthy = false
+					break
+				}
+				hopNames = append(hopNames, hNode.Name)
+			}
+			if !chainHealthy {
 				continue
 			}
+			relayNode := nodesByID[chain.entry.RelayNodeID]
 			relayHost := relayNode.EffectivePublicHost()
 			if relayHost == "" && relayNode.IsLocal() {
 				relayHost = fallbackHost
@@ -284,8 +349,8 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			if relayHost == "" {
 				continue
 			}
-			fwdRemark := composeRelaySubRemark(relayNode.Name, node, ib)
-			if relayLink := buildRelaySubLinkForInbound(ib, client, relayHost, fwd.ListenPort, fwdRemark); relayLink != "" {
+			fwdRemark := composeChainSubRemark(hopNames, node, ib)
+			if relayLink := buildRelaySubLinkForInbound(ib, client, relayHost, chain.entry.ListenPort, fwdRemark); relayLink != "" {
 				appendURI(relayLink)
 			}
 		}
@@ -312,9 +377,17 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 }
 
 func composeRelaySubRemark(relayName string, landingNode *model.Node, ib *model.Inbound) string {
-	rName := strings.TrimSpace(relayName)
-	if rName == "" {
-		rName = "中转"
+	return composeChainSubRemark([]string{relayName}, landingNode, ib)
+}
+
+func composeChainSubRemark(hopNames []string, landingNode *model.Node, ib *model.Inbound) string {
+	parts := make([]string, 0, len(hopNames)+1)
+	for _, raw := range hopNames {
+		rName := strings.TrimSpace(raw)
+		if rName == "" {
+			rName = "中转"
+		}
+		parts = append(parts, rName)
 	}
 	lName := ""
 	if landingNode != nil && strings.TrimSpace(landingNode.Name) != "" {
@@ -324,10 +397,10 @@ func composeRelaySubRemark(relayName string, landingNode *model.Node, ib *model.
 	} else if ib != nil {
 		lName = ib.Tag
 	}
-	if lName == "" {
-		return rName
+	if lName != "" {
+		parts = append(parts, lName)
 	}
-	return rName + " → " + lName
+	return strings.Join(parts, " → ")
 }
 
 func buildRelaySubLinkForInbound(ib *model.Inbound, client model.Client, relayHost string, relayPort int, remark string) string {

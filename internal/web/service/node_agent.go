@@ -553,8 +553,10 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 		s.warnOnDuplicateGuid(nodeID, hello.NodeGuid)
 	}
 	db := database.GetDB()
+	publicHostBackfilled := false
 	if remoteIP != "" {
-		_ = db.Model(model.Node{}).Where("id = ? AND (public_host IS NULL OR public_host = '')", nodeID).Update("public_host", remoteIP).Error
+		res := db.Model(model.Node{}).Where("id = ? AND (public_host IS NULL OR public_host = '')", nodeID).Update("public_host", remoteIP)
+		publicHostBackfilled = res.Error == nil && res.RowsAffected > 0
 		_ = db.Model(model.Node{}).Where("id = ? AND (address IS NULL OR address = '')", nodeID).Update("address", remoteIP).Error
 	}
 	if hello.SSHPort >= 1 && hello.SSHPort <= 65535 {
@@ -564,6 +566,9 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 	}
 	if err := db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
 		logger.Warningf("agenthub: failed to update hello state for node %d: %v", nodeID, err)
+	}
+	if publicHostBackfilled {
+		SyncLandingNodeForwardsTargetHost(context.Background(), nodeID, remoteIP)
 	}
 	s.reconcileAgentUpgradeOnHello(nodeID, hello)
 	s.checkAndTriggerAgentConvergence(nodeID, hello.AppliedRev)

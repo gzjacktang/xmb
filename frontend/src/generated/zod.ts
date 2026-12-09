@@ -223,6 +223,7 @@ export type FirewallRule = z.infer<typeof FirewallRuleSchema>;
 
 export const ForwardSchema = z.object({
   autoDisabled: z.boolean(),
+  chainDisplay: z.string().optional(),
   clientEmail: z.string().optional(),
   clientId: z.number().int().nullable().optional(),
   consecutiveFails: z.number().int(),
@@ -230,6 +231,7 @@ export const ForwardSchema = z.object({
   down: z.number().int(),
   enable: z.boolean(),
   expiryTime: z.number().int(),
+  forceDirectSub: z.boolean(),
   id: z.number().int(),
   landingCountryCode: z.string().optional(),
   landingNodeId: z.number().int().optional(),
@@ -247,14 +249,21 @@ export const ForwardSchema = z.object({
   relayPublicHost: z.string().optional(),
   remark: z.string(),
   tag: z.string(),
+  targetForwardId: z.number().int().nullable().optional(),
+  targetForwardListenPort: z.number().int().optional(),
+  targetForwardRemark: z.string().optional(),
   targetHost: z.string(),
   targetInboundId: z.number().int().nullable().optional(),
   targetInboundProtocol: z.string().optional(),
   targetInboundRemark: z.string().optional(),
   targetPort: z.number().int(),
+  terminalInboundId: z.number().int().optional(),
+  terminalNodeId: z.number().int().optional(),
+  terminalNodeName: z.string().optional(),
   totalBytes: z.number().int(),
   up: z.number().int(),
   updatedAt: z.number().int(),
+  upstreamBrokenReason: z.string().optional(),
 });
 export type Forward = z.infer<typeof ForwardSchema>;
 
@@ -284,10 +293,12 @@ export const ForwardFormInputSchema = z.object({
   clientId: z.number().int().nullable().optional(),
   enable: z.boolean().nullable().optional(),
   expiryTime: z.number().int(),
+  forceDirectSub: z.boolean().nullable().optional(),
   listenPort: z.number().int(),
   network: z.string(),
   relayNodeId: z.number().int(),
   remark: z.string(),
+  targetForwardId: z.number().int().nullable().optional(),
   targetHost: z.string(),
   targetInboundId: z.number().int().nullable().optional(),
   targetPort: z.number().int(),
@@ -331,6 +342,7 @@ export const InboundSchema = z.object({
   enable: z.boolean(),
   expiryTime: z.number().int(),
   fallbackParent: z.lazy(() => FallbackParentInfoSchema).nullable().optional(),
+  forceDirectSub: z.boolean(),
   id: z.number().int(),
   lastTrafficResetTime: z.number().int(),
   listen: z.string(),
@@ -374,6 +386,7 @@ export type InboundFallback = z.infer<typeof InboundFallbackSchema>;
 
 export const InboundOptionSchema = z.object({
   enable: z.boolean(),
+  forceDirectSub: z.boolean(),
   id: z.number().int(),
   listen: z.string().optional(),
   nodeAddress: z.string().optional(),

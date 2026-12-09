@@ -131,6 +131,9 @@ func initModels() error {
 	if err := backfillEmptyClientRecordSubIDs(); err != nil {
 		return err
 	}
+	if err := migrateMultiHopForwardColumns(); err != nil {
+		return err
+	}
 	if IsPostgres() {
 		if err := resyncPostgresSequences(db, models); err != nil {
 			log.Printf("Error resyncing postgres sequences: %v", err)
@@ -142,6 +145,31 @@ func initModels() error {
 
 func normalizeRemovedFeatureData() error {
 	return db.Where("kind = ?", "subscription").Delete(&model.ClientExternalLink{}).Error
+}
+
+func migrateMultiHopForwardColumns() error {
+	migrator := db.Migrator()
+	if migrator.HasTable(&model.Inbound{}) && !migrator.HasColumn(&model.Inbound{}, "ForceDirectSub") {
+		if err := migrator.AddColumn(&model.Inbound{}, "ForceDirectSub"); err != nil && !isIgnorableDuplicateColumnErr(db, err, &model.Inbound{}) {
+			return err
+		}
+	}
+	if migrator.HasTable(&model.Forward{}) {
+		if !migrator.HasColumn(&model.Forward{}, "TargetForwardID") {
+			if err := migrator.AddColumn(&model.Forward{}, "TargetForwardID"); err != nil && !isIgnorableDuplicateColumnErr(db, err, &model.Forward{}) {
+				return err
+			}
+		}
+		if !migrator.HasColumn(&model.Forward{}, "ForceDirectSub") {
+			if err := migrator.AddColumn(&model.Forward{}, "ForceDirectSub"); err != nil && !isIgnorableDuplicateColumnErr(db, err, &model.Forward{}) {
+				return err
+			}
+		}
+	}
+	if err := db.Model(&model.Inbound{}).Where("force_direct_sub IS NULL").Update("force_direct_sub", false).Error; err != nil {
+		return err
+	}
+	return db.Model(&model.Forward{}).Where("force_direct_sub IS NULL").Update("force_direct_sub", false).Error
 }
 
 func backfillEmptyClientRecordSubIDs() error {
