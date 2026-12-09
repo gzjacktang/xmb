@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	ProtocolVersion = 2
+	ProtocolVersion              = 2
+	MinCompatibleProtocolVersion = 2
 
 	KindHello      = "hello"
 	KindHeartbeat  = "heartbeat"
@@ -35,6 +36,7 @@ const (
 	MethodDropUsers        = "drop_users"
 	MethodKickUsers        = "kick_users"
 	MethodUpgradeXray      = "upgrade_xray"
+	MethodUpgradeAgent     = "upgrade_agent"
 	MethodRestartXray      = "restart_xray"
 	MethodListTags         = "list_tags"
 	MethodTestConfig       = "test_config"
@@ -69,6 +71,7 @@ type HelloPayload struct {
 	FirewallBackend string   `json:"firewallBackend,omitempty"`
 	FirewallHash    string   `json:"firewallHash,omitempty"`
 	SSHPort         int      `json:"sshPort,omitempty"`
+	UpgradeError    string   `json:"upgradeError,omitempty"`
 }
 
 type HeartbeatPayload struct {
@@ -193,6 +196,21 @@ type UpgradeXrayResult struct {
 	XrayVersion string `json:"xrayVersion"`
 	XrayState   string `json:"xrayState"`
 	XrayError   string `json:"xrayError,omitempty"`
+}
+
+type UpgradeAgentRequest struct {
+	Version string `json:"version"`
+	Repo    string `json:"repo,omitempty"`
+}
+
+type UpgradeAgentResult struct {
+	FromVersion string `json:"fromVersion"`
+	ToVersion   string `json:"toVersion"`
+	Restarting  bool   `json:"restarting"`
+}
+
+func IsCompatibleProtocolVersion(v int) bool {
+	return v >= MinCompatibleProtocolVersion && v <= ProtocolVersion
 }
 
 type TestConfigRequest struct {

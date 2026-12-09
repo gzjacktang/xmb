@@ -113,6 +113,15 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	upgrader := NewAgentUpgrader(cfg, config.GetPanelVersion(), func() {
+		log.Printf("xmb-agent: restart requested by upgrader")
+		cancel()
+	})
+	if upgrader.Resume() {
+		log.Printf("xmb-agent: rolled back to previous binary, exiting for service restart")
+		os.Exit(1)
+	}
+
 	sup := NewXraySupervisor(cfg, st)
 	if err := sup.Bootstrap(ctx); err != nil {
 		log.Printf("xmb-agent: initial local xray bootstrap warning: %v", err)
@@ -127,7 +136,7 @@ func main() {
 		cancel()
 	}()
 
-	client := NewAgentClient(cfg, sup)
+	client := NewAgentClient(cfg, sup, upgrader)
 	if err := client.Run(ctx); err != nil {
 		log.Fatalf("xmb-agent: exited with error: %v", err)
 	}

@@ -413,6 +413,20 @@ export default function SettingsPage() {
                 placeholder="127.0.0.1/32,::1/128"
               />
             </label>
+
+            <div className="xmb-inner flex items-center justify-between gap-3 px-3.5 py-2.5 sm:col-span-2">
+              <div>
+                <div className="text-sm font-medium text-[color:var(--xmb-text)]">自动升级被控端</div>
+                <div className="text-xs text-[color:var(--xmb-text-muted)]">
+                  主控升级后，被控节点 xmb-agent 重连时自动下载同版本并替换重启；失败会自动回滚
+                </div>
+              </div>
+              <Switch
+                checked={allSetting.agentAutoUpgrade}
+                onCheckedChange={(checked) => updateSetting({ agentAutoUpgrade: checked })}
+                aria-label="自动升级被控端"
+              />
+            </div>
           </GlassCard>
         </TabsContent>
 

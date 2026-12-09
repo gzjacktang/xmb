@@ -244,7 +244,11 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 	selfGuid, _ := (&SettingService{}).GetPanelGuid()
 	ambiguous := ambiguousNodeGuids(nodes, selfGuid)
 	liveUpByNode, liveDownByNode := snapshotAgentNodeSpeeds()
+	latestAgentTag, hasLatestAgent := MasterAgentReleaseTag()
 	for _, n := range nodes {
+		if hasLatestAgent && n.IsAgent() {
+			n.AgentLatest = strings.TrimPrefix(latestAgentTag, "v")
+		}
 		n.InboundCount = len(inboundsByNode[n.Id])
 		n.ForwardCount = forwardCountByNode[n.Id]
 		n.InboundUp = upByNode[n.Id]

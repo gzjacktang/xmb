@@ -34,6 +34,7 @@ const (
 type AgentClient struct {
 	cfg        *AgentConfig
 	supervisor *XraySupervisor
+	upgrader   *AgentUpgrader
 	hostOS     string
 
 	trafficMu     sync.Mutex
@@ -41,10 +42,11 @@ type AgentClient struct {
 	lastHadOnline bool
 }
 
-func NewAgentClient(cfg *AgentConfig, sup *XraySupervisor) *AgentClient {
+func NewAgentClient(cfg *AgentConfig, sup *XraySupervisor, upgrader *AgentUpgrader) *AgentClient {
 	return &AgentClient{
 		cfg:        cfg,
 		supervisor: sup,
+		upgrader:   upgrader,
 		hostOS:     detectHostOS(),
 	}
 }
@@ -174,6 +176,7 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 	}
 	_ = c.flushPendingTraffic(writeFrame)
 
+	go c.watchSessionStable(sessCtx)
 	go c.heartbeatLoop(sessCtx, writeFrame)
 	go c.trafficLoop(sessCtx, writeFrame)
 	go c.probeLoop(sessCtx, writeFrame)
@@ -201,6 +204,26 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 	}
 }
 
+func (c *AgentClient) watchSessionStable(ctx context.Context) {
+	if c.upgrader == nil {
+		return
+	}
+	timer := time.NewTimer(agentUpgradeStableSession)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+		c.upgrader.MarkSessionStable()
+	}
+}
+
+func (c *AgentClient) upgradeError() string {
+	if c.upgrader == nil {
+		return ""
+	}
+	return c.upgrader.LastError()
+}
+
 func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 	guid, rev, xrayVer, xrayState, xrayErr, tags := c.supervisor.SnapshotStatus()
 	fwBackend, fwHash, sshPort := c.supervisor.FirewallBackendAndHash()
@@ -216,6 +239,7 @@ func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 		FirewallBackend: fwBackend,
 		FirewallHash:    fwHash,
 		SSHPort:         sshPort,
+		UpgradeError:    c.upgradeError(),
 	}
 	wire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", hello)
 	if err != nil {
@@ -342,6 +366,15 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 			return nil, err
 		}
 		return c.supervisor.UpgradeXray(req)
+	case agentproto.MethodUpgradeAgent:
+		if c.upgrader == nil {
+			return nil, errors.New("agent self-upgrade is not available")
+		}
+		var req agentproto.UpgradeAgentRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return c.upgrader.Upgrade(context.Background(), req)
 	case agentproto.MethodRestartXray:
 		rev, err := c.supervisor.RestartXray()
 		return agentproto.MutationResult{AppliedRev: rev}, err

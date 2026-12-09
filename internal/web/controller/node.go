@@ -43,6 +43,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/rotateToken/:id", a.rotateToken)
 	g.POST("/sync/:id", a.syncNode)
 	g.POST("/installXray/:id", a.installNodeXray)
+	g.POST("/upgradeAgent/:id", a.upgradeNodeAgent)
 	g.POST("/xraySettings/:id", a.saveNodeXraySettings)
 	g.POST("/testConfig/:id", a.testNodeConfig)
 	g.POST("/testOutbound/:id", a.testNodeOutbound)
@@ -263,6 +264,22 @@ func (a *NodeController) installNodeXray(c *gin.Context) {
 		return
 	}
 	jsonMsgObj(c, I18nWeb(c, "pages.nodes.toasts.xrayUpgraded"), updated, nil)
+}
+
+func (a *NodeController) upgradeNodeAgent(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 6*time.Minute)
+	defer cancel()
+	updated, err := a.nodeService.UpgradeAgent(ctx, id)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsgObj(c, "已下发 Agent 升级，节点将自动重启并重连", updated, nil)
 }
 
 func (a *NodeController) getNodeXraySettings(c *gin.Context) {

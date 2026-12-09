@@ -36,6 +36,25 @@ export function NodeAgentLogsTab({
 
   const [selectedVersion, setSelectedVersion] = useState('');
   const [upgrading, setUpgrading] = useState(false);
+  const [upgradingAgent, setUpgradingAgent] = useState(false);
+
+  const agentLatest = node.agentLatestVersion ?? '';
+  const agentOutdated =
+    !isLocal && agentLatest !== '' && (node.agentVersion ?? '') !== agentLatest;
+  const agentUpgradeBusy =
+    node.agentUpgradeState === 'upgrading' || node.agentUpgradeState === 'restarting';
+
+  const handleUpgradeAgent = async () => {
+    setUpgradingAgent(true);
+    try {
+      const msg = await HttpUtil.post(`/panel/api/nodes/upgradeAgent/${node.id}`);
+      if (msg.success) {
+        void queryClient.invalidateQueries({ queryKey: keys.nodes.root() });
+      }
+    } finally {
+      setUpgradingAgent(false);
+    }
+  };
 
   const versionsQuery = useQuery({
     queryKey: ['nodes', 'xrayVersions'],
@@ -109,6 +128,11 @@ export function NodeAgentLogsTab({
               <div className="text-[color:var(--xmb-text-muted)]">Agent 版本</div>
               <div className="mt-1 font-mono font-medium text-[color:var(--xmb-text)]">
                 {isLocal ? 'Local Runtime (v2)' : node.agentVersion || '—'}
+                {agentOutdated ? (
+                  <span className="ml-1.5 align-middle">
+                    <Badge tone="amber">待升级 → {agentLatest}</Badge>
+                  </span>
+                ) : null}
               </div>
             </InnerTile>
             <InnerTile>
@@ -146,6 +170,17 @@ export function NodeAgentLogsTab({
 
             {!isLocal ? (
               <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={upgradingAgent || agentUpgradeBusy || node.status !== 'online'}
+                  onClick={() => {
+                    void handleUpgradeAgent();
+                  }}
+                >
+                  <ArrowUpCircle className={`h-3.5 w-3.5 ${upgradingAgent || agentUpgradeBusy ? 'animate-pulse' : ''}`} />
+                  {upgradingAgent || agentUpgradeBusy ? 'Agent 升级中…' : '升级 Agent'}
+                </Button>
                 <Button variant="secondary" size="sm" onClick={onOpenInstallModal}>
                   <Terminal className="h-3.5 w-3.5" />
                   查看重装命令
@@ -157,6 +192,13 @@ export function NodeAgentLogsTab({
               </>
             ) : null}
           </div>
+          {!isLocal && node.agentUpgradeState ? (
+            <AgentUpgradeStatus
+              state={node.agentUpgradeState}
+              target={node.agentUpgradeTarget ?? ''}
+              error={node.agentUpgradeError ?? ''}
+            />
+          ) : null}
         </GlassCard>
 
         <GlassCard className="space-y-3 p-4">
@@ -304,5 +346,36 @@ export function NodeAgentLogsTab({
         </div>
       </GlassCard>
     </div>
+  );
+}
+
+const AGENT_UPGRADE_STATE_LABEL: Record<string, { label: string; tone: 'amber' | 'red' | 'primary' }> = {
+  upgrading: { label: '正在下载并校验新版本', tone: 'primary' },
+  restarting: { label: '已替换二进制，等待 Agent 重启重连', tone: 'primary' },
+  failed: { label: '升级失败', tone: 'red' },
+  unsupported: { label: '需手动重装', tone: 'amber' },
+};
+
+function AgentUpgradeStatus({
+  state,
+  target,
+  error,
+}: {
+  state: string;
+  target: string;
+  error: string;
+}) {
+  const meta = AGENT_UPGRADE_STATE_LABEL[state] ?? { label: state, tone: 'amber' as const };
+  return (
+    <InnerTile className="space-y-1 text-xs">
+      <div className="flex items-center gap-2">
+        <span className="text-[color:var(--xmb-text-muted)]">Agent 升级</span>
+        <Badge tone={meta.tone}>{meta.label}</Badge>
+        {target ? (
+          <span className="font-mono text-[color:var(--xmb-text-muted)]">目标 {target}</span>
+        ) : null}
+      </div>
+      {error ? <div className="break-all text-[color:var(--xmb-danger)]">{error}</div> : null}
+    </InnerTile>
   );
 }

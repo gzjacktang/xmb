@@ -565,6 +565,7 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 	if err := db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
 		logger.Warningf("agenthub: failed to update hello state for node %d: %v", nodeID, err)
 	}
+	s.reconcileAgentUpgradeOnHello(nodeID, hello)
 	s.checkAndTriggerAgentConvergence(nodeID, hello.AppliedRev)
 	s.BroadcastNodesIfConnected()
 }

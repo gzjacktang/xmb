@@ -4,12 +4,14 @@ import { QueryProvider } from '@/api/QueryProvider';
 import { renderWithProviders } from './test-utils';
 import { queryClient } from '@/queryClient';
 import { EXAMPLES } from '@/generated/examples';
-import type { Node, NodeFirewallView } from '@/generated/zod';
+import type { AgentNodeProvisionResult, Node, NodeFirewallView } from '@/generated/zod';
 import { HttpUtil } from '@/utils';
 import { getMessage } from '@/utils/messageBus';
 import { NodeInboundDrawer } from '@/features/nodes/NodeInboundDrawer';
 import { ForwardFormDrawer } from '@/features/forwards/ForwardFormDrawer';
 import { NodeFirewallTab } from '@/features/nodes/NodeFirewallTab';
+import { NodeFormDrawer } from '@/features/nodes/NodeFormDrawer';
+import { NodeAgentLogsTab } from '@/features/nodes/NodeAgentLogsTab';
 import { UserFormDrawer } from '@/features/users/UserFormDrawer';
 
 describe('TEST_ISSUES regression coverage', () => {
@@ -323,6 +325,95 @@ describe('TEST_ISSUES regression coverage', () => {
           inboundIds: [],
         }),
       );
+    });
+  });
+
+  it('allows creating an agent node with empty publicHost/address in NodeFormDrawer', async () => {
+    const provision: AgentNodeProvisionResult = {
+      ...(EXAMPLES.AgentNodeProvisionResult as AgentNodeProvisionResult),
+      node: {
+        ...(EXAMPLES.Node as Node),
+        id: 12,
+        name: 'auto-ip-node',
+        address: '',
+        publicHost: '',
+      },
+    };
+    const postSpy = vi.spyOn(HttpUtil, 'post').mockResolvedValue({
+      success: true,
+      msg: 'ok',
+      obj: provision,
+    });
+    const onSaved = vi.fn();
+
+    renderWithProviders(
+      <NodeFormDrawer
+        open={true}
+        onOpenChange={() => {}}
+        mode="add"
+        node={null}
+        onSaved={onSaved}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('例如 JP-Tokyo-01'), {
+      target: { value: 'auto-ip-node' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '创建并获取安装命令' }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        '/panel/api/nodes/add',
+        expect.objectContaining({
+          name: 'auto-ip-node',
+          address: '',
+          publicHost: '',
+        }),
+        expect.anything(),
+      );
+    });
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ masterWsUrl: provision.masterWsUrl }));
+  });
+
+  it('displays outdated agent badge and triggers remote agent upgrade in NodeAgentLogsTab', async () => {
+    const outdatedNode: Node = {
+      ...(EXAMPLES.Node as Node),
+      id: 9,
+      name: 'jp-edge-9',
+      mode: 'agent',
+      status: 'online',
+      agentVersion: '2.0.2',
+      agentLatestVersion: '2.0.3',
+      agentUpgradeState: '',
+      agentUpgradeError: '',
+    };
+    vi.spyOn(HttpUtil, 'get').mockResolvedValue({
+      success: true,
+      msg: '',
+      obj: { lines: [], offline: false },
+    });
+    const postSpy = vi.spyOn(HttpUtil, 'post').mockResolvedValue({
+      success: true,
+      msg: '已下发 Agent 升级',
+      obj: { ...outdatedNode, agentUpgradeState: 'restarting', agentUpgradeTarget: '2.0.3' },
+    });
+
+    renderWithProviders(
+      <NodeAgentLogsTab
+        node={outdatedNode}
+        onOpenInstallModal={() => {}}
+        onRotateToken={() => {}}
+        onRestartXray={async () => {}}
+        restartingXray={false}
+      />,
+    );
+
+    expect(screen.getByText('待升级 → 2.0.3')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '升级 Agent' }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith('/panel/api/nodes/upgradeAgent/9');
     });
   });
 });

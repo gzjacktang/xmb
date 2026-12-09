@@ -99,6 +99,31 @@ func (s *AlertService) List(now time.Time) ([]PanelAlert, error) {
 			}
 		}
 
+		if !n.IsLocal() {
+			switch n.AgentUpgradeState {
+			case AgentUpgradeStateUnsupported:
+				push(PanelAlert{
+					ID:       fmt.Sprintf("node-agent-upg-%d", n.Id),
+					Level:    "warn",
+					Category: "node",
+					Text:     fmt.Sprintf("%s：Agent 版本 %s 不支持自动升级，请重跑一次安装命令升至 %s", n.Name, n.AgentVersion, n.AgentUpgradeTarget),
+					To:       fmt.Sprintf("/nodes/%d/logs", n.Id),
+				})
+			case AgentUpgradeStateFailed:
+				msg := fmt.Sprintf("%s：Agent 升级到 %s 失败", n.Name, n.AgentUpgradeTarget)
+				if strings.TrimSpace(n.AgentUpgradeError) != "" {
+					msg = fmt.Sprintf("%s（%s）", msg, strings.TrimSpace(n.AgentUpgradeError))
+				}
+				push(PanelAlert{
+					ID:       fmt.Sprintf("node-agent-upg-%d", n.Id),
+					Level:    "danger",
+					Category: "node",
+					Text:     msg,
+					To:       fmt.Sprintf("/nodes/%d/logs", n.Id),
+				})
+			}
+		}
+
 		if n.QuotaBytes > 0 {
 			used := n.PeriodTrafficUsed()
 			if n.QuotaExceeded || used >= n.QuotaBytes {

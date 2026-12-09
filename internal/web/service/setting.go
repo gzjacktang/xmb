@@ -76,6 +76,7 @@ var defaultValueMap = map[string]string{
 	"xrayOutboundTestUrl":         "https://www.google.com/generate_204",
 	"panelOutbound":               "",
 	"devChannelEnable":            "false",
+	"agentAutoUpgrade":            "true",
 	"agentPath":                   "xmb-agent",
 	"subPath":                     "s",
 }
@@ -582,6 +583,14 @@ func (s *SettingService) GetDevChannelEnable() (bool, error) {
 
 func (s *SettingService) SetDevChannelEnable(value bool) error {
 	return s.setBool("devChannelEnable", value)
+}
+
+func (s *SettingService) GetAgentAutoUpgrade() (bool, error) {
+	return s.getBool("agentAutoUpgrade")
+}
+
+func (s *SettingService) SetAgentAutoUpgrade(value bool) error {
+	return s.setBool("agentAutoUpgrade", value)
 }
 
 // GetIpLimitEnable reports whether the IP-limit feature is available. Always

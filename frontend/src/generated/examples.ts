@@ -8,6 +8,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "nodeToken": "xmbt_0123456789abcdef0123456789abcdef0123456789abcdef"
   },
   "AllSetting": {
+    "agentAutoUpgrade": false,
     "datepicker": "",
     "expireDiff": 0,
     "externalTrafficInformEnable": false,
@@ -31,6 +32,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "webPort": 1
   },
   "AllSettingView": {
+    "agentAutoUpgrade": false,
     "datepicker": "",
     "expireDiff": 0,
     "externalTrafficInformEnable": false,
@@ -362,8 +364,13 @@ export const EXAMPLES: Record<string, unknown> = {
   "Node": {
     "activeCount": 23,
     "address": "node1.example.com",
+    "agentLatestVersion": "2.0.3",
     "agentTokenPrefix": "xmbt_a1b2",
-    "agentVersion": "3.6.6",
+    "agentUpgradeAt": 0,
+    "agentUpgradeError": "",
+    "agentUpgradeState": "",
+    "agentUpgradeTarget": "",
+    "agentVersion": "2.0.3",
     "allowPrivateAddress": false,
     "apiToken": "abcdef0123456789",
     "appliedRev": 1,

@@ -20,6 +20,7 @@ export class AllSetting {
   externalTrafficInformEnable = false;
   externalTrafficInformURI = '';
   restartXrayOnClientDisable = true;
+  agentAutoUpgrade = true;
 
   timeLocation = 'Local';
 

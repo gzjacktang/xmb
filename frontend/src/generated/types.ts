@@ -14,6 +14,7 @@ export interface AgentNodeProvisionResult {
 }
 
 export interface AllSetting {
+  agentAutoUpgrade: boolean;
   datepicker: string;
   expireDiff: number;
   externalTrafficInformEnable: boolean;
@@ -38,6 +39,7 @@ export interface AllSetting {
 }
 
 export interface AllSettingView {
+  agentAutoUpgrade: boolean;
   datepicker: string;
   expireDiff: number;
   externalTrafficInformEnable: boolean;
@@ -359,7 +361,12 @@ export interface Msg {
 export interface Node {
   activeCount: number;
   address: string;
+  agentLatestVersion?: string;
   agentTokenPrefix?: string;
+  agentUpgradeAt?: number;
+  agentUpgradeError?: string;
+  agentUpgradeState?: string;
+  agentUpgradeTarget?: string;
   agentVersion?: string;
   allowPrivateAddress: boolean;
   apiToken: string;

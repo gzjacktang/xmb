@@ -35,6 +35,9 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   "AllSetting": {
     "properties": {
+      "agentAutoUpgrade": {
+        "type": "boolean"
+      },
       "datepicker": {
         "type": "string"
       },
@@ -110,6 +113,7 @@ export const SCHEMAS: Record<string, unknown> = {
       }
     },
     "required": [
+      "agentAutoUpgrade",
       "datepicker",
       "expireDiff",
       "externalTrafficInformEnable",
@@ -136,6 +140,9 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   "AllSettingView": {
     "properties": {
+      "agentAutoUpgrade": {
+        "type": "boolean"
+      },
       "datepicker": {
         "type": "string"
       },
@@ -220,6 +227,7 @@ export const SCHEMAS: Record<string, unknown> = {
       }
     },
     "required": [
+      "agentAutoUpgrade",
       "datepicker",
       "expireDiff",
       "externalTrafficInformEnable",
@@ -1465,12 +1473,29 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": "node1.example.com",
         "type": "string"
       },
+      "agentLatestVersion": {
+        "example": "2.0.3",
+        "type": "string"
+      },
       "agentTokenPrefix": {
         "example": "xmbt_a1b2",
         "type": "string"
       },
+      "agentUpgradeAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "agentUpgradeError": {
+        "type": "string"
+      },
+      "agentUpgradeState": {
+        "type": "string"
+      },
+      "agentUpgradeTarget": {
+        "type": "string"
+      },
       "agentVersion": {
-        "example": "3.6.6",
+        "example": "2.0.3",
         "type": "string"
       },
       "allowPrivateAddress": {

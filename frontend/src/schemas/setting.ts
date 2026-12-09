@@ -24,6 +24,7 @@ export const AllSettingSchema = z.object({
   externalTrafficInformEnable: z.boolean().optional(),
   externalTrafficInformURI: z.string().optional(),
   restartXrayOnClientDisable: z.boolean().optional(),
+  agentAutoUpgrade: z.boolean().optional(),
   timeLocation: z.string().optional(),
   hasTwoFactorToken: z.boolean().optional(),
   hasApiToken: z.boolean().optional(),

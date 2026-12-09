@@ -25,6 +25,7 @@ export const AgentNodeProvisionResultSchema = z.object({
 export type AgentNodeProvisionResult = z.infer<typeof AgentNodeProvisionResultSchema>;
 
 export const AllSettingSchema = z.object({
+  agentAutoUpgrade: z.boolean(),
   datepicker: z.string(),
   expireDiff: z.number().int().min(0),
   externalTrafficInformEnable: z.boolean(),
@@ -50,6 +51,7 @@ export const AllSettingSchema = z.object({
 export type AllSetting = z.infer<typeof AllSettingSchema>;
 
 export const AllSettingViewSchema = z.object({
+  agentAutoUpgrade: z.boolean(),
   datepicker: z.string(),
   expireDiff: z.number().int().min(0),
   externalTrafficInformEnable: z.boolean(),
@@ -397,7 +399,12 @@ export type Msg = z.infer<typeof MsgSchema>;
 export const NodeSchema = z.object({
   activeCount: z.number().int(),
   address: z.string(),
+  agentLatestVersion: z.string().optional(),
   agentTokenPrefix: z.string().optional(),
+  agentUpgradeAt: z.number().int().optional(),
+  agentUpgradeError: z.string().optional(),
+  agentUpgradeState: z.string().optional(),
+  agentUpgradeTarget: z.string().optional(),
   agentVersion: z.string().optional(),
   allowPrivateAddress: z.boolean(),
   apiToken: z.string(),

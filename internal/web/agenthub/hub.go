@@ -393,8 +393,8 @@ func (h *Hub) readLoop(sess *session) {
 			logger.Warningf("agenthub: invalid frame from node %d (%s): %v", sess.nodeID, sess.nodeName, err)
 			continue
 		}
-		if env.Version != agentproto.ProtocolVersion {
-			logger.Warningf("agenthub: rejecting protocol v%d from node %d (%s), expected v%d", env.Version, sess.nodeID, sess.nodeName, agentproto.ProtocolVersion)
+		if !agentproto.IsCompatibleProtocolVersion(env.Version) {
+			logger.Warningf("agenthub: rejecting protocol v%d from node %d (%s), expected v%d..v%d", env.Version, sess.nodeID, sess.nodeName, agentproto.MinCompatibleProtocolVersion, agentproto.ProtocolVersion)
 			disconnectReason = "Agent 需要升级"
 			return
 		}

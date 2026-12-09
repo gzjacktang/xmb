@@ -522,10 +522,14 @@ type Node struct {
 	FwAppliedHash       string   `json:"fwAppliedHash,omitempty" gorm:"column:fw_applied_hash"`
 	AgentTokenHash      string   `json:"-" gorm:"column:agent_token_hash;index"`
 	AgentTokenPrefix    string   `json:"agentTokenPrefix,omitempty" gorm:"column:agent_token_prefix" example:"xmbt_a1b2"`
-	AgentVersion        string   `json:"agentVersion,omitempty" gorm:"column:agent_version" example:"3.6.6"`
+	AgentVersion        string   `json:"agentVersion,omitempty" gorm:"column:agent_version" example:"2.0.3"`
 	RemoteIP            string   `json:"remoteIp,omitempty" gorm:"column:remote_ip" example:"203.0.113.10"`
 	ConfigRev           int64    `json:"configRev" gorm:"column:config_rev;default:0" example:"1"`
 	AppliedRev          int64    `json:"appliedRev" gorm:"column:applied_rev;default:0" example:"1"`
+	AgentUpgradeState   string   `json:"agentUpgradeState,omitempty" gorm:"column:agent_upgrade_state"`
+	AgentUpgradeTarget  string   `json:"agentUpgradeTarget,omitempty" gorm:"column:agent_upgrade_target"`
+	AgentUpgradeError   string   `json:"agentUpgradeError,omitempty" gorm:"column:agent_upgrade_error"`
+	AgentUpgradeAt      int64    `json:"agentUpgradeAt,omitempty" gorm:"column:agent_upgrade_at;default:0"`
 
 	// Guid is the remote panel's stable self-identifier (its panelGuid),
 	// learned from each heartbeat. It is the globally stable node identity used
@@ -564,17 +568,18 @@ type Node struct {
 	// node's pre-existing inbounds; reconcile must not sweep remote tags before it.
 	InboundsAdoptedAt int64 `json:"-" gorm:"column:inbounds_adopted_at;default:0"`
 
-	InboundCount  int   `json:"inboundCount" gorm:"-" example:"5"`
-	ForwardCount  int   `json:"forwardCount" gorm:"-" example:"2"`
-	ClientCount   int   `json:"clientCount" gorm:"-" example:"27"`
-	OnlineCount   int   `json:"onlineCount" gorm:"-" example:"3"`
-	ActiveCount   int   `json:"activeCount" gorm:"-" example:"23"`
-	DisabledCount int   `json:"disabledCount" gorm:"-" example:"3"`
-	DepletedCount int   `json:"depletedCount" gorm:"-" example:"1"`
-	InboundUp     int64 `json:"inboundUp" gorm:"-"`
-	InboundDown   int64 `json:"inboundDown" gorm:"-"`
-	LiveUp        int64 `json:"liveUp" gorm:"-"`
-	LiveDown      int64 `json:"liveDown" gorm:"-"`
+	InboundCount  int    `json:"inboundCount" gorm:"-" example:"5"`
+	AgentLatest   string `json:"agentLatestVersion,omitempty" gorm:"-" example:"2.0.3"`
+	ForwardCount  int    `json:"forwardCount" gorm:"-" example:"2"`
+	ClientCount   int    `json:"clientCount" gorm:"-" example:"27"`
+	OnlineCount   int    `json:"onlineCount" gorm:"-" example:"3"`
+	ActiveCount   int    `json:"activeCount" gorm:"-" example:"23"`
+	DisabledCount int    `json:"disabledCount" gorm:"-" example:"3"`
+	DepletedCount int    `json:"depletedCount" gorm:"-" example:"1"`
+	InboundUp     int64  `json:"inboundUp" gorm:"-"`
+	InboundDown   int64  `json:"inboundDown" gorm:"-"`
+	LiveUp        int64  `json:"liveUp" gorm:"-"`
+	LiveDown      int64  `json:"liveDown" gorm:"-"`
 
 	ParentGuid string `json:"parentGuid,omitempty" gorm:"-"`
 	Transitive bool   `json:"transitive,omitempty" gorm:"-"`

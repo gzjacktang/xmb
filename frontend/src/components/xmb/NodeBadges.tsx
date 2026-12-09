@@ -106,6 +106,18 @@ export function nodeSyncBadge(node: Node): { label: string; tone: BadgeTone } {
   if (node.status === 'upgrade_required') {
     return { label: 'Agent 需升级', tone: 'amber' };
   }
+  if (node.agentUpgradeState === 'upgrading' || node.agentUpgradeState === 'restarting') {
+    return { label: 'Agent 升级中', tone: 'primary' };
+  }
+  if (node.agentUpgradeState === 'unsupported') {
+    return { label: 'Agent 需重装', tone: 'amber' };
+  }
+  if (node.agentUpgradeState === 'failed') {
+    return { label: 'Agent 升级失败', tone: 'red' };
+  }
+  if (node.agentLatestVersion && node.agentVersion && node.agentVersion !== node.agentLatestVersion) {
+    return { label: 'Agent 待升级', tone: 'amber' };
+  }
   if (node.lastError) {
     return { label: '同步异常', tone: 'red' };
   }
