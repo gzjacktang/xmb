@@ -446,7 +446,16 @@ export default function ForwardsPage() {
               </tr>
             ) : (
               filtered.map((f) => {
+                const isExternalRelay = f.relayNodeMode === 'external';
+                const downstreamUsed = (f.downstreamUp || 0) + (f.downstreamDown || 0);
                 const used = (f.up || 0) + (f.down || 0);
+                const hasShareableTarget = Boolean(
+                  f.targetInboundId ||
+                    f.terminalInboundId ||
+                    f.targetForwardId ||
+                    f.externalLink ||
+                    f.terminalExternalProtocol,
+                );
                 const statusInfo = forwardStatusBadge(f);
                 const latInfo = forwardLatencyBadge(f);
                 const sparkSamples = (f.probeSamples || []).map((s) => ({
@@ -485,6 +494,7 @@ export default function ForwardsPage() {
                         >
                           {f.relayNodeName || `#${f.relayNodeId}`}
                         </Link>
+                        {isExternalRelay ? <Badge tone="amber">前置</Badge> : null}
                         <ArrowRight className="h-3 w-3 text-[color:var(--xmb-text-muted)]" />
                         {f.landingNodeId ? (
                           <>
@@ -502,12 +512,19 @@ export default function ForwardsPage() {
                             {f.targetForwardId ? <Badge tone="amber">多跳</Badge> : null}
                             {f.targetInboundProtocol ? (
                               <Badge tone="primary">{f.targetInboundProtocol.toUpperCase()}</Badge>
+                            ) : f.terminalExternalProtocol ? (
+                              <Badge tone="purple">{f.terminalExternalProtocol.toUpperCase()}</Badge>
                             ) : null}
                           </>
                         ) : (
-                          <span className="font-mono text-[color:var(--xmb-text)]">
-                            {f.targetHost}:{f.targetPort}
-                          </span>
+                          <>
+                            <span className="font-mono text-[color:var(--xmb-text)]">
+                              {f.targetHost}:{f.targetPort}
+                            </span>
+                            {f.terminalExternalProtocol ? (
+                              <Badge tone="purple">{f.terminalExternalProtocol.toUpperCase()}</Badge>
+                            ) : null}
+                          </>
                         )}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-[color:var(--xmb-text-muted)] tabular-nums">
@@ -533,37 +550,69 @@ export default function ForwardsPage() {
                       {f.remark ? (
                         <div className="mt-0.5 text-[color:var(--xmb-text)]">{f.remark}</div>
                       ) : null}
+                      {f.subRemark ? (
+                        <div className="mt-0.5 text-[11px] text-[color:var(--xmb-inbound)]">
+                          订阅名：{f.subRemark}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-3.5 py-3 min-w-[155px]">
-                      <div className="flex flex-col gap-1">
-                        <div className="flex justify-between text-[11px] tabular-nums">
-                          <span>{SizeFormatter.sizeFormat(used)}</span>
-                          <span className="text-[color:var(--xmb-text-muted)]">
-                            {f.totalBytes > 0 ? SizeFormatter.sizeFormat(f.totalBytes) : '不限'}
-                          </span>
+                      {isExternalRelay ? (
+                        <div className="text-xs">
+                          {f.downstreamSource ? (
+                            <>
+                              <div className="font-mono tabular-nums text-[color:var(--xmb-text)]">
+                                下游 {SizeFormatter.sizeFormat(downstreamUsed)}
+                              </div>
+                              <div className="truncate text-[11px] text-[color:var(--xmb-text-muted)]">
+                                参考 {f.downstreamSource}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-[color:var(--xmb-text-muted)]">—（手动前置）</span>
+                          )}
                         </div>
-                        <MetricBar used={used} total={f.totalBytes} />
-                      </div>
+                      ) : (
+                        <div className="flex flex-col gap-1">
+                          <div className="flex justify-between text-[11px] tabular-nums">
+                            <span>{SizeFormatter.sizeFormat(used)}</span>
+                            <span className="text-[color:var(--xmb-text-muted)]">
+                              {f.totalBytes > 0 ? SizeFormatter.sizeFormat(f.totalBytes) : '不限'}
+                            </span>
+                          </div>
+                          <MetricBar used={used} total={f.totalBytes} />
+                        </div>
+                      )}
                     </td>
                     <td className="px-3.5 py-3 text-xs text-[color:var(--xmb-text-muted)] tabular-nums">
-                      {f.expiryTime > 0 ? IntlUtil.formatDate(f.expiryTime) : '永久'}
+                      {isExternalRelay
+                        ? '—'
+                        : f.expiryTime > 0
+                          ? IntlUtil.formatDate(f.expiryTime)
+                          : '永久'}
                     </td>
                     <td className="px-3.5 py-3 text-xs tabular-nums">
-                      <div className="inline-flex items-center gap-0.5 text-[color:var(--xmb-up)]">
-                        <ArrowUp className="h-3 w-3" />
-                        {SizeFormatter.speedFormat(f.liveUp || 0)}
-                      </div>
-                      <div className="inline-flex items-center gap-0.5 ml-1.5 text-[color:var(--xmb-down)]">
-                        <ArrowDown className="h-3 w-3" />
-                        {SizeFormatter.speedFormat(f.liveDown || 0)}
-                      </div>
+                      {isExternalRelay ? (
+                        <span className="text-[color:var(--xmb-text-muted)]">—</span>
+                      ) : (
+                        <>
+                          <div className="inline-flex items-center gap-0.5 text-[color:var(--xmb-up)]">
+                            <ArrowUp className="h-3 w-3" />
+                            {SizeFormatter.speedFormat(f.liveUp || 0)}
+                          </div>
+                          <div className="inline-flex items-center gap-0.5 ml-1.5 text-[color:var(--xmb-down)]">
+                            <ArrowDown className="h-3 w-3" />
+                            {SizeFormatter.speedFormat(f.liveDown || 0)}
+                          </div>
+                        </>
+                      )}
                     </td>
                     <td className="px-3.5 py-3">
                       <div className="flex flex-col gap-1">
                         <Badge tone={latInfo.tone} className="w-fit tabular-nums">
                           {latInfo.label}
                         </Badge>
-                        <SparkBars samples={sparkSamples} />
+                        {!isExternalRelay ? <SparkBars samples={sparkSamples} /> : null}
                       </div>
                     </td>
                     <td className="px-3.5 py-3">
@@ -578,7 +627,7 @@ export default function ForwardsPage() {
                     </td>
                     <td className="px-3.5 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
-                        {f.targetInboundId || f.terminalInboundId || f.targetForwardId ? (
+                        {hasShareableTarget ? (
                           <Button
                             variant="ghost"
                             size="icon"
@@ -589,15 +638,17 @@ export default function ForwardsPage() {
                             <Share2 className="h-3.5 w-3.5" />
                           </Button>
                         ) : null}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title="清零端口流量"
-                          aria-label={`清零端口 ${f.listenPort} 流量`}
-                          onClick={() => void handleResetTraffic(f)}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </Button>
+                        {!isExternalRelay ? (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="清零端口流量"
+                            aria-label={`清零端口 ${f.listenPort} 流量`}
+                            onClick={() => void handleResetTraffic(f)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </Button>
+                        ) : null}
                         <Button
                           variant="ghost"
                           size="icon"

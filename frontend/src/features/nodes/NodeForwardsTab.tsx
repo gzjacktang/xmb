@@ -89,7 +89,16 @@ export function NodeForwardsTab({
   };
 
   const renderCard = (f: Forward, perspective: 'relay' | 'landing') => {
+    const isExternalRelay = f.relayNodeMode === 'external';
+    const downstreamUsed = (f.downstreamUp || 0) + (f.downstreamDown || 0);
     const used = (f.up || 0) + (f.down || 0);
+    const hasShareableTarget = Boolean(
+      f.targetInboundId ||
+        f.terminalInboundId ||
+        f.targetForwardId ||
+        f.externalLink ||
+        f.terminalExternalProtocol,
+    );
     const statusInfo = forwardStatusBadge(f);
     const latInfo = forwardLatencyBadge(f);
     const sparkSamples = (f.probeSamples || []).map((s) => ({ rttMs: s.latencyMs, ok: s.ok }));
@@ -150,7 +159,11 @@ export function NodeForwardsTab({
                 {f.targetHost}:{f.targetPort}
               </span>
               {f.clientEmail ? <Badge tone="purple">{f.clientEmail}</Badge> : null}
+              {f.terminalExternalProtocol ? (
+                <Badge tone="purple">{f.terminalExternalProtocol.toUpperCase()}</Badge>
+              ) : null}
               {f.targetForwardId && f.chainDisplay ? <span>· {f.chainDisplay}</span> : null}
+              {f.subRemark ? <span>· 订阅名：{f.subRemark}</span> : null}
               {f.remark ? <span>· {f.remark}</span> : null}
             </div>
             {f.upstreamBrokenReason ? (
@@ -166,37 +179,55 @@ export function NodeForwardsTab({
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <InnerTile className="space-y-1">
-            <div className="flex justify-between text-[11px] tabular-nums">
-              <span className="text-[color:var(--xmb-text-muted)]">流量 / 额度</span>
-              <span>
-                {SizeFormatter.sizeFormat(used)} /{' '}
-                {f.totalBytes > 0 ? SizeFormatter.sizeFormat(f.totalBytes) : '不限'}
+          {isExternalRelay ? (
+            <InnerTile className="col-span-2 flex items-center justify-between">
+              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                下游参考流量
+                {f.downstreamSource ? `（${f.downstreamSource}）` : ''}
               </span>
-            </div>
-            <MetricBar used={used} total={f.totalBytes} />
-          </InnerTile>
+              <span className="font-mono tabular-nums">
+                {f.downstreamSource
+                  ? SizeFormatter.sizeFormat(downstreamUsed)
+                  : '无受控下游统计'}
+              </span>
+            </InnerTile>
+          ) : (
+            <>
+              <InnerTile className="space-y-1">
+                <div className="flex justify-between text-[11px] tabular-nums">
+                  <span className="text-[color:var(--xmb-text-muted)]">流量 / 额度</span>
+                  <span>
+                    {SizeFormatter.sizeFormat(used)} /{' '}
+                    {f.totalBytes > 0 ? SizeFormatter.sizeFormat(f.totalBytes) : '不限'}
+                  </span>
+                </div>
+                <MetricBar used={used} total={f.totalBytes} />
+              </InnerTile>
 
-          <InnerTile className="flex items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <div className="text-[11px] text-[color:var(--xmb-text-muted)]">线路 TCPing</div>
-              <Badge tone={latInfo.tone}>{latInfo.label}</Badge>
-            </div>
-            <SparkBars samples={sparkSamples} />
-          </InnerTile>
+              <InnerTile className="flex items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-[11px] text-[color:var(--xmb-text-muted)]">线路 TCPing</div>
+                  <Badge tone={latInfo.tone}>{latInfo.label}</Badge>
+                </div>
+                <SparkBars samples={sparkSamples} />
+              </InnerTile>
+            </>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-1 border-t border-[color:var(--xmb-border-subtle)] pt-2">
-          {f.targetInboundId || f.terminalInboundId || f.targetForwardId ? (
+          {hasShareableTarget ? (
             <Button variant="ghost" size="sm" onClick={() => setLinksForward(f)}>
               <Share2 className="h-3.5 w-3.5" />
               中转链接
             </Button>
           ) : null}
-          <Button variant="ghost" size="sm" onClick={() => void resetTraffic(f)}>
-            <RotateCcw className="h-3.5 w-3.5" />
-            清零
-          </Button>
+          {!isExternalRelay ? (
+            <Button variant="ghost" size="sm" onClick={() => void resetTraffic(f)}>
+              <RotateCcw className="h-3.5 w-3.5" />
+              清零
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             size="sm"
@@ -233,10 +264,14 @@ export function NodeForwardsTab({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-[color:var(--xmb-text)]">
-                本节点发出的中转转发端口 ({outgoingForwards.length})
+                {node.mode === 'external'
+                  ? `本前置机登记的转发端口 (${outgoingForwards.length})`
+                  : `本节点发出的中转转发端口 (${outgoingForwards.length})`}
               </h3>
               <p className="text-xs text-[color:var(--xmb-text-muted)]">
-                在本节点开启监听端口并通过 Xray tunnel 原样转发至目标落地入站，系统路由自动注入 fwd-* 防分流劫持保护
+                {node.mode === 'external'
+                  ? '登记你在该前置机上手工配置的转发端口与下一跳目标，自动支持多跳嵌套与订阅入口替换'
+                  : '在本节点开启监听端口并通过 Xray tunnel 原样转发至目标落地入站，系统路由自动注入 fwd-* 防分流劫持保护'}
               </p>
             </div>
             <Button

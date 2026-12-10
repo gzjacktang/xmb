@@ -1,13 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { Copy } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, GripVertical, RotateCcw, Save } from 'lucide-react';
+import { z } from 'zod';
 import { Modal } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Badge, type BadgeTone } from '@/components/ui/badge';
+import { SubPreviewItemSchema, type SubPreviewItem } from '@/generated/zod';
 import { buildClientSubUrl, loadClientShareLinks } from '@/lib/clients/share-links';
-import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
+import { linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
 import type { ClientRecord, InboundOption } from '@/schemas/client';
-import { ClipboardManager } from '@/utils';
+import { ClipboardManager, HttpUtil } from '@/utils';
 import { getMessage } from '@/utils/messageBus';
+import { parseMsg } from '@/utils/zodValidate';
+
+const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' } } as const;
+const SubPreviewListSchema = z.array(SubPreviewItemSchema);
 
 export interface UserShareModalProps {
   open: boolean;
@@ -16,6 +23,19 @@ export interface UserShareModalProps {
   inboundsById: Record<number, InboundOption>;
   subPath: string;
   webDomain: string;
+}
+
+function kindBadgeMeta(kind: string): { label: string; tone: BadgeTone } {
+  switch (kind) {
+    case 'forward':
+      return { label: '转发链路', tone: 'amber' };
+    case 'external_forward':
+      return { label: '外部目标链路', tone: 'purple' };
+    case 'client_link':
+      return { label: '自定义链接', tone: 'green' };
+    default:
+      return { label: '直连入站', tone: 'primary' };
+  }
 }
 
 export function UserShareModal({
@@ -27,16 +47,59 @@ export function UserShareModal({
   webDomain,
 }: UserShareModalProps) {
   const [svg, setSvg] = useState('');
-  const [links, setLinks] = useState<string[]>([]);
+  const [items, setItems] = useState<SubPreviewItem[]>([]);
+  const [baselineKeys, setBaselineKeys] = useState<string[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [applyGlobal, setApplyGlobal] = useState(true);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
 
   const subUrl = client ? buildClientSubUrl(client.subId, { subPath, webDomain }) : '';
+
+  const loadPreview = useCallback(async () => {
+    if (!client) return;
+    setLoadingLinks(true);
+    try {
+      const msg = await HttpUtil.get(
+        `/panel/api/clients/${encodeURIComponent(client.email)}/subPreview`,
+        undefined,
+        { silent: true },
+      ).catch(() => null);
+      if (msg?.success && Array.isArray(msg.obj)) {
+        const parsed = parseMsg(msg, SubPreviewListSchema, 'clients/subPreview');
+        const list = parsed.obj ?? [];
+        setItems(list);
+        setBaselineKeys(list.map((it) => it.key));
+        return;
+      }
+      const fallbackUrls = await loadClientShareLinks(client, inboundsById);
+      const fallbackItems: SubPreviewItem[] = fallbackUrls.map((lk, idx) => {
+        const parts = parseLinkParts(lk);
+        return {
+          key: `legacy:${idx}`,
+          kind: 'inbound',
+          protocol: parts?.protocol ?? 'vless',
+          remark: (parts ? linkMetaText(parts) : '') || `节点链接 #${idx + 1}`,
+          address: '',
+          port: 0,
+          link: lk,
+          links: [lk],
+        };
+      });
+      setItems(fallbackItems);
+      setBaselineKeys(fallbackItems.map((it) => it.key));
+    } finally {
+      setLoadingLinks(false);
+    }
+  }, [client, inboundsById]);
 
   useEffect(() => {
     let cancelled = false;
     if (!open || !client) {
       setSvg('');
-      setLinks([]);
+      setItems([]);
+      setBaselineKeys([]);
+      setDraggingKey(null);
       return () => {
         cancelled = true;
       };
@@ -52,19 +115,76 @@ export function UserShareModal({
         });
     }
 
-    setLoadingLinks(true);
-    loadClientShareLinks(client, inboundsById)
-      .then((res) => {
-        if (!cancelled) setLinks(res);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingLinks(false);
-      });
+    void loadPreview();
 
     return () => {
       cancelled = true;
     };
-  }, [open, client, subUrl, inboundsById]);
+  }, [open, client, subUrl, loadPreview]);
+
+  const allLinks = useMemo(
+    () =>
+      items
+        .flatMap((it) => (it.links && it.links.length > 0 ? it.links : [it.link]))
+        .filter(Boolean),
+    [items],
+  );
+
+  const isOrderDirty = useMemo(() => {
+    if (items.length !== baselineKeys.length) return false;
+    return items.some((it, idx) => it.key !== baselineKeys[idx]);
+  }, [items, baselineKeys]);
+
+  const moveItem = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= items.length ||
+      toIndex >= items.length
+    ) {
+      return;
+    }
+    setItems((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  };
+
+  const handleDropOnKey = (targetKey: string) => {
+    if (!draggingKey || draggingKey === targetKey) {
+      setDraggingKey(null);
+      return;
+    }
+    const fromIdx = items.findIndex((it) => it.key === draggingKey);
+    const toIdx = items.findIndex((it) => it.key === targetKey);
+    setDraggingKey(null);
+    moveItem(fromIdx, toIdx);
+  };
+
+  const handleResetOrder = () => {
+    void loadPreview();
+  };
+
+  const handleSaveOrder = async () => {
+    if (!client || items.length === 0) return;
+    setSavingOrder(true);
+    try {
+      const keys = items.map((it) => it.key);
+      const msg = await HttpUtil.post(
+        `/panel/api/clients/${encodeURIComponent(client.email)}/subOrder`,
+        { keys, applyGlobal },
+        JSON_HEADERS,
+      );
+      if (msg?.success) {
+        setBaselineKeys(keys);
+      }
+    } finally {
+      setSavingOrder(false);
+    }
+  };
 
   const copyText = async (val: string, tip: string) => {
     if (!val) return;
@@ -76,15 +196,15 @@ export function UserShareModal({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title={`订阅与节点链接 · ${client?.email ?? ''}`}
-      description="推荐使用聚合订阅地址导入客户端，节点增减与中转端口变更将自动同步。"
+      title={`订阅预览与排序 · ${client?.email ?? ''}`}
+      description="下方列表与客户端实际拉取的订阅内容完全同源；直接上下拖拽或点击箭头即可调整订阅节点顺序。"
       className="max-w-2xl"
       footer={
         <>
-          {links.length > 0 ? (
+          {allLinks.length > 0 ? (
             <Button
               variant="secondary"
-              onClick={() => copyText(links.join('\n'), '已复制全部单节点链接')}
+              onClick={() => copyText(allLinks.join('\n'), '已按当前顺序复制全部节点链接')}
             >
               <Copy className="h-3.5 w-3.5" />
               复制全部节点链接
@@ -101,10 +221,10 @@ export function UserShareModal({
         {subUrl ? (
           <div className="flex flex-col items-center gap-4 sm:flex-row">
             <div
-              className="flex h-[184px] w-[184px] shrink-0 items-center justify-center rounded-2xl bg-white p-2 shadow-inner"
+              className="flex h-[168px] w-[168px] shrink-0 items-center justify-center rounded-2xl bg-white p-2 shadow-inner"
               dangerouslySetInnerHTML={{ __html: svg }}
             />
-            <div className="flex-1 space-y-2 w-full">
+            <div className="w-full flex-1 space-y-2">
               <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
                 聚合订阅 URL
               </div>
@@ -120,40 +240,139 @@ export function UserShareModal({
         )}
 
         <div className="space-y-2">
-          <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-            节点分享链接 ({links.length})
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+              订阅输出节点预览 ({items.length}) · 支持拖拽排序
+            </div>
+            {isOrderDirty ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[color:var(--xmb-text-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={applyGlobal}
+                    onChange={(e) => setApplyGlobal(e.target.checked)}
+                    className="accent-[color:var(--xmb-inbound)]"
+                  />
+                  同步为全局默认顺序
+                </label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={savingOrder}
+                  onClick={handleResetOrder}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  还原
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingOrder}
+                  onClick={() => void handleSaveOrder()}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingOrder ? '保存中…' : '保存顺序'}
+                </Button>
+              </div>
+            ) : null}
           </div>
+
           {loadingLinks ? (
             <div className="py-4 text-center text-xs text-[color:var(--xmb-text-muted)]">
-              正在生成分享链接…
+              正在加载实时订阅预览…
             </div>
-          ) : links.length === 0 ? (
+          ) : items.length === 0 ? (
             <div className="xmb-inner py-4 text-center text-xs text-[color:var(--xmb-text-muted)]">
-              当前没有已挂载的入站链接
+              当前没有可导出的入站、转发链路或自定义外部链接
             </div>
           ) : (
-            <div className="max-h-52 space-y-1.5 overflow-y-auto">
-              {links.map((lk, idx) => {
-                const parts = parseLinkParts(lk);
+            <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+              {items.map((item, idx) => {
+                const kMeta = kindBadgeMeta(item.kind);
+                const isDragging = draggingKey === item.key;
+                const endpoint =
+                  item.address && item.port > 0 ? `${item.address}:${item.port}` : '';
+
                 return (
                   <div
-                    key={idx}
-                    className="xmb-inner flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    key={item.key}
+                    draggable
+                    onDragStart={() => setDraggingKey(item.key)}
+                    onDragEnd={() => setDraggingKey(null)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleDropOnKey(item.key);
+                    }}
+                    className={`xmb-inner flex items-center justify-between gap-2 px-2.5 py-2 text-xs transition-opacity ${
+                      isDragging ? 'opacity-45' : 'opacity-100'
+                    }`}
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      {parts ? <LinkTags parts={parts} /> : null}
-                      <span className="truncate font-mono text-[color:var(--xmb-text)]">
-                        {parts ? linkMetaText(parts) || `节点链接 #${idx + 1}` : lk}
+                      <span
+                        title="拖拽调整顺序"
+                        className="cursor-grab text-[color:var(--xmb-text-muted)] active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-3.5 w-3.5" />
                       </span>
+                      <span className="w-4 shrink-0 font-mono text-[11px] tabular-nums text-[color:var(--xmb-text-muted)]">
+                        {idx + 1}
+                      </span>
+                      <Badge tone={kMeta.tone}>{kMeta.label}</Badge>
+                      <Badge tone="neutral">{(item.protocol || 'proxy').toUpperCase()}</Badge>
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-[color:var(--xmb-text)]">
+                          {item.remark}
+                        </div>
+                        {endpoint ? (
+                          <div className="truncate font-mono text-[10px] text-[color:var(--xmb-text-muted)]">
+                            {endpoint}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => copyText(lk, '已复制节点链接')}
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      复制
-                    </Button>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={idx === 0}
+                        aria-label={`上移 ${item.remark}`}
+                        onClick={() => moveItem(idx, idx - 1)}
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={idx === items.length - 1}
+                        aria-label={`下移 ${item.remark}`}
+                        onClick={() => moveItem(idx, idx + 1)}
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          copyText(
+                            (item.links && item.links.length > 0 ? item.links : [item.link]).join(
+                              '\n',
+                            ),
+                            `已复制 ${item.remark}`,
+                          )
+                        }
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        复制
+                      </Button>
+                    </div>
                   </div>
                 );
               })}

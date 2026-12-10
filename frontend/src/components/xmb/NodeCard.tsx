@@ -20,13 +20,18 @@ export interface NodeItemActions {
 
 export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActions }) {
   const isLocal = node.mode === 'local';
+  const isExternal = node.mode === 'external';
   const used = nodeTrafficUsed(node);
   const quota = node.quotaBytes || 0;
   const syncInfo = nodeSyncBadge(node);
   const hostLabel = node.publicHost || node.address || node.remoteIp || (isLocal ? '本机' : '待连接');
 
   return (
-    <GlassCard className="flex flex-col gap-3 p-4 hover:bg-[color:var(--xmb-card-hover)]">
+    <GlassCard
+      className={`flex flex-col gap-3 p-4 hover:bg-[color:var(--xmb-card-hover)] ${
+        isExternal ? 'border-dashed' : ''
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <StatusDot status={node.status} enable={node.enable} />
@@ -37,7 +42,7 @@ export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActi
           >
             {node.name}
           </Link>
-          <RoleBadge role={node.role} isLocal={isLocal} />
+          <RoleBadge role={node.role} isLocal={isLocal} isExternal={isExternal} />
         </div>
         {actions?.onToggleEnable && !isLocal ? (
           <Switch
@@ -56,55 +61,78 @@ export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActi
         {node.os ? <span className="shrink-0 truncate max-w-[110px]">{node.os}</span> : null}
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <InnerTile className="col-span-2 flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[color:var(--xmb-text-muted)]">周期流量 / 额度</span>
-            <span className="font-medium text-[color:var(--xmb-text)] tabular-nums">
-              {SizeFormatter.sizeFormat(used)}
-              <span className="text-[color:var(--xmb-text-muted)]">
-                {' / '}
-                {quota > 0 ? SizeFormatter.sizeFormat(quota) : '不限'}
+      {isExternal ? (
+        <div className="grid grid-cols-2 gap-2">
+          <InnerTile className="col-span-2 flex items-center justify-between text-[11px]">
+            <span className="text-[color:var(--xmb-text-muted)]">托管模式</span>
+            <span className="font-medium text-[color:var(--xmb-text)]">
+              仅登记入口 IP · 不安装软件 / 不探测
+            </span>
+          </InnerTile>
+          <InnerTile className="col-span-2 flex items-center justify-between">
+            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">已登记前置转发</span>
+            <span className="text-sm font-semibold text-[color:var(--xmb-forward)] tabular-nums">
+              {node.forwardCount || 0} 条
+            </span>
+          </InnerTile>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <InnerTile className="col-span-2 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-[color:var(--xmb-text-muted)]">周期流量 / 额度</span>
+              <span className="font-medium text-[color:var(--xmb-text)] tabular-nums">
+                {SizeFormatter.sizeFormat(used)}
+                <span className="text-[color:var(--xmb-text-muted)]">
+                  {' / '}
+                  {quota > 0 ? SizeFormatter.sizeFormat(quota) : '不限'}
+                </span>
+              </span>
+            </div>
+            <MetricBar used={used} total={quota} />
+          </InnerTile>
+
+          <InnerTile className="flex items-center justify-between">
+            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">入站 / 转发</span>
+            <span className="text-sm font-semibold tabular-nums">
+              <span className="text-[color:var(--xmb-inbound)]">{node.inboundCount || 0}</span>
+              <span className="mx-1 text-xs font-normal text-[color:var(--xmb-text-muted)]">/</span>
+              <span className="text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span>
+            </span>
+          </InnerTile>
+
+          <InnerTile className="flex items-center justify-between">
+            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">在线 / 用户</span>
+            <span className="text-sm font-semibold text-[color:var(--xmb-user)] tabular-nums">
+              {node.onlineCount || 0}
+              <span className="text-xs font-normal text-[color:var(--xmb-text-muted)]">
+                /{node.clientCount || 0}
               </span>
             </span>
-          </div>
-          <MetricBar used={used} total={quota} />
-        </InnerTile>
-
-        <InnerTile className="flex items-center justify-between">
-          <span className="text-[11px] text-[color:var(--xmb-text-muted)]">入站 / 转发</span>
-          <span className="text-sm font-semibold tabular-nums">
-            <span className="text-[color:var(--xmb-inbound)]">{node.inboundCount || 0}</span>
-            <span className="mx-1 text-xs font-normal text-[color:var(--xmb-text-muted)]">/</span>
-            <span className="text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span>
-          </span>
-        </InnerTile>
-
-        <InnerTile className="flex items-center justify-between">
-          <span className="text-[11px] text-[color:var(--xmb-text-muted)]">在线 / 用户</span>
-          <span className="text-sm font-semibold text-[color:var(--xmb-user)] tabular-nums">
-            {node.onlineCount || 0}
-            <span className="text-xs font-normal text-[color:var(--xmb-text-muted)]">
-              /{node.clientCount || 0}
-            </span>
-          </span>
-        </InnerTile>
-      </div>
+          </InnerTile>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--xmb-border-subtle)] pt-2.5 text-[11px]">
-        <div className="flex items-center gap-2.5 tabular-nums">
-          <span className="inline-flex items-center gap-0.5 text-[color:var(--xmb-up)]">
-            <ArrowUp className="h-3 w-3" />
-            {SizeFormatter.speedFormat(node.liveUp || 0)}
+        {isExternal ? (
+          <span className="truncate text-[color:var(--xmb-text-muted)]">
+            {node.remark || '订阅入口与多跳转发前置'}
           </span>
-          <span className="inline-flex items-center gap-0.5 text-[color:var(--xmb-down)]">
-            <ArrowDown className="h-3 w-3" />
-            {SizeFormatter.speedFormat(node.liveDown || 0)}
-          </span>
-        </div>
+        ) : (
+          <div className="flex items-center gap-2.5 tabular-nums">
+            <span className="inline-flex items-center gap-0.5 text-[color:var(--xmb-up)]">
+              <ArrowUp className="h-3 w-3" />
+              {SizeFormatter.speedFormat(node.liveUp || 0)}
+            </span>
+            <span className="inline-flex items-center gap-0.5 text-[color:var(--xmb-down)]">
+              <ArrowDown className="h-3 w-3" />
+              {SizeFormatter.speedFormat(node.liveDown || 0)}
+            </span>
+          </div>
+        )}
 
         <div className="flex items-center gap-1.5">
-          {node.xrayVersion ? (
+          {!isExternal && node.xrayVersion ? (
             <span className="text-[color:var(--xmb-text-muted)] tabular-nums">{node.xrayVersion}</span>
           ) : null}
           <Badge tone={syncInfo.tone}>{syncInfo.label}</Badge>
@@ -120,10 +148,12 @@ export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActi
       {actions ? (
         <div className="flex items-center justify-between gap-1.5 pt-0.5">
           <Button asChild variant="secondary" size="sm">
-            <Link to={`/nodes/${node.id}`}>节点入站与详情</Link>
+            <Link to={isExternal ? `/nodes/${node.id}/forwards` : `/nodes/${node.id}`}>
+              {isExternal ? '前置转发与详情' : '节点入站与详情'}
+            </Link>
           </Button>
           <div className="flex items-center gap-1">
-            {!isLocal && actions.onInstall ? (
+            {!isLocal && !isExternal && actions.onInstall ? (
               <Button
                 variant="ghost"
                 size="icon"
@@ -134,7 +164,7 @@ export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActi
                 <Terminal className="h-3.5 w-3.5" />
               </Button>
             ) : null}
-            {actions.onSync ? (
+            {!isExternal && actions.onSync ? (
               <Button
                 variant="ghost"
                 size="icon"
@@ -177,6 +207,7 @@ export function NodeCard({ node, actions }: { node: Node; actions?: NodeItemActi
 
 export function NodeRow({ node, actions }: { node: Node; actions?: NodeItemActions }) {
   const isLocal = node.mode === 'local';
+  const isExternal = node.mode === 'external';
   const used = nodeTrafficUsed(node);
   const quota = node.quotaBytes || 0;
   const syncInfo = nodeSyncBadge(node);
@@ -189,12 +220,12 @@ export function NodeRow({ node, actions }: { node: Node; actions?: NodeItemActio
           <StatusDot status={node.status} enable={node.enable} />
           <Flag code={node.countryCode} />
           <Link
-            to={`/nodes/${node.id}`}
+            to={isExternal ? `/nodes/${node.id}/forwards` : `/nodes/${node.id}`}
             className="font-medium text-[color:var(--xmb-text)] hover:text-[color:var(--xmb-inbound)]"
           >
             {node.name}
           </Link>
-          <RoleBadge role={node.role} isLocal={isLocal} />
+          <RoleBadge role={node.role} isLocal={isLocal} isExternal={isExternal} />
         </div>
       </td>
       <td className="px-3.5 py-3 text-xs text-[color:var(--xmb-text-muted)] tabular-nums">
@@ -202,24 +233,42 @@ export function NodeRow({ node, actions }: { node: Node; actions?: NodeItemActio
         {node.provider ? <span className="ml-1 opacity-75">· {node.provider}</span> : null}
       </td>
       <td className="px-3.5 py-3 min-w-[160px]">
-        <div className="flex flex-col gap-1">
-          <div className="flex justify-between text-[11px] tabular-nums">
-            <span>{SizeFormatter.sizeFormat(used)}</span>
-            <span className="text-[color:var(--xmb-text-muted)]">
-              {quota > 0 ? SizeFormatter.sizeFormat(quota) : '不限'}
-            </span>
+        {isExternal ? (
+          <span className="text-xs text-[color:var(--xmb-text-muted)]">—（手动前置）</span>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <div className="flex justify-between text-[11px] tabular-nums">
+              <span>{SizeFormatter.sizeFormat(used)}</span>
+              <span className="text-[color:var(--xmb-text-muted)]">
+                {quota > 0 ? SizeFormatter.sizeFormat(quota) : '不限'}
+              </span>
+            </div>
+            <MetricBar used={used} total={quota} />
           </div>
-          <MetricBar used={used} total={quota} />
-        </div>
+        )}
       </td>
       <td className="px-3.5 py-3 text-xs tabular-nums">
-        <span className="font-semibold text-[color:var(--xmb-inbound)]">{node.inboundCount || 0}</span> 入站 ·{' '}
-        <span className="font-semibold text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span> 转发 ·{' '}
-        <span className="font-semibold text-[color:var(--xmb-user)]">{node.onlineCount || 0}</span>/{node.clientCount || 0} 在线
+        {isExternal ? (
+          <>
+            <span className="font-semibold text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span> 条前置转发
+          </>
+        ) : (
+          <>
+            <span className="font-semibold text-[color:var(--xmb-inbound)]">{node.inboundCount || 0}</span> 入站 ·{' '}
+            <span className="font-semibold text-[color:var(--xmb-forward)]">{node.forwardCount || 0}</span> 转发 ·{' '}
+            <span className="font-semibold text-[color:var(--xmb-user)]">{node.onlineCount || 0}</span>/{node.clientCount || 0} 在线
+          </>
+        )}
       </td>
       <td className="px-3.5 py-3 text-xs tabular-nums">
-        <span className="text-[color:var(--xmb-up)]">↑{SizeFormatter.speedFormat(node.liveUp || 0)}</span>{' '}
-        <span className="text-[color:var(--xmb-down)]">↓{SizeFormatter.speedFormat(node.liveDown || 0)}</span>
+        {isExternal ? (
+          <span className="text-[color:var(--xmb-text-muted)]">—</span>
+        ) : (
+          <>
+            <span className="text-[color:var(--xmb-up)]">↑{SizeFormatter.speedFormat(node.liveUp || 0)}</span>{' '}
+            <span className="text-[color:var(--xmb-down)]">↓{SizeFormatter.speedFormat(node.liveDown || 0)}</span>
+          </>
+        )}
       </td>
       <td className="px-3.5 py-3 text-xs">
         <Badge tone={syncInfo.tone}>{syncInfo.label}</Badge>
@@ -227,14 +276,14 @@ export function NodeRow({ node, actions }: { node: Node; actions?: NodeItemActio
       <td className="px-3.5 py-3 text-right">
         <div className="inline-flex items-center gap-1">
           <Button asChild variant="secondary" size="sm">
-            <Link to={`/nodes/${node.id}`}>管理</Link>
+            <Link to={isExternal ? `/nodes/${node.id}/forwards` : `/nodes/${node.id}`}>管理</Link>
           </Button>
-          {!isLocal && actions?.onInstall ? (
+          {!isLocal && !isExternal && actions?.onInstall ? (
             <Button variant="ghost" size="icon" title="安装命令" onClick={() => actions.onInstall?.(node)}>
               <Terminal className="h-3.5 w-3.5" />
             </Button>
           ) : null}
-          {actions?.onSync ? (
+          {!isExternal && actions?.onSync ? (
             <Button variant="ghost" size="icon" title="同步" onClick={() => actions.onSync?.(node)}>
               <RefreshCw className={`h-3.5 w-3.5 ${actions.syncingId === node.id ? 'animate-spin' : ''}`} />
             </Button>

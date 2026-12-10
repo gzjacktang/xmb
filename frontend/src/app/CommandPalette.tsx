@@ -158,7 +158,7 @@ export function CommandPalette({
     ];
 
     const restartableNodes = nodes.filter(
-      (n) => n.enable && (n.mode === 'local' || n.status === 'online'),
+      (n) => n.enable && n.mode !== 'external' && (n.mode === 'local' || n.status === 'online'),
     );
     const restartActions: QuickActionEntry[] = restartableNodes.map((n) => ({
       id: `act-restart-${n.id}`,

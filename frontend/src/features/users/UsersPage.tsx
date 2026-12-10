@@ -48,6 +48,7 @@ export default function UsersPage() {
     remove,
     resetTraffic,
     setEnable,
+    setExternalLinks,
   } = useClients();
 
   const onlineSet = useMemo(() => new Set(onlines), [onlines]);
@@ -120,22 +121,28 @@ export default function UsersPage() {
   };
 
   const handleSave = async (input: UserSaveInput): Promise<boolean> => {
+    const targetEmail = String(input.clientPayload.email || input.originalEmail);
     if (!input.isEdit) {
       const msg = await create({
         client: input.clientPayload,
         inboundIds: input.inboundIds,
       });
-      return Boolean(msg?.success);
+      if (!msg?.success) return false;
+      if (input.externalLinks.length > 0) {
+        await setExternalLinks(targetEmail, input.externalLinks);
+        await refresh();
+      }
+      return true;
     }
     const updMsg = await update(input.originalEmail, input.clientPayload);
     if (!updMsg?.success) return false;
-    const targetEmail = String(input.clientPayload.email || input.originalEmail);
     if (input.attachIds.length > 0) {
       await attach(targetEmail, input.attachIds);
     }
     if (input.detachIds.length > 0) {
       await detach(targetEmail, input.detachIds);
     }
+    await setExternalLinks(targetEmail, input.externalLinks);
     await refresh();
     return true;
   };

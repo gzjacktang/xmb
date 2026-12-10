@@ -83,6 +83,7 @@ export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
     dimmed,
   } = data;
   const [expanded, setExpanded] = useState(true);
+  const isExternal = node.mode === 'external';
   const accent =
     outgoingForwards.length > 0 ? relayColorVar(colorIndex) : 'var(--xmb-inbound)';
   const liveSpeed = (node.liveUp || 0) + (node.liveDown || 0);
@@ -114,7 +115,9 @@ export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
       ) : null}
 
       <div
-        className="xmb-glass-solid relative rounded-2xl px-3.5 py-3"
+        className={`xmb-glass-solid relative rounded-2xl px-3.5 py-3 ${
+          isExternal ? 'border-dashed' : ''
+        }`}
         style={{
           borderLeft: outgoingForwards.length > 0 ? `3px solid ${accent}` : undefined,
           boxShadow: activeRing
@@ -141,7 +144,7 @@ export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <RoleBadge isLocal={node.mode === 'local'} />
+            <RoleBadge isLocal={node.mode === 'local'} isExternal={isExternal} />
             <Badge tone={tMeta.tone}>{tMeta.label}</Badge>
             {hasDetails ? (
               <button
@@ -165,24 +168,33 @@ export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
 
         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[color:var(--xmb-text-muted)]">
           <span className="truncate">
-            {node.provider || node.publicHost || node.address || '主控本机'}
+            {isExternal
+              ? node.publicHost || node.address || node.provider || '手动前置机'
+              : node.provider || node.publicHost || node.address || '主控本机'}
           </span>
-          <span className="shrink-0 tabular-nums text-[color:var(--xmb-user)]">
-            {liveSpeed > 0 ? SizeFormatter.speedFormat(liveSpeed) : `● ${node.onlineCount || 0}`}
-          </span>
+          {isExternal ? (
+            <span className="shrink-0 text-[10px] text-[color:var(--xmb-text-muted)]">
+              手动前置
+            </span>
+          ) : (
+            <span className="shrink-0 tabular-nums text-[color:var(--xmb-user)]">
+              {liveSpeed > 0 ? SizeFormatter.speedFormat(liveSpeed) : `● ${node.onlineCount || 0}`}
+            </span>
+          )}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] px-2.5 py-1 text-[11px] tabular-nums">
           <span className="font-medium text-[color:var(--xmb-text)]">
-            {inbounds.length} 入站 · {outgoingForwards.length} 转发
-            {incomingForwardCount > 0 ? ` · ${incomingForwardCount} 接入` : ''}
+            {isExternal
+              ? `${outgoingForwards.length} 前置转发${incomingForwardCount > 0 ? ` · ${incomingForwardCount} 接入` : ''}`
+              : `${inbounds.length} 入站 · ${outgoingForwards.length} 转发${incomingForwardCount > 0 ? ` · ${incomingForwardCount} 接入` : ''}`}
           </span>
           {outgoingForwards.length > 0 ? (
             <span
               className="font-medium"
               style={{
                 color:
-                  avgLatencyMs <= 0
+                  isExternal || avgLatencyMs <= 0
                     ? 'var(--xmb-text-muted)'
                     : avgLatencyMs > 120
                       ? 'var(--xmb-danger)'
@@ -191,7 +203,7 @@ export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
                         : 'var(--xmb-online)',
               }}
             >
-              {avgLatencyMs > 0 ? `均 ${avgLatencyMs} ms` : '待探测'}
+              {isExternal ? '不探测' : avgLatencyMs > 0 ? `均 ${avgLatencyMs} ms` : '待探测'}
             </span>
           ) : null}
         </div>
@@ -218,10 +230,15 @@ export function TopoPanelNode({ data, selected }: NodeProps<PanelFlowNode>) {
                   </span>
                   <ArrowRight className="h-3 w-3 shrink-0 text-[color:var(--xmb-text-muted)]" />
                   <span className="truncate font-mono text-[11px] text-[color:var(--xmb-text-muted)]">
-                    {fwd.remark || `${fwd.targetHost}:${fwd.targetPort}`}
+                    {fwd.subRemark || fwd.remark || `${fwd.targetHost}:${fwd.targetPort}`}
                   </span>
                 </div>
-                <Badge tone="amber">转发</Badge>
+                <div className="flex shrink-0 items-center gap-1">
+                  {fwd.terminalExternalProtocol ? (
+                    <Badge tone="purple">{fwd.terminalExternalProtocol.toUpperCase()}</Badge>
+                  ) : null}
+                  <Badge tone="amber">{isExternal ? '前置' : '转发'}</Badge>
+                </div>
               </div>
             ))}
 

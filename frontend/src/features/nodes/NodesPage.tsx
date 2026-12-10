@@ -59,7 +59,9 @@ export default function NodesPage() {
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return nodes.filter((n) => {
-      const isOnline = n.mode === 'local' || (n.enable && n.status === 'online');
+      const isOnline =
+        n.mode === 'local' ||
+        (n.mode === 'external' ? n.enable : n.enable && n.status === 'online');
       if (statusFilter === 'online' && !isOnline) return false;
       if (statusFilter === 'offline' && isOnline) return false;
       if (countryFilter && (n.countryCode || '').toUpperCase() !== countryFilter) return false;
@@ -297,7 +299,7 @@ export default function NodesPage() {
         node={editingNode}
         onSaved={(provision) => {
           refresh();
-          if (provision?.node) {
+          if (provision?.node && provision.node.mode !== 'external' && provision.installCommand) {
             setInstallNodeId(provision.node.id);
             setProvisionInfo(provision);
             setInstallOpen(true);

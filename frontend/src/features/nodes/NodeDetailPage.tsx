@@ -235,6 +235,11 @@ export default function NodeDetailPage() {
   }
 
   const isLocal = node.mode === 'local';
+  const isExternal = node.mode === 'external';
+  const effectiveTab =
+    isExternal && activeTab !== 'overview' && activeTab !== 'forwards'
+      ? 'overview'
+      : activeTab;
   const used = nodeTrafficUsed(node);
   const syncInfo = nodeSyncBadge(node);
   const quotaPct =
@@ -252,7 +257,7 @@ export default function NodeDetailPage() {
           <StatusDot status={node.status} enable={node.enable} />
           <Flag code={node.countryCode} />
           <h1 className="text-lg font-bold text-[color:var(--xmb-text)]">{node.name}</h1>
-          <RoleBadge role={node.role} isLocal={isLocal} />
+          <RoleBadge role={node.role} isLocal={isLocal} isExternal={isExternal} />
           <Badge tone={syncInfo.tone}>{syncInfo.label}</Badge>
           {node.os ? (
             <span className="text-xs text-[color:var(--xmb-text-muted)]">· {node.os}</span>
@@ -306,22 +311,26 @@ export default function NodeDetailPage() {
             </div>
           ) : null}
 
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={restartingXray}
-            onClick={() => {
-              void handleRestartXray();
-            }}
-          >
-            <RotateCw className={`h-3.5 w-3.5 ${restartingXray ? 'animate-spin' : ''}`} />
-            重启 Xray
-          </Button>
-          <Button variant="secondary" size="sm" disabled={syncing} onClick={handleSync}>
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {isLocal ? '应用本机' : '立即同步'}
-          </Button>
-          {!isLocal ? (
+          {!isExternal ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={restartingXray}
+              onClick={() => {
+                void handleRestartXray();
+              }}
+            >
+              <RotateCw className={`h-3.5 w-3.5 ${restartingXray ? 'animate-spin' : ''}`} />
+              重启 Xray
+            </Button>
+          ) : null}
+          {!isExternal ? (
+            <Button variant="secondary" size="sm" disabled={syncing} onClick={handleSync}>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {isLocal ? '应用本机' : '立即同步'}
+            </Button>
+          ) : null}
+          {!isLocal && !isExternal ? (
             <Button variant="secondary" size="sm" onClick={openInstall}>
               <Terminal className="h-3.5 w-3.5" />
               安装命令
@@ -334,65 +343,128 @@ export default function NodeDetailPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard
-          label="周期已用流量"
-          value={SizeFormatter.sizeFormat(used)}
-          subtitle={
-            node.quotaBytes > 0
-              ? `额度 ${SizeFormatter.sizeFormat(node.quotaBytes)} (${quotaPct}%) · 每月 ${node.quotaResetDay || 1} 日重置`
-              : '未设月度限额'
-          }
-          accentVar="var(--xmb-traffic)"
-        />
-        <StatCard
-          label="实时速率"
-          value={SizeFormatter.speedFormat((node.liveUp || 0) + (node.liveDown || 0))}
-          subtitle={`↑ ${SizeFormatter.speedFormat(node.liveUp || 0)} · ↓ ${SizeFormatter.speedFormat(node.liveDown || 0)}`}
-          accentVar="var(--xmb-up)"
-        />
-        <StatCard
-          label="节点入站"
-          value={nodeInbounds.length}
-          unit="个"
-          subtitle="承载代理连接"
-          accentVar="var(--xmb-inbound)"
-        />
-        <StatCard
-          label="在线 / 关联用户"
-          value={`${node.onlineCount || 0}/${node.clientCount || 0}`}
-          subtitle={`活跃 ${node.activeCount || 0} · 耗尽 ${node.depletedCount || 0}`}
-          accentVar="var(--xmb-user)"
-        />
-        <StatCard
-          label="Xray 核心"
-          value={node.xrayVersion || '—'}
-          subtitle={
-            isLocal
-              ? `状态：${node.xrayState || 'running'}`
-              : `已应用 rev ${node.appliedRev}/${node.configRev}`
-          }
-          accentVar="var(--xmb-forward)"
-          className="col-span-2 sm:col-span-1"
-        />
-      </div>
+      {isExternal ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatCard
+            label="对外连接地址"
+            value={node.publicHost || node.address || '—'}
+            subtitle="订阅入口与多跳转发接入地址"
+            accentVar="var(--xmb-forward)"
+          />
+          <StatCard
+            label="前置转发规则"
+            value={nodeForwardCount}
+            unit="条"
+            subtitle="支持嵌套转发至其他前置机或受控节点"
+            accentVar="var(--xmb-inbound)"
+          />
+          <StatCard
+            label="托管模式"
+            value="手动前置机"
+            subtitle="不安装任何软件 · 主控不连接不探测"
+            accentVar="var(--xmb-traffic)"
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <StatCard
+            label="周期已用流量"
+            value={SizeFormatter.sizeFormat(used)}
+            subtitle={
+              node.quotaBytes > 0
+                ? `额度 ${SizeFormatter.sizeFormat(node.quotaBytes)} (${quotaPct}%) · 每月 ${node.quotaResetDay || 1} 日重置`
+                : '未设月度限额'
+            }
+            accentVar="var(--xmb-traffic)"
+          />
+          <StatCard
+            label="实时速率"
+            value={SizeFormatter.speedFormat((node.liveUp || 0) + (node.liveDown || 0))}
+            subtitle={`↑ ${SizeFormatter.speedFormat(node.liveUp || 0)} · ↓ ${SizeFormatter.speedFormat(node.liveDown || 0)}`}
+            accentVar="var(--xmb-up)"
+          />
+          <StatCard
+            label="节点入站"
+            value={nodeInbounds.length}
+            unit="个"
+            subtitle="承载代理连接"
+            accentVar="var(--xmb-inbound)"
+          />
+          <StatCard
+            label="在线 / 关联用户"
+            value={`${node.onlineCount || 0}/${node.clientCount || 0}`}
+            subtitle={`活跃 ${node.activeCount || 0} · 耗尽 ${node.depletedCount || 0}`}
+            accentVar="var(--xmb-user)"
+          />
+          <StatCard
+            label="Xray 核心"
+            value={node.xrayVersion || '—'}
+            subtitle={
+              isLocal
+                ? `状态：${node.xrayState || 'running'}`
+                : `已应用 rev ${node.appliedRev}/${node.configRev}`
+            }
+            accentVar="var(--xmb-forward)"
+            className="col-span-2 sm:col-span-1"
+          />
+        </div>
+      )}
 
       <Tabs
-        value={activeTab}
+        value={effectiveTab}
         onValueChange={(next) => navigate(`/nodes/${node.id}/${next}`, { replace: true })}
       >
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview">概览</TabsTrigger>
-          <TabsTrigger value="inbounds">入站 ({nodeInbounds.length})</TabsTrigger>
-          <TabsTrigger value="routing">出站与分流</TabsTrigger>
+          {!isExternal ? (
+            <TabsTrigger value="inbounds">入站 ({nodeInbounds.length})</TabsTrigger>
+          ) : null}
+          {!isExternal ? <TabsTrigger value="routing">出站与分流</TabsTrigger> : null}
           <TabsTrigger value="forwards">转发 ({nodeForwardCount})</TabsTrigger>
-          <TabsTrigger value="firewall">防火墙</TabsTrigger>
-          <TabsTrigger value="reality">REALITY 探测</TabsTrigger>
-          <TabsTrigger value="agent">日志/Agent</TabsTrigger>
+          {!isExternal ? <TabsTrigger value="firewall">防火墙</TabsTrigger> : null}
+          {!isExternal ? <TabsTrigger value="reality">REALITY 探测</TabsTrigger> : null}
+          {!isExternal ? <TabsTrigger value="agent">日志/Agent</TabsTrigger> : null}
         </TabsList>
 
         <TabsContent value="overview">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {isExternal ? (
+            <GlassCard className="space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-[color:var(--xmb-text)]">前置机档案</h3>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => navigate(`/nodes/${node.id}/forwards`)}
+                  >
+                    管理前置转发
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setEditNodeOpen(true)}>
+                    编辑属性
+                  </Button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <InnerTile>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">对外连接地址</div>
+                  <div className="mt-1 font-mono text-sm">
+                    {node.publicHost || node.address || '—'}
+                  </div>
+                </InnerTile>
+                <InnerTile>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">运行说明</div>
+                  <div className="mt-1 text-xs text-[color:var(--xmb-text-muted)]">
+                    实际端口转发由你在机器上自行维护（如 nftables / haproxy），面板仅用于链路编排与订阅生成。
+                  </div>
+                </InnerTile>
+                <InnerTile className="sm:col-span-2">
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">备注</div>
+                  <div className="mt-1 text-sm">{node.remark || '无备注'}</div>
+                </InnerTile>
+              </div>
+            </GlassCard>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <GlassCard className="space-y-3 p-4 lg:col-span-7">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[color:var(--xmb-text)]">节点基础档案</h3>
@@ -521,6 +593,7 @@ export default function NodeDetailPage() {
               )}
             </GlassCard>
           </div>
+          )}
         </TabsContent>
 
         <TabsContent value="inbounds">

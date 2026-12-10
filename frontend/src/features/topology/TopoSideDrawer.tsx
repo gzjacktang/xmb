@@ -84,7 +84,9 @@ export function TopoSideDrawer({
           selectedForward.id > 0 &&
           (selectedForward.targetInboundId ||
             selectedForward.terminalInboundId ||
-            selectedForward.targetForwardId),
+            selectedForward.targetForwardId ||
+            selectedForward.externalLink ||
+            selectedForward.terminalExternalProtocol),
       ),
     queryFn: async (): Promise<ForwardShareLink[]> => {
       if (!selectedForward) return [];
@@ -117,6 +119,8 @@ export function TopoSideDrawer({
 
   if (selectedForward) {
     const f = selectedForward;
+    const isExternalRelay = f.relayNodeMode === 'external';
+    const downstreamUsed = (f.downstreamUp || 0) + (f.downstreamDown || 0);
     const used = (f.up || 0) + (f.down || 0);
     const statusInfo = forwardStatusBadge(f);
     const latInfo = forwardLatencyBadge(f);
@@ -156,14 +160,16 @@ export function TopoSideDrawer({
               删除线路
             </Button>
             <div className="flex items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => onResetForwardTraffic(f)}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                清零流量
-              </Button>
+              {!isExternalRelay ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onResetForwardTraffic(f)}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  清零流量
+                </Button>
+              ) : null}
               <Button size="sm" onClick={() => onEditForward(f)}>
                 <Pencil className="h-3.5 w-3.5" />
                 编辑转发
@@ -196,97 +202,129 @@ export function TopoSideDrawer({
             </InnerTile>
           ) : null}
 
-          <InnerTile className="space-y-3 p-3.5">
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <div className="text-xs font-semibold text-[color:var(--xmb-text)]">
-                  线路 TCPing 延迟与丢包（30 秒周期）
+          {isExternalRelay ? (
+            <InnerTile className="space-y-2 p-3.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[color:var(--xmb-text)]">
+                  前置机模式与下游流量参考
+                </span>
+                <Badge tone="amber">手动前置</Badge>
+              </div>
+              <p className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                该线路位于自定义前置机上（实际转发由你的 nftables / haproxy 执行），主控不对其进行连接或探测。
+              </p>
+              <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                <div className="rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5">
+                  <div className="text-[11px] text-[color:var(--xmb-text-muted)]">下游参考总流量</div>
+                  <div className="mt-0.5 font-mono tabular-nums">
+                    {f.downstreamSource
+                      ? SizeFormatter.sizeFormat(downstreamUsed)
+                      : '暂无受控下游统计'}
+                  </div>
                 </div>
-                <div className="text-[11px] text-[color:var(--xmb-text-muted)]">
-                  最近 {f.probeSamples.length}/20 次握手 · 丢包率 {f.lossPct}%
+                <div className="rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5">
+                  <div className="text-[11px] text-[color:var(--xmb-text-muted)]">参考统计来源</div>
+                  <div className="mt-0.5 truncate font-mono">
+                    {f.downstreamSource || '外部目标（无受控统计）'}
+                  </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2.5">
-                <Badge tone={latInfo.tone}>{latInfo.label}</Badge>
-                <SparkBars samples={sparkSamples} />
-              </div>
-            </div>
+            </InnerTile>
+          ) : (
+            <>
+              <InnerTile className="space-y-3 p-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-[color:var(--xmb-text)]">
+                      线路 TCPing 延迟与丢包（30 秒周期）
+                    </div>
+                    <div className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                      最近 {f.probeSamples.length}/20 次握手 · 丢包率 {f.lossPct}%
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <Badge tone={latInfo.tone}>{latInfo.label}</Badge>
+                    <SparkBars samples={sparkSamples} />
+                  </div>
+                </div>
 
-            {latencySeries.length > 0 ? (
-              <div className="h-36 w-full pt-1">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={latencySeries} margin={{ top: 4, right: 6, left: -18, bottom: 0 }}>
-                    <XAxis
-                      dataKey="timeLabel"
-                      tick={{ fontSize: 10, fill: 'var(--xmb-text-muted)' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      unit="ms"
-                      tick={{ fontSize: 10, fill: 'var(--xmb-text-muted)' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <RechartsTooltip
-                      contentStyle={{
-                        backgroundColor: 'var(--xmb-card-solid)',
-                        borderColor: 'var(--xmb-border)',
-                        borderRadius: 10,
-                        fontSize: 12,
-                        color: 'var(--xmb-text)',
-                      }}
-                      formatter={(val: unknown, _name: unknown, item: { payload?: { ok?: boolean } }) => [
-                        item?.payload?.ok ? `${String(val)} ms` : '连接超时/丢包',
-                        'TCPing',
-                      ]}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="rtt"
-                      stroke="var(--xmb-inbound)"
-                      strokeWidth={2}
-                      fill="var(--xmb-inbound)"
-                      fillOpacity={0.16}
-                      isAnimationActive={false}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="py-5 text-center text-xs text-[color:var(--xmb-text-muted)]">
-                等待中转 Agent 上报首轮 TCPing 探测样本…
-              </div>
-            )}
-          </InnerTile>
+                {latencySeries.length > 0 ? (
+                  <div className="h-36 w-full pt-1">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={latencySeries} margin={{ top: 4, right: 6, left: -18, bottom: 0 }}>
+                        <XAxis
+                          dataKey="timeLabel"
+                          tick={{ fontSize: 10, fill: 'var(--xmb-text-muted)' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          unit="ms"
+                          tick={{ fontSize: 10, fill: 'var(--xmb-text-muted)' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <RechartsTooltip
+                          contentStyle={{
+                            backgroundColor: 'var(--xmb-card-solid)',
+                            borderColor: 'var(--xmb-border)',
+                            borderRadius: 10,
+                            fontSize: 12,
+                            color: 'var(--xmb-text)',
+                          }}
+                          formatter={(val: unknown, _name: unknown, item: { payload?: { ok?: boolean } }) => [
+                            item?.payload?.ok ? `${String(val)} ms` : '连接超时/丢包',
+                            'TCPing',
+                          ]}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="rtt"
+                          stroke="var(--xmb-inbound)"
+                          strokeWidth={2}
+                          fill="var(--xmb-inbound)"
+                          fillOpacity={0.16}
+                          isAnimationActive={false}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div className="py-5 text-center text-xs text-[color:var(--xmb-text-muted)]">
+                    等待中转 Agent 上报首轮 TCPing 探测样本…
+                  </div>
+                )}
+              </InnerTile>
 
-          <InnerTile className="space-y-2.5 p-3.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[color:var(--xmb-text)]">端口流量与有效期</span>
-              <span className="font-mono tabular-nums">
-                {SizeFormatter.sizeFormat(used)} /{' '}
-                {f.totalBytes > 0 ? SizeFormatter.sizeFormat(f.totalBytes) : '不限额度'}
-              </span>
-            </div>
-            <MetricBar used={used} total={f.totalBytes} />
-            <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-              <div className="rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5">
-                <div className="text-[11px] text-[color:var(--xmb-text-muted)]">实时速率</div>
-                <div className="mt-0.5 font-mono tabular-nums">
-                  ↑ {SizeFormatter.speedFormat(f.liveUp || 0)} · ↓{' '}
-                  {SizeFormatter.speedFormat(f.liveDown || 0)}
+              <InnerTile className="space-y-2.5 p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[color:var(--xmb-text)]">端口流量与有效期</span>
+                  <span className="font-mono tabular-nums">
+                    {SizeFormatter.sizeFormat(used)} /{' '}
+                    {f.totalBytes > 0 ? SizeFormatter.sizeFormat(f.totalBytes) : '不限额度'}
+                  </span>
                 </div>
-              </div>
-              <div className="rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5">
-                <div className="text-[11px] text-[color:var(--xmb-text-muted)]">到期时间</div>
-                <div className="mt-0.5 tabular-nums">
-                  {f.expiryTime > 0 ? IntlUtil.formatDate(f.expiryTime) : '永久有效'}
+                <MetricBar used={used} total={f.totalBytes} />
+                <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                  <div className="rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5">
+                    <div className="text-[11px] text-[color:var(--xmb-text-muted)]">实时速率</div>
+                    <div className="mt-0.5 font-mono tabular-nums">
+                      ↑ {SizeFormatter.speedFormat(f.liveUp || 0)} · ↓{' '}
+                      {SizeFormatter.speedFormat(f.liveDown || 0)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[color:var(--xmb-card)] px-2.5 py-1.5">
+                    <div className="text-[11px] text-[color:var(--xmb-text-muted)]">到期时间</div>
+                    <div className="mt-0.5 tabular-nums">
+                      {f.expiryTime > 0 ? IntlUtil.formatDate(f.expiryTime) : '永久有效'}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          </InnerTile>
+              </InnerTile>
+            </>
+          )}
 
-          {f.targetInboundId || f.terminalInboundId || f.targetForwardId ? (
+          {f.targetInboundId || f.terminalInboundId || f.targetForwardId || f.externalLink || f.terminalExternalProtocol ? (
             <InnerTile className="space-y-2.5 p-3.5">
               <div className="flex items-center justify-between">
                 <div>
@@ -363,6 +401,7 @@ export function TopoSideDrawer({
     const n = selectedNode;
     const used = nodeTrafficUsed(n);
     const isLocal = n.mode === 'local';
+    const isExternal = n.mode === 'external';
 
     return (
       <SideDrawer
@@ -373,10 +412,14 @@ export function TopoSideDrawer({
             <StatusDot status={n.status} enable={n.enable} />
             <Flag code={n.countryCode} />
             <span>{n.name}</span>
-            <RoleBadge role={n.role} isLocal={isLocal} />
+            <RoleBadge role={n.role} isLocal={isLocal} isExternal={isExternal} />
           </span>
         }
-        description={n.provider || n.publicHost || n.address || '主控本机直管节点'}
+        description={
+          isExternal
+            ? `${n.publicHost || n.address || ''}（手动登记前置机 · 不装软件不探测）`
+            : n.provider || n.publicHost || n.address || '主控本机直管节点'
+        }
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <Button
@@ -388,7 +431,7 @@ export function TopoSideDrawer({
               新建关联转发
             </Button>
             <Button asChild size="sm">
-              <Link to={`/nodes/${n.id}`}>
+              <Link to={isExternal ? `/nodes/${n.id}/forwards` : `/nodes/${n.id}`}>
                 打开节点详情
                 <ExternalLink className="h-3.5 w-3.5" />
               </Link>
@@ -424,16 +467,18 @@ export function TopoSideDrawer({
             </InnerTile>
           </div>
 
-          <InnerTile className="space-y-1.5 p-3.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[color:var(--xmb-text-muted)]">周期流量 / 月度额度</span>
-              <span className="font-mono tabular-nums">
-                {SizeFormatter.sizeFormat(used)} /{' '}
-                {n.quotaBytes > 0 ? SizeFormatter.sizeFormat(n.quotaBytes) : '不限'}
-              </span>
-            </div>
-            <MetricBar used={used} total={n.quotaBytes} />
-          </InnerTile>
+          {!isExternal ? (
+            <InnerTile className="space-y-1.5 p-3.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[color:var(--xmb-text-muted)]">周期流量 / 月度额度</span>
+                <span className="font-mono tabular-nums">
+                  {SizeFormatter.sizeFormat(used)} /{' '}
+                  {n.quotaBytes > 0 ? SizeFormatter.sizeFormat(n.quotaBytes) : '不限'}
+                </span>
+              </div>
+              <MetricBar used={used} total={n.quotaBytes} />
+            </InnerTile>
+          ) : null}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">

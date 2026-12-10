@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { SideDrawer } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useNodesQuery } from '@/api/queries/useNodesQuery';
+import type { ExternalLinkInput } from '@/hooks/useClients';
 import {
   hasForbiddenClientChars,
   type ClientHydrate,
@@ -37,6 +38,7 @@ export interface UserSaveInput {
   inboundIds: number[];
   attachIds: number[];
   detachIds: number[];
+  externalLinks: ExternalLinkInput[];
 }
 
 export interface UserFormDrawerProps {
@@ -86,6 +88,8 @@ export function UserFormDrawer({
   const [comment, setComment] = useState('');
   const [enable, setEnable] = useState(true);
   const [selectedInboundIds, setSelectedInboundIds] = useState<number[]>([]);
+  const [externalLinks, setExternalLinks] = useState<ExternalLinkInput[]>([]);
+  const [newExtLinksText, setNewExtLinksText] = useState('');
   const [saving, setSaving] = useState(false);
   const initializedSessionRef = useRef<string | null>(null);
   const seededAddInboundsRef = useRef(false);
@@ -128,6 +132,14 @@ export function UserFormDrawer({
       setComment(src.comment || '');
       setEnable(src.enable ?? true);
       setSelectedInboundIds(initialInboundIds);
+      setExternalLinks(
+        (hydrated?.externalLinks ?? []).map((item) => ({
+          kind: 'link',
+          value: item.value,
+          remark: item.remark || '',
+        })),
+      );
+      setNewExtLinksText('');
     } else {
       setEmail(`u-${RandomUtil.randomLowerAndNum(6)}`);
       setSubId(RandomUtil.randomLowerAndNum(16));
@@ -141,6 +153,8 @@ export function UserFormDrawer({
       setComment('');
       setEnable(true);
       setSelectedInboundIds(inbounds.map((ib) => ib.id));
+      setExternalLinks([]);
+      setNewExtLinksText('');
     }
   }, [open, isEdit, client, hydrated, initialInboundIds, inbounds]);
 
@@ -160,6 +174,24 @@ export function UserFormDrawer({
     setSelectedInboundIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
+  };
+
+  const appendNewExternalLinks = () => {
+    const lines = newExtLinksText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l !== '' && !l.startsWith('#'));
+    if (lines.length === 0) return;
+    const invalid = lines.find((l) => !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(l));
+    if (invalid) {
+      getMessage().error(`无效的分享链接格式: ${invalid}`);
+      return;
+    }
+    setExternalLinks((prev) => [
+      ...prev,
+      ...lines.map((val) => ({ kind: 'link' as const, value: val, remark: '' })),
+    ]);
+    setNewExtLinksText('');
   };
 
   const handleSubmit = async () => {
@@ -201,6 +233,28 @@ export function UserFormDrawer({
     const attachIds = selectedInboundIds.filter((id) => !prevSet.has(id));
     const detachIds = initialInboundIds.filter((id) => !nextSet.has(id));
 
+    const cleanedExtLinks = externalLinks
+      .map((row) => ({
+        kind: 'link' as const,
+        value: row.value.trim(),
+        remark: row.remark.trim(),
+      }))
+      .filter((row) => row.value !== '');
+    if (newExtLinksText.trim()) {
+      const extraLines = newExtLinksText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l !== '' && !l.startsWith('#'));
+      const bad = extraLines.find((l) => !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(l));
+      if (bad) {
+        getMessage().error(`无效的分享链接格式: ${bad}`);
+        return;
+      }
+      for (const val of extraLines) {
+        cleanedExtLinks.push({ kind: 'link', value: val, remark: '' });
+      }
+    }
+
     setSaving(true);
     try {
       const ok = await onSave({
@@ -210,6 +264,7 @@ export function UserFormDrawer({
         inboundIds: selectedInboundIds,
         attachIds,
         detachIds,
+        externalLinks: cleanedExtLinks,
       });
       if (ok) onOpenChange(false);
     } finally {
@@ -469,6 +524,89 @@ export function UserFormDrawer({
               ))}
             </div>
           )}
+        </div>
+
+        <div className="xmb-inner space-y-2.5 p-3.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-[color:var(--xmb-text)]">
+                自定义外部节点链接（{externalLinks.length}）
+              </div>
+              <div className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                粘贴单条或多行 ss://、vless:// 等外部直连链接，将原样合并到该用户的订阅并在订阅预览中参与排序
+              </div>
+            </div>
+          </div>
+
+          {externalLinks.length > 0 ? (
+            <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
+              {externalLinks.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 gap-1.5 rounded-lg border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card)] p-2 sm:grid-cols-12"
+                >
+                  <Input
+                    value={item.remark}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setExternalLinks((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, remark: val } : r)),
+                      );
+                    }}
+                    placeholder="自定义订阅名（留空用原名）"
+                    className="h-8 text-xs sm:col-span-4"
+                  />
+                  <div className="flex items-center gap-1.5 sm:col-span-8">
+                    <Input
+                      value={item.value}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setExternalLinks((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, value: val } : r)),
+                        );
+                      }}
+                      placeholder="vless://... 或 ss://..."
+                      className="h-8 font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`删除外部链接 ${idx + 1}`}
+                      onClick={() =>
+                        setExternalLinks((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[color:var(--xmb-danger)]" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <Textarea
+              rows={2}
+              value={newExtLinksText}
+              onChange={(e) => setNewExtLinksText(e.target.value)}
+              placeholder="粘贴一条或多行 ss://、vless://、trojan://、vmess:// 链接…"
+              className="font-mono text-xs"
+            />
+            {newExtLinksText.trim() ? (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={appendNewExternalLinks}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  加入列表
+                </Button>
+              </div>
+            ) : null}
+          </div>
         </div>
 
         <div className="xmb-inner flex items-center justify-between px-3.5 py-2.5">

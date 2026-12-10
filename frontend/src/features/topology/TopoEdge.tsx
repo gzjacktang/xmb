@@ -42,9 +42,14 @@ function latencyDotColor(forward: Forward): string {
 }
 
 function edgeMetricText(forward: Forward, mode: TopoMetricMode): string {
+  const isExternalRelay = forward.relayNodeMode === 'external';
   if (!forward.enable) return '已停用';
   if (forward.autoDisabled) return '超额/到期';
   if (mode === 'traffic') {
+    if (isExternalRelay) {
+      const refBytes = (forward.downstreamUp || 0) + (forward.downstreamDown || 0);
+      return refBytes > 0 ? `下游 ${SizeFormatter.sizeFormat(refBytes)}` : '手动前置';
+    }
     const used = (forward.up || 0) + (forward.down || 0);
     const speed = (forward.liveUp || 0) + (forward.liveDown || 0);
     return speed > 0
@@ -58,6 +63,7 @@ function edgeMetricText(forward: Forward, mode: TopoMetricMode): string {
   ) {
     return '链路中断';
   }
+  if (isExternalRelay) return '前置转发';
   if (forward.consecutiveFails >= 3) return '不可达';
   if (forward.latencyMs > 0) return `${forward.latencyMs} ms`;
   if (forward.probeSamples.length > 0) {
@@ -101,6 +107,7 @@ export function TopoEdge({
   });
 
   const isActive = forward.enable && !forward.autoDisabled;
+  const isExternalRelay = forward.relayNodeMode === 'external';
   const isBroken = Boolean(
     forward.upstreamBrokenReason &&
       (forward.upstreamBrokenReason.includes('删除') ||
@@ -141,7 +148,7 @@ export function TopoEdge({
           stroke: strokeColor,
           strokeWidth: baseWidth,
           opacity: dimmed ? 0.18 : isActive ? 0.92 : 0.42,
-          strokeDasharray: !isActive ? '4 4' : undefined,
+          strokeDasharray: !isActive ? '4 4' : isExternalRelay ? '6 4' : undefined,
         }}
       />
       {showAnimatedFlow ? (

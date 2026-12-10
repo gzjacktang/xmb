@@ -47,7 +47,10 @@ export default function OverviewPage() {
     let liveDown = 0;
 
     for (const n of nodes) {
-      if (n.mode === 'local' || (n.enable && n.status === 'online')) {
+      if (
+        n.mode === 'local' ||
+        (n.mode === 'external' ? n.enable : n.enable && n.status === 'online')
+      ) {
         onlineNodes += 1;
       }
       totalInbounds += n.inboundCount || 0;
@@ -98,7 +101,7 @@ export default function OverviewPage() {
     const list: PanelAlert[] = [];
     const now = Date.now();
     for (const n of nodes) {
-      if (!n.enable) continue;
+      if (!n.enable || n.mode === 'external') continue;
       if (n.status === 'upgrade_required') {
         list.push({
           id: `node-upg-${n.id}`,
@@ -213,7 +216,12 @@ export default function OverviewPage() {
   const filteredNodes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return nodes.filter((n) => {
-      if (filter === 'offline' && (n.mode === 'local' || !n.enable || n.status === 'online')) return false;
+      if (
+        filter === 'offline' &&
+        (n.mode === 'local' || n.mode === 'external' || !n.enable || n.status === 'online')
+      ) {
+        return false;
+      }
       if (filter === 'quota') {
         if (!n.quotaExceeded && (!n.quotaBytes || nodeTrafficUsed(n) / n.quotaBytes < 0.8)) {
           return false;

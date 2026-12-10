@@ -19,6 +19,17 @@ export function StatusDot({
       />
     );
   }
+  if (status === 'manual') {
+    return (
+      <span
+        title="手动前置机（无受控端）"
+        className={cn(
+          'inline-block h-2.5 w-2.5 shrink-0 rounded-full border-2 border-[color:var(--xmb-forward)] bg-transparent',
+          className,
+        )}
+      />
+    );
+  }
   if (status === 'online') {
     return (
       <span
@@ -46,9 +57,19 @@ export function StatusDot({
   );
 }
 
-export function RoleBadge({ isLocal }: { role?: string; isLocal?: boolean }) {
+export function RoleBadge({
+  isLocal,
+  isExternal,
+}: {
+  role?: string;
+  isLocal?: boolean;
+  isExternal?: boolean;
+}) {
   if (isLocal) {
     return <Badge tone="purple">主控</Badge>;
+  }
+  if (isExternal) {
+    return <Badge tone="amber">前置机</Badge>;
   }
   return null;
 }
@@ -90,6 +111,9 @@ export function ProtoTag({ protocol, network, security }: { protocol: string; ne
 }
 
 export function nodeSyncBadge(node: Node): { label: string; tone: BadgeTone } {
+  if (node.mode === 'external') {
+    return { label: '手动前置', tone: 'neutral' };
+  }
   if (node.quotaExceeded) {
     return { label: '超额停用', tone: 'red' };
   }
@@ -159,6 +183,9 @@ export function forwardStatusBadge(fwd: Forward): { label: string; tone: BadgeTo
 }
 
 export function forwardLatencyBadge(fwd: Forward): { label: string; tone: BadgeTone } {
+  if (fwd.relayNodeMode === 'external') {
+    return { label: '不探测', tone: 'neutral' };
+  }
   const samples = fwd.probeSamples || [];
   if (!fwd.enable || fwd.autoDisabled) {
     return { label: '—', tone: 'neutral' };

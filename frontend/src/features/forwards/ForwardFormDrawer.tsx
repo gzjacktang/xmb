@@ -10,11 +10,19 @@ import { HttpUtil } from '@/utils';
 import { getMessage } from '@/utils/messageBus';
 import { parseMsg } from '@/utils/zodValidate';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { SideDrawer } from '@/components/ui/drawer';
 import { InnerTile } from '@/components/xmb/GlassCard';
+import {
+  EXTERNAL_SS_CIPHERS,
+  buildExternalProxyUriFromState,
+  createDefaultExternalProxyState,
+  parseExternalProxyUriToState,
+  type ExternalProxyFormMode,
+  type ExternalProxyFormState,
+} from '@/lib/xray/external-target-uri';
 
 const GB_BYTES = 1073741824;
 
@@ -106,6 +114,12 @@ export function ForwardFormDrawer({
   const [targetForwardId, setTargetForwardId] = useState<number>(0);
   const [targetHost, setTargetHost] = useState<string>('');
   const [targetPortText, setTargetPortText] = useState<string>('443');
+  const [customNextHopHost, setCustomNextHopHost] = useState<string>('');
+  const [extProxy, setExtProxy] = useState<ExternalProxyFormState>(() =>
+    createDefaultExternalProxyState(),
+  );
+  const [pasteImportText, setPasteImportText] = useState<string>('');
+  const [subRemark, setSubRemark] = useState<string>('');
   const [clientId, setClientId] = useState<number>(0);
   const [remark, setRemark] = useState<string>('');
   const [quotaGBText, setQuotaGBText] = useState<string>('0');
@@ -196,6 +210,25 @@ export function ForwardFormDrawer({
         }
         setTargetHost(editingForward.targetHost || '');
         setTargetPortText(String(editingForward.targetPort || 443));
+        setCustomNextHopHost(
+          editingForward.targetHostCustom ? editingForward.targetHost || '' : '',
+        );
+        if (editingForward.externalLink) {
+          const parsedExt = parseExternalProxyUriToState(editingForward.externalLink);
+          if (parsedExt) {
+            setExtProxy(parsedExt.state);
+          } else {
+            setExtProxy({
+              ...createDefaultExternalProxyState(),
+              mode: 'raw',
+              rawUri: editingForward.externalLink,
+            });
+          }
+        } else {
+          setExtProxy(createDefaultExternalProxyState());
+        }
+        setPasteImportText('');
+        setSubRemark(editingForward.subRemark || '');
         setClientId(editingForward.clientId ?? 0);
         setRemark(editingForward.remark || '');
         const gb =
@@ -272,6 +305,10 @@ export function ForwardFormDrawer({
       }
       setTargetHost('');
       setTargetPortText('443');
+      setCustomNextHopHost('');
+      setExtProxy(createDefaultExternalProxyState());
+      setPasteImportText('');
+      setSubRemark('');
       setClientId(0);
       setRemark('');
       setQuotaGBText('0');
@@ -377,6 +414,30 @@ export function ForwardFormDrawer({
   const isTargetForwardMissing =
     targetMode === 'forward' && targetForwardId > 0 && !forwardById.has(targetForwardId);
 
+  const selectedRelayNode = relayNodeId > 0 ? nodesById.get(relayNodeId) : undefined;
+  const isExternalRelay = selectedRelayNode?.mode === 'external';
+
+  const handleImportExternalUri = (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean) {
+      getMessage().warning('请先粘贴分享链接');
+      return;
+    }
+    const parsed = parseExternalProxyUriToState(clean);
+    if (!parsed) {
+      getMessage().error('未能识别分享链接，支持 ss://、vless://、trojan://、vmess://、hysteria2://');
+      return;
+    }
+    setExtProxy(parsed.state);
+    if (parsed.host) setTargetHost(parsed.host);
+    if (parsed.port > 0) setTargetPortText(String(parsed.port));
+    if (!remark.trim() && parsed.remark) {
+      setRemark(parsed.remark);
+    }
+    setPasteImportText('');
+    getMessage().success('已从分享链接导入目标地址、端口与协议参数');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (relayNodeId <= 0) {
@@ -384,7 +445,12 @@ export function ForwardFormDrawer({
       return;
     }
     const listenPort = listenPortText.trim() === '' ? 0 : Number(listenPortText);
-    if (Number.isNaN(listenPort) || listenPort < 0 || listenPort > 65535) {
+    if (isExternalRelay) {
+      if (Number.isNaN(listenPort) || listenPort < 1 || listenPort > 65535) {
+        getMessage().error('自定义前置机必须填写已配置的转发监听端口（1–65535）');
+        return;
+      }
+    } else if (Number.isNaN(listenPort) || listenPort < 0 || listenPort > 65535) {
       getMessage().error('监听端口需留空自动分配或填写 1–65535');
       return;
     }
@@ -402,17 +468,40 @@ export function ForwardFormDrawer({
         return;
       }
     }
+    let resolvedExternalLink = '';
     if (targetMode === 'custom') {
-      const p = Number(targetPortText);
-      if (!targetHost.trim() || Number.isNaN(p) || p < 1 || p > 65535) {
+      let effHost = targetHost.trim();
+      let effPort = Number(targetPortText);
+      if (extProxy.mode === 'raw' && extProxy.rawUri.trim()) {
+        const parsedRaw = parseExternalProxyUriToState(extProxy.rawUri.trim());
+        if (!effHost && parsedRaw?.host) effHost = parsedRaw.host;
+        if ((!effPort || Number.isNaN(effPort)) && parsedRaw?.port) effPort = parsedRaw.port;
+      }
+      if (!effHost || Number.isNaN(effPort) || effPort < 1 || effPort > 65535) {
         getMessage().error('请填写有效的外部目标地址和端口');
         return;
       }
+      const builtExt = buildExternalProxyUriFromState(
+        extProxy,
+        effHost,
+        effPort,
+        remark.trim() || effHost,
+      );
+      if (builtExt.error) {
+        getMessage().error(builtExt.error);
+        return;
+      }
+      resolvedExternalLink = builtExt.uri;
+      if (effHost !== targetHost) setTargetHost(effHost);
+      if (String(effPort) !== targetPortText) setTargetPortText(String(effPort));
     }
 
-    const gbVal = Number(quotaGBText || '0');
+    const gbVal = isExternalRelay ? 0 : Number(quotaGBText || '0');
     const totalBytes = gbVal > 0 ? Math.round(gbVal * GB_BYTES) : 0;
-    const expiryTime = expiryInput ? dayjs(expiryInput).valueOf() : 0;
+    const expiryTime = isExternalRelay || !expiryInput ? 0 : dayjs(expiryInput).valueOf();
+    const hasCustomNextHost =
+      (targetMode === 'inbound' || targetMode === 'forward') &&
+      customNextHopHost.trim() !== '';
 
     const payload: ForwardFormInput = {
       relayNodeId,
@@ -420,8 +509,16 @@ export function ForwardFormDrawer({
       network,
       targetInboundId: targetMode === 'inbound' ? targetInboundId : null,
       targetForwardId: targetMode === 'forward' ? targetForwardId : null,
-      targetHost: targetMode === 'custom' ? targetHost.trim() : '',
+      targetHost:
+        targetMode === 'custom'
+          ? targetHost.trim()
+          : hasCustomNextHost
+            ? customNextHopHost.trim()
+            : '',
       targetPort: targetMode === 'custom' ? Number(targetPortText) : 0,
+      targetHostCustom: targetMode === 'custom' ? false : hasCustomNextHost,
+      externalLink: targetMode === 'custom' ? resolvedExternalLink : '',
+      subRemark: subRemark.trim(),
       remark: remark.trim(),
       clientId: clientId > 0 ? clientId : null,
       totalBytes,
@@ -455,15 +552,31 @@ export function ForwardFormDrawer({
     <SideDrawer
       open={open}
       onOpenChange={onOpenChange}
-      title={isEdit ? `编辑中转端口 · :${editingForward?.listenPort}` : '新建中转转发端口'}
-      description="在中转节点生成 Xray tunnel 入站并保护直连出站，自动同步至关联用户的订阅链接。"
+      title={
+        isEdit
+          ? `编辑${isExternalRelay ? '前置转发' : '中转端口'} · :${editingForward?.listenPort}`
+          : isExternalRelay
+            ? '新建前置转发规则'
+            : '新建中转转发端口'
+      }
+      description={
+        isExternalRelay
+          ? '登记自定义前置机上的转发端口与目标，用于多跳嵌套编排与订阅入口生成；主控不会向该前置机下发任何配置。'
+          : '在中转节点生成 Xray tunnel 入站并保护直连出站，自动同步至关联用户的订阅链接。'
+      }
       footer={
         <>
           <Button variant="secondary" type="button" onClick={() => onOpenChange(false)}>
             取消
           </Button>
           <Button type="submit" form="xmb-forward-form" disabled={submitting}>
-            {submitting ? '正在保存并下发…' : isEdit ? '保存变更' : '创建并热更新'}
+            {submitting
+              ? '正在保存…'
+              : isEdit
+                ? '保存变更'
+                : isExternalRelay
+                  ? '保存前置转发'
+                  : '创建并热更新'}
           </Button>
         </>
       }
@@ -479,11 +592,11 @@ export function ForwardFormDrawer({
             onChange={(e) => setRelayNodeId(Number(e.target.value))}
           >
             <option value="0" disabled>
-              请选择中转节点
+              请选择中转或前置节点
             </option>
             {sortedRelayNodes.map((n) => (
               <option key={n.id} value={n.id}>
-                {n.name} ({n.publicHost || n.address || '本机'})
+                {n.mode === 'external' ? `[前置机] ${n.name}` : n.name} ({n.publicHost || n.address || '本机'})
               </option>
             ))}
           </NativeSelect>
@@ -492,16 +605,18 @@ export function ForwardFormDrawer({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor="fwd-listen-port" className="block text-xs font-medium text-[color:var(--xmb-text)]">
-              中转监听端口（留空自动分配）
+              {isExternalRelay
+                ? '前置机已配监听端口（必填） *'
+                : '中转监听端口（留空自动分配）'}
             </label>
             <Input
               id="fwd-listen-port"
               type="number"
-              min={0}
+              min={isExternalRelay ? 1 : 0}
               max={65535}
               value={listenPortText}
               onChange={(e) => setListenPortText(e.target.value)}
-              placeholder="留空自动分配 30000+"
+              placeholder={isExternalRelay ? '必填，例如 10001' : '留空自动分配 30000+'}
             />
           </div>
 
@@ -658,33 +773,392 @@ export function ForwardFormDrawer({
               ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="sm:col-span-2 space-y-1">
-                <label htmlFor="fwd-target-host" className="block text-[11px] text-[color:var(--xmb-text-muted)]">
-                  目标域名或 IP
-                </label>
-                <Input
-                  id="fwd-target-host"
-                  value={targetHost}
-                  onChange={(e) => setTargetHost(e.target.value)}
-                  placeholder="jp1.example.com 或 198.51.100.10"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="fwd-target-port" className="block text-[11px] text-[color:var(--xmb-text-muted)]">
-                  目标端口
-                </label>
-                <Input
-                  id="fwd-target-port"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={targetPortText}
-                  onChange={(e) => setTargetPortText(e.target.value)}
-                />
-              </div>
-            </div>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2 space-y-1">
+                      <label htmlFor="fwd-target-host" className="block text-[11px] text-[color:var(--xmb-text-muted)]">
+                        目标域名或 IP
+                      </label>
+                      <Input
+                        id="fwd-target-host"
+                        value={targetHost}
+                        onChange={(e) => setTargetHost(e.target.value)}
+                        placeholder="jp1.example.com 或 198.51.100.10"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="fwd-target-port" className="block text-[11px] text-[color:var(--xmb-text-muted)]">
+                        目标端口
+                      </label>
+                      <Input
+                        id="fwd-target-port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={targetPortText}
+                        onChange={(e) => setTargetPortText(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <InnerTile className="space-y-3 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[color:var(--xmb-text)]">
+                          外部目标代理连接（可选，写入订阅）
+                        </div>
+                        <div className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                          导出订阅时仅将地址与端口替换为最前端中转入口，保留外部原有 UUID / 密码等全部凭据不变
+                        </div>
+                      </div>
+                      <NativeSelect
+                        aria-label="外部目标代理协议"
+                        value={extProxy.mode}
+                        onChange={(e) =>
+                          setExtProxy((prev) => ({
+                            ...prev,
+                            mode: e.target.value as ExternalProxyFormMode,
+                          }))
+                        }
+                        className="w-44"
+                      >
+                        <option value="none">不附带（不进订阅）</option>
+                        <option value="shadowsocks">Shadowsocks 表单</option>
+                        <option value="vless">VLESS 表单</option>
+                        <option value="raw">原始分享链接</option>
+                      </NativeSelect>
+                    </div>
+
+                    {extProxy.mode === 'shadowsocks' || extProxy.mode === 'vless' ? (
+                      <div className="flex gap-1.5">
+                        <Input
+                          value={pasteImportText}
+                          onChange={(e) => setPasteImportText(e.target.value)}
+                          placeholder="可选：粘贴现成 ss:// 或 vless:// 链接一键回填下方参数"
+                          className="font-mono text-xs"
+                        />
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleImportExternalUri(pasteImportText)}
+                        >
+                          解析回填
+                        </Button>
+                      </div>
+                    ) : null}
+
+                    {extProxy.mode === 'shadowsocks' ? (
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                            Shadowsocks 加密方式
+                          </span>
+                          <NativeSelect
+                            value={extProxy.ssMethod}
+                            onChange={(e) =>
+                              setExtProxy((prev) => ({ ...prev, ssMethod: e.target.value }))
+                            }
+                          >
+                            {EXTERNAL_SS_CIPHERS.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                            Shadowsocks 密码 *
+                          </span>
+                          <Input
+                            value={extProxy.ssPassword}
+                            onChange={(e) =>
+                              setExtProxy((prev) => ({ ...prev, ssPassword: e.target.value }))
+                            }
+                            placeholder="外部机器上的 SS 密码"
+                            className="font-mono text-xs"
+                          />
+                        </label>
+                      </div>
+                    ) : null}
+
+                    {extProxy.mode === 'vless' ? (
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                              外部 VLESS UUID *
+                            </span>
+                            <Input
+                              value={extProxy.vlessUuid}
+                              onChange={(e) =>
+                                setExtProxy((prev) => ({ ...prev, vlessUuid: e.target.value }))
+                              }
+                              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                              className="font-mono text-xs"
+                            />
+                          </label>
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                              Flow 流控
+                            </span>
+                            <NativeSelect
+                              value={extProxy.vlessFlow}
+                              onChange={(e) =>
+                                setExtProxy((prev) => ({ ...prev, vlessFlow: e.target.value }))
+                              }
+                            >
+                              <option value="">无流控</option>
+                              <option value="xtls-rprx-vision">xtls-rprx-vision</option>
+                            </NativeSelect>
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                              传输层 (Network)
+                            </span>
+                            <NativeSelect
+                              value={extProxy.network}
+                              onChange={(e) =>
+                                setExtProxy((prev) => ({
+                                  ...prev,
+                                  network: e.target.value as ExternalProxyFormState['network'],
+                                }))
+                              }
+                            >
+                              <option value="tcp">TCP</option>
+                              <option value="ws">WebSocket (WS)</option>
+                              <option value="xhttp">XHTTP</option>
+                              <option value="grpc">gRPC</option>
+                              <option value="httpupgrade">HTTPUpgrade</option>
+                            </NativeSelect>
+                          </label>
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                              安全层 (Security)
+                            </span>
+                            <NativeSelect
+                              value={extProxy.security}
+                              onChange={(e) =>
+                                setExtProxy((prev) => ({
+                                  ...prev,
+                                  security: e.target.value as ExternalProxyFormState['security'],
+                                }))
+                              }
+                            >
+                              <option value="none">None</option>
+                              <option value="tls">TLS</option>
+                              <option value="reality">REALITY</option>
+                            </NativeSelect>
+                          </label>
+                        </div>
+
+                        {extProxy.network === 'ws' ||
+                        extProxy.network === 'httpupgrade' ||
+                        extProxy.network === 'xhttp' ? (
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                Host 请求头
+                              </span>
+                              <Input
+                                value={extProxy.transportHost}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({
+                                    ...prev,
+                                    transportHost: e.target.value,
+                                  }))
+                                }
+                                placeholder="可选"
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                Path 路径
+                              </span>
+                              <Input
+                                value={extProxy.transportPath}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({
+                                    ...prev,
+                                    transportPath: e.target.value,
+                                  }))
+                                }
+                                placeholder="/"
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+
+                        {extProxy.network === 'grpc' ? (
+                          <label className="block space-y-1">
+                            <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                              gRPC ServiceName
+                            </span>
+                            <Input
+                              value={extProxy.grpcServiceName}
+                              onChange={(e) =>
+                                setExtProxy((prev) => ({
+                                  ...prev,
+                                  grpcServiceName: e.target.value,
+                                }))
+                              }
+                              className="font-mono text-xs"
+                            />
+                          </label>
+                        ) : null}
+
+                        {extProxy.security === 'tls' ? (
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                SNI 域名
+                              </span>
+                              <Input
+                                value={extProxy.sni}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({ ...prev, sni: e.target.value }))
+                                }
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                uTLS 指纹
+                              </span>
+                              <Input
+                                value={extProxy.fingerprint}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({ ...prev, fingerprint: e.target.value }))
+                                }
+                                placeholder="chrome"
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                ALPN
+                              </span>
+                              <Input
+                                value={extProxy.alpn}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({ ...prev, alpn: e.target.value }))
+                                }
+                                placeholder="h2,http/1.1"
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+
+                        {extProxy.security === 'reality' ? (
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <label className="block space-y-1 sm:col-span-2">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                REALITY PublicKey (pbk) *
+                              </span>
+                              <Input
+                                value={extProxy.realityPublicKey}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({
+                                    ...prev,
+                                    realityPublicKey: e.target.value,
+                                  }))
+                                }
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                SNI (ServerName)
+                              </span>
+                              <Input
+                                value={extProxy.sni}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({ ...prev, sni: e.target.value }))
+                                }
+                                placeholder="www.microsoft.com"
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                                ShortId (sid)
+                              </span>
+                              <Input
+                                value={extProxy.realityShortId}
+                                onChange={(e) =>
+                                  setExtProxy((prev) => ({
+                                    ...prev,
+                                    realityShortId: e.target.value,
+                                  }))
+                                }
+                                className="font-mono text-xs"
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {extProxy.mode === 'raw' ? (
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[color:var(--xmb-text-muted)]">
+                          外部节点原始分享链接（ss://、vless://、trojan://、vmess://、hysteria2://）
+                        </span>
+                        <Textarea
+                          rows={3}
+                          value={extProxy.rawUri}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setExtProxy((prev) => ({ ...prev, rawUri: nextVal }));
+                            const parsed = parseExternalProxyUriToState(nextVal);
+                            if (parsed) {
+                              if (!targetHost.trim() && parsed.host) setTargetHost(parsed.host);
+                              if (parsed.port > 0) setTargetPortText(String(parsed.port));
+                            }
+                          }}
+                          placeholder="vless://uuid@host:port?...#remark 或 ss://..."
+                          className="font-mono text-xs"
+                        />
+                      </label>
+                    ) : null}
+                  </InnerTile>
+                </div>
           )}
+          {(targetMode === 'inbound' || targetMode === 'forward') ? (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="fwd-custom-next-host"
+                  className="text-[11px] text-[color:var(--xmb-text-muted)]"
+                >
+                  自定义下一跳连接地址（可选，例如内网互通 IP；留空自动跟随目标节点对外地址）
+                </label>
+                {customNextHopHost ? (
+                  <button
+                    type="button"
+                    onClick={() => setCustomNextHopHost('')}
+                    className="text-[11px] text-[color:var(--xmb-inbound)] hover:underline cursor-pointer"
+                  >
+                    恢复自动解析
+                  </button>
+                ) : null}
+              </div>
+              <Input
+                id="fwd-custom-next-host"
+                value={customNextHopHost}
+                onChange={(e) => setCustomNextHopHost(e.target.value)}
+                placeholder="留空则自动使用上方解析地址；填写后不会被目标节点对外地址变更覆盖"
+                className="font-mono text-xs"
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -697,7 +1171,11 @@ export function ForwardFormDrawer({
               value={String(clientId)}
               onChange={(e) => setClientId(Number(e.target.value))}
             >
-              <option value="0">共享（所有挂载该入站的用户）</option>
+              <option value="0">
+                {targetMode === 'custom'
+                  ? '全部启用用户（保持外部原凭据）'
+                  : '共享（所有挂载该入站的用户）'}
+              </option>
               {(clientsQuery.data ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   专属 · {c.email}
@@ -714,74 +1192,88 @@ export function ForwardFormDrawer({
               id="fwd-remark"
               value={remark}
               onChange={(e) => setRemark(e.target.value)}
-              placeholder="例如：VIP 独享端口"
+              placeholder="例如：VIP 独享端口 / 新加坡独服"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label htmlFor="fwd-quota-gb" className="block text-xs font-medium text-[color:var(--xmb-text)]">
-              端口流量限额（GB，0 为不限）
-            </label>
-            <Input
-              id="fwd-quota-gb"
-              type="number"
-              min={0}
-              step="0.5"
-              value={quotaGBText}
-              onChange={(e) => setQuotaGBText(e.target.value)}
-            />
-          </div>
+        <div className="space-y-1.5">
+          <label htmlFor="fwd-sub-remark" className="block text-xs font-medium text-[color:var(--xmb-text)]">
+            自定义订阅名称（可选）
+          </label>
+          <Input
+            id="fwd-sub-remark"
+            value={subRemark}
+            onChange={(e) => setSubRemark(e.target.value)}
+            placeholder="留空则自动拼接整条链路（如 前置A → 跳板 → 落地）；填写后以本项为入口时使用该名称"
+          />
+        </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="fwd-expiry" className="block text-xs font-medium text-[color:var(--xmb-text)]">
-                到期时间
+        {!isExternalRelay ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label htmlFor="fwd-quota-gb" className="block text-xs font-medium text-[color:var(--xmb-text)]">
+                端口流量限额（GB，0 为不限）
               </label>
-              <div className="flex items-center gap-2">
+              <Input
+                id="fwd-quota-gb"
+                type="number"
+                min={0}
+                step="0.5"
+                value={quotaGBText}
+                onChange={(e) => setQuotaGBText(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="fwd-expiry" className="block text-xs font-medium text-[color:var(--xmb-text)]">
+                  到期时间
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpiryInput(dayjs().add(30, 'day').format('YYYY-MM-DDTHH:mm'))
+                    }
+                    className="text-[11px] text-[color:var(--xmb-inbound)] hover:underline cursor-pointer"
+                  >
+                    +30 天
+                  </button>
+                  {expiryInput ? (
+                    <button
+                      type="button"
+                      onClick={() => setExpiryInput('')}
+                      className="text-[11px] text-[color:var(--xmb-text-muted)] hover:text-[color:var(--xmb-text)] hover:underline cursor-pointer"
+                    >
+                      清空（永久）
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {expiryInput ? (
+                <Input
+                  id="fwd-expiry"
+                  type="datetime-local"
+                  value={expiryInput}
+                  onChange={(e) => setExpiryInput(e.target.value)}
+                />
+              ) : (
                 <button
+                  id="fwd-expiry"
                   type="button"
                   onClick={() =>
                     setExpiryInput(dayjs().add(30, 'day').format('YYYY-MM-DDTHH:mm'))
                   }
-                  className="text-[11px] text-[color:var(--xmb-inbound)] hover:underline cursor-pointer"
+                  className="flex h-9 w-full items-center justify-between rounded-[10px] border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-3 text-left text-xs text-[color:var(--xmb-text-muted)] hover:border-[color:var(--xmb-inbound)]/60 cursor-pointer"
                 >
-                  +30 天
+                  <span>永久有效（不过期）</span>
+                  <span className="text-[11px] text-[color:var(--xmb-inbound)]">点击指定时间</span>
                 </button>
-                {expiryInput ? (
-                  <button
-                    type="button"
-                    onClick={() => setExpiryInput('')}
-                    className="text-[11px] text-[color:var(--xmb-text-muted)] hover:text-[color:var(--xmb-text)] hover:underline cursor-pointer"
-                  >
-                    清空（永久）
-                  </button>
-                ) : null}
-              </div>
+              )}
             </div>
-            {expiryInput ? (
-              <Input
-                id="fwd-expiry"
-                type="datetime-local"
-                value={expiryInput}
-                onChange={(e) => setExpiryInput(e.target.value)}
-              />
-            ) : (
-              <button
-                id="fwd-expiry"
-                type="button"
-                onClick={() =>
-                  setExpiryInput(dayjs().add(30, 'day').format('YYYY-MM-DDTHH:mm'))
-                }
-                className="flex h-9 w-full items-center justify-between rounded-[10px] border border-[color:var(--xmb-border)] bg-[color:var(--xmb-card-solid)] px-3 text-left text-xs text-[color:var(--xmb-text-muted)] hover:border-[color:var(--xmb-inbound)]/60 cursor-pointer"
-              >
-                <span>永久有效（不过期）</span>
-                <span className="text-[11px] text-[color:var(--xmb-inbound)]">点击指定时间</span>
-              </button>
-            )}
           </div>
-        </div>
+        ) : null}
 
         <InnerTile className="flex items-center justify-between px-3.5 py-2.5">
           <div>
@@ -801,9 +1293,13 @@ export function ForwardFormDrawer({
 
         <InnerTile className="flex items-center justify-between px-3.5 py-2.5">
           <div>
-            <div className="text-xs font-medium text-[color:var(--xmb-text)]">立即启用此转发端口</div>
+            <div className="text-xs font-medium text-[color:var(--xmb-text)]">
+              {isExternalRelay ? '在订阅与节点图中启用此转发' : '立即启用此转发端口'}
+            </div>
             <div className="text-[11px] text-[color:var(--xmb-text-muted)]">
-              开启后自动下发至中转节点并纳入防火墙自动放行与 30s 线路探测
+              {isExternalRelay
+                ? '停用后将从用户订阅导出中暂时移除以该前置端口为入口的链路'
+                : '开启后自动下发至中转节点并纳入防火墙自动放行与 30s 线路探测'}
             </div>
           </div>
           <Switch
