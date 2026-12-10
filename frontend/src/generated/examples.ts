@@ -107,6 +107,15 @@ export const EXAMPLES: Record<string, unknown> = {
     "totalGB": 0,
     "updated_at": 0
   },
+  "ClientExternalLink": {
+    "clientId": 0,
+    "createdAt": 0,
+    "id": 0,
+    "kind": "",
+    "remark": "",
+    "sortIndex": 0,
+    "value": ""
+  },
   "ClientInbound": {
     "clientId": 0,
     "createdAt": 0,
@@ -136,6 +145,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "secret": "",
     "security": "",
     "subId": "",
+    "subItemOrder": "",
     "tgId": 0,
     "totalGB": 0,
     "updatedAt": 0,
@@ -188,8 +198,12 @@ export const EXAMPLES: Record<string, unknown> = {
     "consecutiveFails": 0,
     "createdAt": 1700000000,
     "down": 0,
+    "downstreamDown": 0,
+    "downstreamSource": "",
+    "downstreamUp": 0,
     "enable": true,
     "expiryTime": 0,
+    "externalLink": "",
     "forceDirectSub": false,
     "id": 1,
     "landingCountryCode": "",
@@ -210,18 +224,23 @@ export const EXAMPLES: Record<string, unknown> = {
     ],
     "relayCountryCode": "",
     "relayNodeId": 2,
+    "relayNodeMode": "",
     "relayNodeName": "",
     "relayPublicHost": "",
     "remark": "专线转发",
+    "subRemark": "",
+    "subSortIndex": 1,
     "tag": "fwd-1",
     "targetForwardId": null,
     "targetForwardListenPort": 0,
     "targetForwardRemark": "",
     "targetHost": "jp1.example.com",
+    "targetHostCustom": false,
     "targetInboundId": null,
     "targetInboundProtocol": "",
     "targetInboundRemark": "",
     "targetPort": 443,
+    "terminalExternalProtocol": "",
     "terminalInboundId": 0,
     "terminalNodeId": 0,
     "terminalNodeName": "",
@@ -257,13 +276,17 @@ export const EXAMPLES: Record<string, unknown> = {
     "clientId": null,
     "enable": null,
     "expiryTime": 0,
+    "externalLink": "",
     "forceDirectSub": null,
     "listenPort": 30012,
     "network": "tcp,udp",
     "relayNodeId": 2,
     "remark": "专线转发",
+    "subRemark": "",
+    "subSortIndex": null,
     "targetForwardId": null,
     "targetHost": "jp1.example.com",
+    "targetHostCustom": null,
     "targetInboundId": null,
     "targetPort": 443,
     "totalBytes": 0
@@ -531,6 +554,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "address": "",
     "countryCode": "",
     "enable": null,
+    "mode": "",
     "name": "",
     "provider": "",
     "publicHost": "",
@@ -632,6 +656,24 @@ export const EXAMPLES: Record<string, unknown> = {
     "id": 0,
     "key": "",
     "value": ""
+  },
+  "SubOrderSaveInput": {
+    "applyGlobal": false,
+    "keys": [
+      ""
+    ]
+  },
+  "SubPreviewItem": {
+    "address": "1.2.3.4",
+    "key": "fwd:3",
+    "kind": "forward",
+    "link": "vless://...",
+    "links": [
+      ""
+    ],
+    "port": 10001,
+    "protocol": "vless",
+    "remark": "前置HK → 跳板SG → 落地JP"
   },
   "UFWParsedRule": {
     "action": "accept",

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -191,15 +192,21 @@ func (a *NodeController) syncNode(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	if n, getErr := a.nodeService.GetById(id); getErr == nil && n != nil && n.IsLocal() {
-		if a.xrayService.IsXrayRunning() {
-			if restartErr := a.xrayService.RestartXray(false); restartErr != nil {
-				jsonMsg(c, I18nWeb(c, "somethingWentWrong"), restartErr)
-				return
-			}
+	if n, getErr := a.nodeService.GetById(id); getErr == nil && n != nil {
+		if n.IsExternal() {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), errors.New("自定义前置机无需同步配置"))
+			return
 		}
-		jsonMsg(c, I18nWeb(c, "pages.nodes.toasts.synced"), nil)
-		return
+		if n.IsLocal() {
+			if a.xrayService.IsXrayRunning() {
+				if restartErr := a.xrayService.RestartXray(false); restartErr != nil {
+					jsonMsg(c, I18nWeb(c, "somethingWentWrong"), restartErr)
+					return
+				}
+			}
+			jsonMsg(c, I18nWeb(c, "pages.nodes.toasts.synced"), nil)
+			return
+		}
 	}
 	hub := agenthub.GetGlobal()
 	if hub == nil || !hub.IsOnline(id) {

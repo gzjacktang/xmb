@@ -550,6 +550,11 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		if lid := database.LocalNodeID(); lid > 0 {
 			inbound.NodeID = &lid
 		}
+	} else if *inbound.NodeID > 0 {
+		var targetNode model.Node
+		if err := database.GetDB().Select("id", "mode").Where("id = ?", *inbound.NodeID).First(&targetNode).Error; err == nil && targetNode.IsExternal() {
+			return inbound, false, common.NewError("自定义前置机不支持创建入站")
+		}
 	}
 
 	conflict, err := s.checkPortConflict(inbound, 0)

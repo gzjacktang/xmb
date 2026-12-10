@@ -469,6 +469,42 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "ClientExternalLink": {
+    "properties": {
+      "clientId": {
+        "type": "integer"
+      },
+      "createdAt": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "type": "integer"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "remark": {
+        "type": "string"
+      },
+      "sortIndex": {
+        "type": "integer"
+      },
+      "value": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "clientId",
+      "createdAt",
+      "id",
+      "kind",
+      "remark",
+      "sortIndex",
+      "value"
+    ],
+    "type": "object"
+  },
   "ClientInbound": {
     "properties": {
       "clientId": {
@@ -559,6 +595,9 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "string"
       },
       "subId": {
+        "type": "string"
+      },
+      "subItemOrder": {
         "type": "string"
       },
       "tgId": {
@@ -818,6 +857,17 @@ export const SCHEMAS: Record<string, unknown> = {
         "format": "int64",
         "type": "integer"
       },
+      "downstreamDown": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "downstreamSource": {
+        "type": "string"
+      },
+      "downstreamUp": {
+        "format": "int64",
+        "type": "integer"
+      },
       "enable": {
         "example": true,
         "type": "boolean"
@@ -825,6 +875,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "expiryTime": {
         "format": "int64",
         "type": "integer"
+      },
+      "externalLink": {
+        "type": "string"
       },
       "forceDirectSub": {
         "example": false,
@@ -878,6 +931,9 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 2,
         "type": "integer"
       },
+      "relayNodeMode": {
+        "type": "string"
+      },
       "relayNodeName": {
         "type": "string"
       },
@@ -887,6 +943,13 @@ export const SCHEMAS: Record<string, unknown> = {
       "remark": {
         "example": "专线转发",
         "type": "string"
+      },
+      "subRemark": {
+        "type": "string"
+      },
+      "subSortIndex": {
+        "example": 1,
+        "type": "integer"
       },
       "tag": {
         "example": "fwd-1",
@@ -906,6 +969,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": "jp1.example.com",
         "type": "string"
       },
+      "targetHostCustom": {
+        "example": false,
+        "type": "boolean"
+      },
       "targetInboundId": {
         "nullable": true,
         "type": "integer"
@@ -919,6 +986,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "targetPort": {
         "example": 443,
         "type": "integer"
+      },
+      "terminalExternalProtocol": {
+        "type": "string"
       },
       "terminalInboundId": {
         "type": "integer"
@@ -964,8 +1034,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "probeSamples",
       "relayNodeId",
       "remark",
+      "subSortIndex",
       "tag",
       "targetHost",
+      "targetHostCustom",
       "targetPort",
       "totalBytes",
       "up",
@@ -1055,6 +1127,9 @@ export const SCHEMAS: Record<string, unknown> = {
         "format": "int64",
         "type": "integer"
       },
+      "externalLink": {
+        "type": "string"
+      },
       "forceDirectSub": {
         "nullable": true,
         "type": "boolean"
@@ -1075,6 +1150,13 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": "专线转发",
         "type": "string"
       },
+      "subRemark": {
+        "type": "string"
+      },
+      "subSortIndex": {
+        "nullable": true,
+        "type": "integer"
+      },
       "targetForwardId": {
         "nullable": true,
         "type": "integer"
@@ -1082,6 +1164,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "targetHost": {
         "example": "jp1.example.com",
         "type": "string"
+      },
+      "targetHostCustom": {
+        "nullable": true,
+        "type": "boolean"
       },
       "targetInboundId": {
         "nullable": true,
@@ -2014,6 +2100,9 @@ export const SCHEMAS: Record<string, unknown> = {
         "nullable": true,
         "type": "boolean"
       },
+      "mode": {
+        "type": "string"
+      },
       "name": {
         "type": "string"
       },
@@ -2436,6 +2525,72 @@ export const SCHEMAS: Record<string, unknown> = {
       "id",
       "key",
       "value"
+    ],
+    "type": "object"
+  },
+  "SubOrderSaveInput": {
+    "properties": {
+      "applyGlobal": {
+        "type": "boolean"
+      },
+      "keys": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "keys"
+    ],
+    "type": "object"
+  },
+  "SubPreviewItem": {
+    "properties": {
+      "address": {
+        "example": "1.2.3.4",
+        "type": "string"
+      },
+      "key": {
+        "example": "fwd:3",
+        "type": "string"
+      },
+      "kind": {
+        "example": "forward",
+        "type": "string"
+      },
+      "link": {
+        "example": "vless://...",
+        "type": "string"
+      },
+      "links": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "port": {
+        "example": 10001,
+        "type": "integer"
+      },
+      "protocol": {
+        "example": "vless",
+        "type": "string"
+      },
+      "remark": {
+        "example": "前置HK → 跳板SG → 落地JP",
+        "type": "string"
+      }
+    },
+    "required": [
+      "address",
+      "key",
+      "kind",
+      "link",
+      "links",
+      "port",
+      "protocol",
+      "remark"
     ],
     "type": "object"
   },

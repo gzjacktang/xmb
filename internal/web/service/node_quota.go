@@ -9,11 +9,12 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/agenthub"
 )
 
 func ShouldSuspendNodeByQuota(n *model.Node) bool {
-	if n == nil || !n.Enable {
+	if n == nil || !n.Enable || n.IsExternal() {
 		return false
 	}
 	if normalizeQuotaAction(n.QuotaAction) != "disable" {
@@ -52,7 +53,7 @@ func currentQuotaCycleStart(now time.Time, resetDay int) time.Time {
 }
 
 func shouldResetNodePeriod(n *model.Node, now time.Time) bool {
-	if n == nil {
+	if n == nil || n.IsExternal() {
 		return false
 	}
 	day := normalizeQuotaResetDay(n.QuotaResetDay)
@@ -220,6 +221,9 @@ func (s *NodeService) ResetNodePeriodTraffic(ctx context.Context, nodeID int) (*
 	var existing model.Node
 	if err := db.Where("id = ?", nodeID).First(&existing).Error; err != nil {
 		return nil, err
+	}
+	if existing.IsExternal() {
+		return nil, common.NewError("自定义前置机不统计周期流量")
 	}
 	wasExceeded := existing.QuotaExceeded
 	nowSec := time.Now().Unix()

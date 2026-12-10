@@ -51,7 +51,7 @@ func (s *AlertService) List(now time.Time) ([]PanelAlert, error) {
 	}
 
 	for _, n := range nodes {
-		if n == nil || !n.Enable {
+		if n == nil || !n.Enable || n.IsExternal() {
 			continue
 		}
 		if n.Status == "upgrade_required" {

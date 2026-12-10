@@ -60,6 +60,8 @@ func (a *ClientController) initRouter(g *gin.RouterGroup) {
 	g.POST("/:email/attach", a.attach)
 	g.POST("/:email/detach", a.detach)
 	g.POST("/:email/externalLinks", a.setExternalLinks)
+	g.GET("/:email/subPreview", a.getSubPreview)
+	g.POST("/:email/subOrder", a.saveSubOrder)
 	g.GET("/export", a.export)
 	g.POST("/import", a.importClients)
 	g.POST("/delOrphans", a.delOrphans)
@@ -254,6 +256,36 @@ func (a *ClientController) setExternalLinks(c *gin.Context) {
 	}
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientUpdateSuccess"), nil)
 	notifyClientsChanged()
+}
+
+func (a *ClientController) getSubPreview(c *gin.Context) {
+	email := c.Param("email")
+	reqHost, _ := requestOriginForAgent(c)
+	items, err := (&service.SubService{}).PreviewByEmail(email, reqHost)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonObj(c, items, nil)
+}
+
+func (a *ClientController) saveSubOrder(c *gin.Context) {
+	email := c.Param("email")
+	var body service.SubOrderSaveInput
+	if err := c.ShouldBindJSON(&body); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	if err := (&service.SubService{}).SaveOrderByEmail(email, body); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsg(c, "订阅顺序已保存", nil)
+	notifyClientsChanged()
+	if body.ApplyGlobal {
+		websocket.BroadcastInvalidate(websocket.MessageTypeInbounds)
+		(&service.ForwardService{}).BroadcastForwardsIfConnected()
+	}
 }
 
 func (a *ClientController) resetAllTraffics(c *gin.Context) {

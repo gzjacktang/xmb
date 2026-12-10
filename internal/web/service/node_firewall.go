@@ -396,6 +396,9 @@ func (s *NodeService) GetNodeFirewallView(ctx context.Context, nodeID int) (*Nod
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
+	}
 	customRows, err := s.ListNodeFirewallRules(nodeID)
 	if err != nil {
 		return nil, err
@@ -481,6 +484,9 @@ func (s *NodeService) UpdateNodeFirewallSettings(nodeID int, in NodeFirewallSett
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
+	}
 	updates := map[string]any{}
 	if in.FwEnabled != nil {
 		updates["fw_enabled"] = *in.FwEnabled
@@ -532,6 +538,9 @@ func (s *NodeService) AddFirewallRule(nodeID int, in FirewallRuleInput) (*model.
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
+	}
 	norm, err := nftfw.NormalizeRuleEntry(nftfw.RuleEntry{
 		Action:   in.Action,
 		Proto:    in.Proto,
@@ -580,6 +589,9 @@ func (s *NodeService) UpdateFirewallRule(nodeID int, ruleID int, in FirewallRule
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
+	}
 	db := database.GetDB()
 	var existing model.FirewallRule
 	if err := db.Where("id = ? AND node_id = ?", ruleID, nodeID).First(&existing).Error; err != nil {
@@ -624,6 +636,9 @@ func (s *NodeService) DeleteFirewallRule(nodeID int, ruleID int) error {
 	if err != nil {
 		return err
 	}
+	if node.IsExternal() {
+		return common.NewError("自定义前置机不托管防火墙")
+	}
 	db := database.GetDB()
 	var existing model.FirewallRule
 	if err := db.Where("id = ? AND node_id = ?", ruleID, nodeID).First(&existing).Error; err != nil {
@@ -639,6 +654,13 @@ func (s *NodeService) DeleteFirewallRule(nodeID int, ruleID int) error {
 }
 
 func (s *NodeService) ReorderFirewallRules(nodeID int, orderedIDs []int) error {
+	node, err := s.GetById(nodeID)
+	if err != nil {
+		return err
+	}
+	if node.IsExternal() {
+		return common.NewError("自定义前置机不托管防火墙")
+	}
 	if len(orderedIDs) == 0 {
 		return nil
 	}
@@ -658,6 +680,9 @@ func (s *NodeService) ApplyNodeFirewall(ctx context.Context, nodeID int, rollbac
 	node, err := s.GetById(nodeID)
 	if err != nil {
 		return nil, err
+	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
 	}
 	customRows, err := s.ListNodeFirewallRules(nodeID)
 	if err != nil {
@@ -721,6 +746,9 @@ func (s *NodeService) TakeoverNodeUFW(ctx context.Context, nodeID int, rollbackS
 	node, err := s.GetById(nodeID)
 	if err != nil {
 		return nil, err
+	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
 	}
 
 	var live nftfw.StatusSnapshot
@@ -825,6 +853,9 @@ func (s *NodeService) ConfirmNodeFirewall(ctx context.Context, nodeID int, hash 
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
+	}
 	var res *nftfw.ConfirmResult
 	if node.IsLocal() {
 		res, err = getLocalFirewallManager().Confirm(hash)
@@ -856,6 +887,9 @@ func (s *NodeService) RollbackNodeFirewall(ctx context.Context, nodeID int) (*nf
 	node, err := s.GetById(nodeID)
 	if err != nil {
 		return nil, err
+	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不托管防火墙")
 	}
 	var res *nftfw.RollbackResult
 	if node.IsLocal() {

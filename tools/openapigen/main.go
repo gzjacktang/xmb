@@ -41,6 +41,7 @@ func run(root, outDir string) error {
 				"Client",
 				"ClientRecord",
 				"ClientInbound",
+				"ClientExternalLink",
 				"InboundFallback",
 				"Host",
 			),
@@ -102,6 +103,8 @@ func run(root, outDir string) error {
 				"NodeTopoPositionItem",
 				"NodeXraySaveResult",
 				"PanelAlert",
+				"SubOrderSaveInput",
+				"SubPreviewItem",
 			),
 		},
 		{

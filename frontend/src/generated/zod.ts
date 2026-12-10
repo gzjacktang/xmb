@@ -134,6 +134,17 @@ export const ClientSchema = z.object({
 });
 export type Client = z.infer<typeof ClientSchema>;
 
+export const ClientExternalLinkSchema = z.object({
+  clientId: z.number().int(),
+  createdAt: z.number().int(),
+  id: z.number().int(),
+  kind: z.string(),
+  remark: z.string(),
+  sortIndex: z.number().int(),
+  value: z.string(),
+});
+export type ClientExternalLink = z.infer<typeof ClientExternalLinkSchema>;
+
 export const ClientInboundSchema = z.object({
   clientId: z.number().int(),
   createdAt: z.number().int(),
@@ -165,6 +176,7 @@ export const ClientRecordSchema = z.object({
   secret: z.string(),
   security: z.string(),
   subId: z.string(),
+  subItemOrder: z.string().optional(),
   tgId: z.number().int(),
   totalGB: z.number().int(),
   updatedAt: z.number().int(),
@@ -229,8 +241,12 @@ export const ForwardSchema = z.object({
   consecutiveFails: z.number().int(),
   createdAt: z.number().int(),
   down: z.number().int(),
+  downstreamDown: z.number().int().optional(),
+  downstreamSource: z.string().optional(),
+  downstreamUp: z.number().int().optional(),
   enable: z.boolean(),
   expiryTime: z.number().int(),
+  externalLink: z.string().optional(),
   forceDirectSub: z.boolean(),
   id: z.number().int(),
   landingCountryCode: z.string().optional(),
@@ -245,18 +261,23 @@ export const ForwardSchema = z.object({
   probeSamples: z.array(z.lazy(() => ForwardProbeSampleSchema)),
   relayCountryCode: z.string().optional(),
   relayNodeId: z.number().int(),
+  relayNodeMode: z.string().optional(),
   relayNodeName: z.string().optional(),
   relayPublicHost: z.string().optional(),
   remark: z.string(),
+  subRemark: z.string().optional(),
+  subSortIndex: z.number().int(),
   tag: z.string(),
   targetForwardId: z.number().int().nullable().optional(),
   targetForwardListenPort: z.number().int().optional(),
   targetForwardRemark: z.string().optional(),
   targetHost: z.string(),
+  targetHostCustom: z.boolean(),
   targetInboundId: z.number().int().nullable().optional(),
   targetInboundProtocol: z.string().optional(),
   targetInboundRemark: z.string().optional(),
   targetPort: z.number().int(),
+  terminalExternalProtocol: z.string().optional(),
   terminalInboundId: z.number().int().optional(),
   terminalNodeId: z.number().int().optional(),
   terminalNodeName: z.string().optional(),
@@ -293,13 +314,17 @@ export const ForwardFormInputSchema = z.object({
   clientId: z.number().int().nullable().optional(),
   enable: z.boolean().nullable().optional(),
   expiryTime: z.number().int(),
+  externalLink: z.string().optional(),
   forceDirectSub: z.boolean().nullable().optional(),
   listenPort: z.number().int(),
   network: z.string(),
   relayNodeId: z.number().int(),
   remark: z.string(),
+  subRemark: z.string().optional(),
+  subSortIndex: z.number().int().nullable().optional(),
   targetForwardId: z.number().int().nullable().optional(),
   targetHost: z.string(),
+  targetHostCustom: z.boolean().nullable().optional(),
   targetInboundId: z.number().int().nullable().optional(),
   targetPort: z.number().int(),
   totalBytes: z.number().int(),
@@ -526,6 +551,7 @@ export const NodeFormInputSchema = z.object({
   address: z.string(),
   countryCode: z.string(),
   enable: z.boolean().nullable().optional(),
+  mode: z.string().optional(),
   name: z.string(),
   provider: z.string(),
   publicHost: z.string(),
@@ -649,6 +675,24 @@ export const SettingSchema = z.object({
   value: z.string(),
 });
 export type Setting = z.infer<typeof SettingSchema>;
+
+export const SubOrderSaveInputSchema = z.object({
+  applyGlobal: z.boolean().optional(),
+  keys: z.array(z.string()),
+});
+export type SubOrderSaveInput = z.infer<typeof SubOrderSaveInputSchema>;
+
+export const SubPreviewItemSchema = z.object({
+  address: z.string(),
+  key: z.string(),
+  kind: z.string(),
+  link: z.string(),
+  links: z.array(z.string()),
+  port: z.number().int(),
+  protocol: z.string(),
+  remark: z.string(),
+});
+export type SubPreviewItem = z.infer<typeof SubPreviewItemSchema>;
 
 export const UFWParsedRuleSchema = z.object({
   action: z.string(),

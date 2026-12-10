@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -31,6 +33,22 @@ type SubResult struct {
 	Body     string
 	UserInfo string
 	Email    string
+}
+
+type SubPreviewItem struct {
+	Key      string   `json:"key" example:"fwd:3"`
+	Kind     string   `json:"kind" example:"forward"`
+	Protocol string   `json:"protocol" example:"vless"`
+	Remark   string   `json:"remark" example:"前置HK → 跳板SG → 落地JP"`
+	Address  string   `json:"address" example:"1.2.3.4"`
+	Port     int      `json:"port" example:"10001"`
+	Link     string   `json:"link" example:"vless://..."`
+	Links    []string `json:"links"`
+}
+
+type SubOrderSaveInput struct {
+	Keys        []string `json:"keys"`
+	ApplyGlobal bool     `json:"applyGlobal,omitempty"`
 }
 
 type SubService struct{}
@@ -107,6 +125,184 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		}, nil
 	}
 
+	items, err := s.resolveSubItems(&rec, reqHost)
+	if err != nil {
+		return nil, err
+	}
+
+	uris := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		for _, u := range item.Links {
+			u = strings.TrimSpace(u)
+			if u == "" {
+				continue
+			}
+			if _, dup := seen[u]; dup {
+				continue
+			}
+			seen[u] = struct{}{}
+			uris = append(uris, u)
+		}
+	}
+
+	encoded := ""
+	if len(uris) > 0 {
+		encoded = base64.StdEncoding.EncodeToString([]byte(strings.Join(uris, "\n")))
+	}
+	return &SubResult{
+		Body:     encoded,
+		UserInfo: userInfo,
+		Email:    rec.Email,
+	}, nil
+}
+
+func externalLinkItemKey(raw string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(raw)))
+	return "ext:" + hex.EncodeToString(sum[:6])
+}
+
+func parseStoredSubItemOrder(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var keys []string
+	if err := json.Unmarshal([]byte(trimmed), &keys); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, k)
+	}
+	return out
+}
+
+func composeExternalChainSubRemark(hopNames []string, terminalLabel string) string {
+	parts := make([]string, 0, len(hopNames)+1)
+	for _, raw := range hopNames {
+		rName := strings.TrimSpace(raw)
+		if rName == "" {
+			rName = "中转"
+		}
+		parts = append(parts, rName)
+	}
+	tName := strings.TrimSpace(terminalLabel)
+	if tName != "" && (len(parts) == 0 || parts[len(parts)-1] != tName) {
+		parts = append(parts, tName)
+	}
+	return strings.Join(parts, " → ")
+}
+
+func (s *SubService) PreviewByEmail(email string, reqHost string) ([]SubPreviewItem, error) {
+	clean := strings.TrimSpace(email)
+	if clean == "" {
+		return nil, common.NewError("用户标识不能为空")
+	}
+	rec, err := (&ClientService{}).GetRecordByEmail(nil, clean)
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveSubItems(rec, reqHost)
+}
+
+func (s *SubService) SaveOrderByEmail(email string, in SubOrderSaveInput) error {
+	clean := strings.TrimSpace(email)
+	if clean == "" {
+		return common.NewError("用户标识不能为空")
+	}
+	rec, err := (&ClientService{}).GetRecordByEmail(nil, clean)
+	if err != nil {
+		return err
+	}
+	deduped := make([]string, 0, len(in.Keys))
+	seen := make(map[string]struct{}, len(in.Keys))
+	for _, k := range in.Keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		deduped = append(deduped, k)
+	}
+	orderJSON := ""
+	if len(deduped) > 0 {
+		raw, mErr := json.Marshal(deduped)
+		if mErr != nil {
+			return mErr
+		}
+		orderJSON = string(raw)
+	}
+
+	db := database.GetDB()
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.ClientRecord{}).Where("id = ?", rec.Id).Update("sub_item_order", orderJSON).Error; err != nil {
+			return err
+		}
+		if !in.ApplyGlobal || len(deduped) == 0 {
+			return nil
+		}
+		var extRows []model.ClientExternalLink
+		_ = tx.Where("client_id = ? AND kind = ?", rec.Id, model.ExternalLinkKindLink).Find(&extRows).Error
+		extIDByKey := make(map[string]int, len(extRows))
+		for _, row := range extRows {
+			extIDByKey[externalLinkItemKey(row.Value)] = row.Id
+		}
+
+		globalRank := 0
+		extRank := 0
+		for _, k := range deduped {
+			if after, ok := strings.CutPrefix(k, "ib:"); ok {
+				ibID, convErr := strconv.Atoi(after)
+				if convErr == nil && ibID > 0 {
+					globalRank++
+					if uErr := tx.Model(&model.Inbound{}).Where("id = ?", ibID).Update("sub_sort_index", globalRank).Error; uErr != nil {
+						return uErr
+					}
+				}
+			} else if after, ok := strings.CutPrefix(k, "fwd:"); ok {
+				fwdID, convErr := strconv.Atoi(after)
+				if convErr == nil && fwdID > 0 {
+					globalRank++
+					if uErr := tx.Model(&model.Forward{}).Where("id = ?", fwdID).Update("sub_sort_index", globalRank).Error; uErr != nil {
+						return uErr
+					}
+				}
+			} else if extID, ok := extIDByKey[k]; ok && extID > 0 {
+				if uErr := tx.Model(&model.ClientExternalLink{}).Where("id = ?", extID).Update("sort_index", extRank).Error; uErr != nil {
+					return uErr
+				}
+				extRank++
+			}
+		}
+		return nil
+	})
+}
+
+type sortableSubCandidate struct {
+	item       SubPreviewItem
+	tier       int
+	sortIndex  int
+	subRank    int
+	tieBreakID int
+}
+
+func (s *SubService) resolveSubItems(rec *model.ClientRecord, reqHost string) ([]SubPreviewItem, error) {
+	db := database.GetDB()
+	nowMs := time.Now().UnixMilli()
+
 	var linksTable []model.ClientInbound
 	if err := db.Where("client_id = ?", rec.Id).Find(&linksTable).Error; err != nil {
 		return nil, err
@@ -133,10 +329,8 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 	if localID > 0 {
 		nodeIDSet[localID] = struct{}{}
 	}
-	activeInboundIDs := make([]int, 0, len(inbounds))
 	activeInboundSet := make(map[int]bool, len(inbounds))
 	for _, ib := range inbounds {
-		activeInboundIDs = append(activeInboundIDs, ib.Id)
 		activeInboundSet[ib.Id] = true
 		if ib.NodeID != nil && *ib.NodeID > 0 {
 			nodeIDSet[*ib.NodeID] = struct{}{}
@@ -147,33 +341,36 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		entry             model.Forward
 		hops              []model.Forward
 		terminalInboundID int
+		terminalExternal  *model.Forward
 	}
 
 	var candidateForwards []model.Forward
-	if len(activeInboundIDs) > 0 {
-		_ = db.Where("(target_inbound_id IS NOT NULL OR target_forward_id IS NOT NULL) AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
-			rec.Id).
-			Order("id ASC").
-			Find(&candidateForwards).Error
-	}
+	_ = db.Where("(target_inbound_id IS NOT NULL OR target_forward_id IS NOT NULL OR COALESCE(external_link, '') <> '') AND (client_id IS NULL OR client_id <= 0 OR client_id = ?)",
+		rec.Id).
+		Order("sub_sort_index ASC, id ASC").
+		Find(&candidateForwards).Error
+
 	candByID := make(map[int]model.Forward, len(candidateForwards))
 	for _, fwd := range candidateForwards {
 		candByID[fwd.Id] = fwd
 	}
 
 	const maxSubChainHops = 16
-	hasConfiguredForward := make(map[int]bool, len(activeInboundIDs))
+	hasConfiguredForward := make(map[int]bool, len(inbounds))
 	hasApplicableUpstream := make(map[int]bool, len(candidateForwards))
-	chainsByInbound := make(map[int][]resolvedSubForwardChain, len(activeInboundIDs))
+	chainsByInbound := make(map[int][]resolvedSubForwardChain, len(inbounds))
+	var externalChains []resolvedSubForwardChain
 
 	for _, fwd := range candidateForwards {
 		hops := make([]model.Forward, 0, 4)
 		visited := make(map[int]bool, 4)
 		curr := fwd
 		terminalIB := 0
+		var terminalExt *model.Forward
 		for depth := 0; depth < maxSubChainHops; depth++ {
 			if visited[curr.Id] {
 				terminalIB = 0
+				terminalExt = nil
 				break
 			}
 			visited[curr.Id] = true
@@ -192,12 +389,15 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 				curr = nextFwd
 				continue
 			}
+			if strings.TrimSpace(curr.ExternalLink) != "" {
+				termCopy := curr
+				terminalExt = &termCopy
+			}
 			break
 		}
-		if terminalIB <= 0 {
+		if terminalIB <= 0 && terminalExt == nil {
 			continue
 		}
-		hasConfiguredForward[terminalIB] = true
 		for i, h := range hops {
 			if h.RelayNodeID > 0 {
 				nodeIDSet[h.RelayNodeID] = struct{}{}
@@ -206,12 +406,22 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 				hasApplicableUpstream[h.Id] = true
 			}
 		}
-		chainsByInbound[terminalIB] = append(chainsByInbound[terminalIB], resolvedSubForwardChain{
-			entry:             fwd,
-			hops:              hops,
-			terminalInboundID: terminalIB,
-		})
+		if terminalIB > 0 {
+			hasConfiguredForward[terminalIB] = true
+			chainsByInbound[terminalIB] = append(chainsByInbound[terminalIB], resolvedSubForwardChain{
+				entry:             fwd,
+				hops:              hops,
+				terminalInboundID: terminalIB,
+			})
+		} else if terminalExt != nil {
+			externalChains = append(externalChains, resolvedSubForwardChain{
+				entry:            fwd,
+				hops:             hops,
+				terminalExternal: terminalExt,
+			})
+		}
 	}
+
 	nodesByID := make(map[int]*model.Node, len(nodeIDSet))
 	if len(nodeIDSet) > 0 {
 		nodeIDs := make([]int, 0, len(nodeIDSet))
@@ -230,18 +440,25 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 	fallbackHost := preferPublicSubHost(extractBareSubHost(reqHost), webDomain)
 	inboundSvc := InboundService{}
 
-	uris := make([]string, 0, len(inbounds)+4)
-	seen := make(map[string]struct{})
-	appendURI := func(u string) {
-		u = strings.TrimSpace(u)
-		if u == "" {
-			return
+	candidates := make([]sortableSubCandidate, 0, len(inbounds)+len(externalChains)+4)
+	seq := 0
+
+	validateChainHops := func(hops []model.Forward) ([]string, bool) {
+		hopNames := make([]string, 0, len(hops))
+		for _, h := range hops {
+			hNode := nodesByID[h.RelayNodeID]
+			if hNode == nil || !hNode.Enable || hNode.QuotaExceeded {
+				return nil, false
+			}
+			if !h.Enable || h.AutoDisabled {
+				return nil, false
+			}
+			if !hNode.IsExternal() && shouldAutoDisableForward(h.TotalBytes, h.Up, h.Down, h.ExpiryTime, nowMs) {
+				return nil, false
+			}
+			hopNames = append(hopNames, hNode.Name)
 		}
-		if _, dup := seen[u]; dup {
-			return
-		}
-		seen[u] = struct{}{}
-		uris = append(uris, u)
+		return hopNames, true
 	}
 
 	for _, ib := range inbounds {
@@ -302,6 +519,8 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			client.Flow = override
 		}
 
+		ibSort := max(1, ib.SubSortIndex)
+
 		if !hasConfiguredForward[ib.Id] || ib.ForceDirectSub {
 			remark := strings.TrimSpace(ib.Remark)
 			if remark == "" {
@@ -312,8 +531,32 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 				}
 			}
 
-			for _, link := range buildSubLinksForInbound(ib, client, remark, hostOverride, fallbackHost) {
-				appendURI(link)
+			built := buildSubLinksForInbound(ib, client, remark, hostOverride, fallbackHost)
+			cleanLinks := make([]string, 0, len(built))
+			for _, lk := range built {
+				if t := strings.TrimSpace(lk); t != "" {
+					cleanLinks = append(cleanLinks, t)
+				}
+			}
+			if len(cleanLinks) > 0 {
+				shareHost := resolveSubShareHost(ib.Listen, ib.ShareAddr, ib.ShareAddrStrategy, hostOverride, fallbackHost)
+				seq++
+				candidates = append(candidates, sortableSubCandidate{
+					item: SubPreviewItem{
+						Key:      fmt.Sprintf("ib:%d", ib.Id),
+						Kind:     "inbound",
+						Protocol: string(ib.Protocol),
+						Remark:   remark,
+						Address:  shareHost,
+						Port:     ib.Port,
+						Link:     cleanLinks[0],
+						Links:    cleanLinks,
+					},
+					tier:       0,
+					sortIndex:  ibSort,
+					subRank:    0,
+					tieBreakID: seq,
+				})
 			}
 			if !hasConfiguredForward[ib.Id] {
 				continue
@@ -324,21 +567,8 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			if hasApplicableUpstream[chain.entry.Id] && !chain.entry.ForceDirectSub {
 				continue
 			}
-			chainHealthy := true
-			hopNames := make([]string, 0, len(chain.hops))
-			for _, h := range chain.hops {
-				if !h.Enable || h.AutoDisabled || shouldAutoDisableForward(h.TotalBytes, h.Up, h.Down, h.ExpiryTime, nowMs) {
-					chainHealthy = false
-					break
-				}
-				hNode := nodesByID[h.RelayNodeID]
-				if hNode == nil || !hNode.Enable || hNode.QuotaExceeded {
-					chainHealthy = false
-					break
-				}
-				hopNames = append(hopNames, hNode.Name)
-			}
-			if !chainHealthy {
+			hopNames, ok := validateChainHops(chain.hops)
+			if !ok {
 				continue
 			}
 			relayNode := nodesByID[chain.entry.RelayNodeID]
@@ -349,11 +579,96 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 			if relayHost == "" {
 				continue
 			}
-			fwdRemark := composeChainSubRemark(hopNames, node, ib)
-			if relayLink := buildRelaySubLinkForInbound(ib, client, relayHost, chain.entry.ListenPort, fwdRemark); relayLink != "" {
-				appendURI(relayLink)
+			fwdRemark := strings.TrimSpace(chain.entry.SubRemark)
+			if fwdRemark == "" {
+				fwdRemark = composeChainSubRemark(hopNames, node, ib)
 			}
+			relayLink := strings.TrimSpace(buildRelaySubLinkForInbound(ib, client, relayHost, chain.entry.ListenPort, fwdRemark))
+			if relayLink == "" {
+				continue
+			}
+			effSort := ibSort
+			subRank := 1
+			if chain.entry.SubSortIndex > 1 {
+				effSort = chain.entry.SubSortIndex
+				subRank = 0
+			}
+			seq++
+			candidates = append(candidates, sortableSubCandidate{
+				item: SubPreviewItem{
+					Key:      fmt.Sprintf("fwd:%d", chain.entry.Id),
+					Kind:     "forward",
+					Protocol: string(ib.Protocol),
+					Remark:   fwdRemark,
+					Address:  relayHost,
+					Port:     chain.entry.ListenPort,
+					Link:     relayLink,
+					Links:    []string{relayLink},
+				},
+				tier:       0,
+				sortIndex:  effSort,
+				subRank:    subRank,
+				tieBreakID: seq,
+			})
 		}
+	}
+
+	for _, chain := range externalChains {
+		if hasApplicableUpstream[chain.entry.Id] && !chain.entry.ForceDirectSub {
+			continue
+		}
+		if chain.terminalExternal == nil {
+			continue
+		}
+		hopNames, ok := validateChainHops(chain.hops)
+		if !ok {
+			continue
+		}
+		relayNode := nodesByID[chain.entry.RelayNodeID]
+		relayHost := relayNode.EffectivePublicHost()
+		if relayHost == "" && relayNode.IsLocal() {
+			relayHost = fallbackHost
+		}
+		if relayHost == "" {
+			continue
+		}
+		parsedExt, pErr := ParseExternalProxyURI(chain.terminalExternal.ExternalLink)
+		if pErr != nil {
+			continue
+		}
+		fwdRemark := strings.TrimSpace(chain.entry.SubRemark)
+		if fwdRemark == "" {
+			termLabel := strings.TrimSpace(chain.terminalExternal.Remark)
+			if termLabel == "" {
+				termLabel = parsedExt.Remark
+			}
+			if termLabel == "" {
+				termLabel = chain.terminalExternal.TargetHost
+			}
+			fwdRemark = composeExternalChainSubRemark(hopNames, termLabel)
+		}
+		rewritten, rErr := RewriteExternalProxyURI(chain.terminalExternal.ExternalLink, relayHost, chain.entry.ListenPort, fwdRemark)
+		if rErr != nil || strings.TrimSpace(rewritten) == "" {
+			continue
+		}
+		effSort := max(1, chain.entry.SubSortIndex)
+		seq++
+		candidates = append(candidates, sortableSubCandidate{
+			item: SubPreviewItem{
+				Key:      fmt.Sprintf("fwd:%d", chain.entry.Id),
+				Kind:     "external_forward",
+				Protocol: parsedExt.Protocol,
+				Remark:   fwdRemark,
+				Address:  relayHost,
+				Port:     chain.entry.ListenPort,
+				Link:     rewritten,
+				Links:    []string{rewritten},
+			},
+			tier:       0,
+			sortIndex:  effSort,
+			subRank:    2,
+			tieBreakID: seq,
+		})
 	}
 
 	var extLinks []model.ClientExternalLink
@@ -361,19 +676,90 @@ func (s *SubService) Resolve(subID string, reqHost string) (*SubResult, error) {
 		Order("sort_index ASC, id ASC").
 		Find(&extLinks).Error; err == nil {
 		for _, ext := range extLinks {
-			appendURI(ext.Value)
+			val := strings.TrimSpace(ext.Value)
+			if val == "" {
+				continue
+			}
+			proto := "external"
+			addr := ""
+			port := 0
+			dispRemark := strings.TrimSpace(ext.Remark)
+			finalURI := val
+			if parsed, pErr := ParseExternalProxyURI(val); pErr == nil {
+				proto = parsed.Protocol
+				addr = parsed.Host
+				port = parsed.Port
+				if dispRemark == "" {
+					dispRemark = parsed.Remark
+				} else if rewritten, rErr := RewriteExternalProxyURI(val, parsed.Host, parsed.Port, dispRemark); rErr == nil {
+					finalURI = rewritten
+				}
+			}
+			if dispRemark == "" {
+				if addr != "" && port > 0 {
+					dispRemark = fmt.Sprintf("%s:%d", addr, port)
+				} else {
+					dispRemark = "自定义外部节点"
+				}
+			}
+			seq++
+			candidates = append(candidates, sortableSubCandidate{
+				item: SubPreviewItem{
+					Key:      externalLinkItemKey(val),
+					Kind:     "client_link",
+					Protocol: proto,
+					Remark:   dispRemark,
+					Address:  addr,
+					Port:     port,
+					Link:     finalURI,
+					Links:    []string{finalURI},
+				},
+				tier:       1,
+				sortIndex:  ext.SortIndex,
+				subRank:    0,
+				tieBreakID: seq,
+			})
 		}
 	}
 
-	encoded := ""
-	if len(uris) > 0 {
-		encoded = base64.StdEncoding.EncodeToString([]byte(strings.Join(uris, "\n")))
+	slices.SortStableFunc(candidates, func(a, b sortableSubCandidate) int {
+		if a.tier != b.tier {
+			return a.tier - b.tier
+		}
+		if a.sortIndex != b.sortIndex {
+			return a.sortIndex - b.sortIndex
+		}
+		if a.subRank != b.subRank {
+			return a.subRank - b.subRank
+		}
+		return a.tieBreakID - b.tieBreakID
+	})
+
+	customOrder := parseStoredSubItemOrder(rec.SubItemOrder)
+	if len(customOrder) > 0 {
+		ordered := make([]SubPreviewItem, 0, len(candidates))
+		usedIdx := make([]bool, len(candidates))
+		for _, k := range customOrder {
+			for i := range candidates {
+				if !usedIdx[i] && candidates[i].item.Key == k {
+					ordered = append(ordered, candidates[i].item)
+					usedIdx[i] = true
+				}
+			}
+		}
+		for i := range candidates {
+			if !usedIdx[i] {
+				ordered = append(ordered, candidates[i].item)
+			}
+		}
+		return ordered, nil
 	}
-	return &SubResult{
-		Body:     encoded,
-		UserInfo: userInfo,
-		Email:    rec.Email,
-	}, nil
+
+	out := make([]SubPreviewItem, 0, len(candidates))
+	for _, c := range candidates {
+		out = append(out, c.item)
+	}
+	return out, nil
 }
 
 func composeChainSubRemark(hopNames []string, landingNode *model.Node, ib *model.Inbound) string {

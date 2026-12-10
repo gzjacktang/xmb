@@ -76,6 +76,9 @@ func (s *NodeService) GetNodeXraySetting(nodeID int) (*model.NodeXraySetting, er
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不运行 Xray，无出站与分流配置")
+	}
 
 	var row model.NodeXraySetting
 	err = database.GetDB().Where("node_id = ?", nodeID).First(&row).Error
@@ -405,6 +408,9 @@ func (s *NodeService) TestNodeConfig(ctx context.Context, nodeID int, input *Nod
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不运行 Xray")
+	}
 	var candidateSetting *model.NodeXraySetting
 	if input != nil {
 		candidateSetting, err = normalizeSettingInput(nodeID, *input)
@@ -474,6 +480,9 @@ func (s *NodeService) SaveNodeXraySetting(ctx context.Context, nodeID int, input
 	node, err := s.GetById(nodeID)
 	if err != nil {
 		return nil, err
+	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不运行 Xray")
 	}
 	normalized, err := normalizeSettingInput(nodeID, input)
 	if err != nil {
@@ -603,6 +612,9 @@ func (s *NodeService) TestNodeOutbound(ctx context.Context, nodeID int, input No
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不支持出站连通性测试")
+	}
 	allRaw := input.AllOutbounds
 	if len(bytes.TrimSpace(allRaw)) == 0 {
 		if st, stErr := s.GetNodeXraySetting(nodeID); stErr == nil && st != nil && st.Outbounds != "" {
@@ -654,6 +666,9 @@ func (s *NodeService) ScanNodeReality(ctx context.Context, nodeID int, targetsCS
 	if err != nil {
 		return nil, err
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不支持 REALITY 远端探测")
+	}
 	var tokens []string
 	for raw := range strings.SplitSeq(targetsCSV, ",") {
 		for line := range strings.SplitSeq(raw, "\n") {
@@ -693,6 +708,9 @@ func (s *NodeService) GetNodeLogs(ctx context.Context, nodeID int, kind string, 
 	node, err := s.GetById(nodeID)
 	if err != nil {
 		return nil, err
+	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不支持远程日志查看")
 	}
 	if lines <= 0 {
 		lines = 100
@@ -785,6 +803,9 @@ func (s *NodeService) RestartNodeXray(ctx context.Context, nodeID int) error {
 	node, err := s.GetById(nodeID)
 	if err != nil {
 		return err
+	}
+	if node.IsExternal() {
+		return common.NewError("自定义前置机不运行 Xray")
 	}
 	if node.IsLocal() {
 		return (&XrayService{}).RestartXray(true)

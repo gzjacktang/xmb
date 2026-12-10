@@ -134,6 +134,9 @@ func initModels() error {
 	if err := migrateMultiHopForwardColumns(); err != nil {
 		return err
 	}
+	if err := migrateExternalFrontAndSubColumns(); err != nil {
+		return err
+	}
 	if IsPostgres() {
 		if err := resyncPostgresSequences(db, models); err != nil {
 			log.Printf("Error resyncing postgres sequences: %v", err)
@@ -170,6 +173,33 @@ func migrateMultiHopForwardColumns() error {
 		return err
 	}
 	return db.Model(&model.Forward{}).Where("force_direct_sub IS NULL").Update("force_direct_sub", false).Error
+}
+
+func migrateExternalFrontAndSubColumns() error {
+	migrator := db.Migrator()
+	if migrator.HasTable(&model.Forward{}) {
+		for _, col := range []string{"TargetHostCustom", "ExternalLink", "SubRemark", "SubSortIndex"} {
+			if !migrator.HasColumn(&model.Forward{}, col) {
+				if err := migrator.AddColumn(&model.Forward{}, col); err != nil && !isIgnorableDuplicateColumnErr(db, err, &model.Forward{}) {
+					return err
+				}
+			}
+		}
+		if err := db.Model(&model.Forward{}).Where("target_host_custom IS NULL").Update("target_host_custom", false).Error; err != nil {
+			return err
+		}
+		if err := db.Model(&model.Forward{}).Where("sub_sort_index IS NULL OR sub_sort_index < 1").Update("sub_sort_index", 1).Error; err != nil {
+			return err
+		}
+	}
+	if migrator.HasTable(&model.ClientRecord{}) {
+		if !migrator.HasColumn(&model.ClientRecord{}, "SubItemOrder") {
+			if err := migrator.AddColumn(&model.ClientRecord{}, "SubItemOrder"); err != nil && !isIgnorableDuplicateColumnErr(db, err, &model.ClientRecord{}) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func backfillEmptyClientRecordSubIDs() error {

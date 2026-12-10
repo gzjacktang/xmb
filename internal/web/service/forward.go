@@ -32,19 +32,23 @@ type ForwardListFilter struct {
 }
 
 type ForwardFormInput struct {
-	RelayNodeID     int    `json:"relayNodeId" form:"relayNodeId" example:"2"`
-	ListenPort      int    `json:"listenPort" form:"listenPort" example:"30012"`
-	Network         string `json:"network" form:"network" example:"tcp,udp"`
-	TargetInboundID *int   `json:"targetInboundId,omitempty" form:"targetInboundId"`
-	TargetForwardID *int   `json:"targetForwardId,omitempty" form:"targetForwardId"`
-	TargetHost      string `json:"targetHost" form:"targetHost" example:"jp1.example.com"`
-	TargetPort      int    `json:"targetPort" form:"targetPort" example:"443"`
-	Remark          string `json:"remark" form:"remark" example:"专线转发"`
-	ClientID        *int   `json:"clientId,omitempty" form:"clientId"`
-	TotalBytes      int64  `json:"totalBytes" form:"totalBytes"`
-	ExpiryTime      int64  `json:"expiryTime" form:"expiryTime"`
-	Enable          *bool  `json:"enable,omitempty" form:"enable"`
-	ForceDirectSub  *bool  `json:"forceDirectSub,omitempty" form:"forceDirectSub"`
+	RelayNodeID      int    `json:"relayNodeId" form:"relayNodeId" example:"2"`
+	ListenPort       int    `json:"listenPort" form:"listenPort" example:"30012"`
+	Network          string `json:"network" form:"network" example:"tcp,udp"`
+	TargetInboundID  *int   `json:"targetInboundId,omitempty" form:"targetInboundId"`
+	TargetForwardID  *int   `json:"targetForwardId,omitempty" form:"targetForwardId"`
+	TargetHost       string `json:"targetHost" form:"targetHost" example:"jp1.example.com"`
+	TargetPort       int    `json:"targetPort" form:"targetPort" example:"443"`
+	TargetHostCustom *bool  `json:"targetHostCustom,omitempty" form:"targetHostCustom"`
+	ExternalLink     string `json:"externalLink,omitempty" form:"externalLink"`
+	SubRemark        string `json:"subRemark,omitempty" form:"subRemark"`
+	SubSortIndex     *int   `json:"subSortIndex,omitempty" form:"subSortIndex"`
+	Remark           string `json:"remark" form:"remark" example:"专线转发"`
+	ClientID         *int   `json:"clientId,omitempty" form:"clientId"`
+	TotalBytes       int64  `json:"totalBytes" form:"totalBytes"`
+	ExpiryTime       int64  `json:"expiryTime" form:"expiryTime"`
+	Enable           *bool  `json:"enable,omitempty" form:"enable"`
+	ForceDirectSub   *bool  `json:"forceDirectSub,omitempty" form:"forceDirectSub"`
 }
 
 type ForwardShareLink struct {
@@ -259,7 +263,7 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 			ids = append(ids, id)
 		}
 		var inbounds []model.Inbound
-		if err := db.Select("id", "remark", "tag", "protocol", "port", "enable", "node_id").Where("id IN ?", ids).Find(&inbounds).Error; err == nil {
+		if err := db.Select("id", "remark", "tag", "protocol", "port", "enable", "node_id", "up", "down").Where("id IN ?", ids).Find(&inbounds).Error; err == nil {
 			for i := range inbounds {
 				ib := &inbounds[i]
 				inboundsByID[ib.Id] = ib
@@ -337,11 +341,15 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 			r.ProbeSamples = []model.ForwardProbeSample{}
 		}
 
-		if relay := nodesByID[r.RelayNodeID]; relay != nil {
+		relay := nodesByID[r.RelayNodeID]
+		if relay != nil {
 			r.RelayNodeName = relay.Name
+			r.RelayNodeMode = relay.Mode
 			r.RelayCountryCode = relay.CountryCode
 			r.RelayPublicHost = relay.EffectivePublicHost()
 		}
+		isExternalRelay := relay != nil && relay.IsExternal()
+		hasDownstreamSample := false
 		if r.ClientID != nil && *r.ClientID > 0 {
 			r.ClientEmail = clientsByID[*r.ClientID]
 		}
@@ -379,8 +387,14 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 				if !ib.Enable && r.UpstreamBrokenReason == "" {
 					r.UpstreamBrokenReason = fmt.Sprintf("目标入站 %s 已停用", r.TargetInboundRemark)
 				}
-				if disp := landingDisplay(landing, ib); disp != "" {
+				disp := landingDisplay(landing, ib)
+				if disp != "" {
 					hopNames = append(hopNames, disp)
+				}
+				if isExternalRelay {
+					r.DownstreamUp = ib.Up
+					r.DownstreamDown = ib.Down
+					r.DownstreamSource = disp
 				}
 			}
 		} else if r.TargetForwardID != nil && *r.TargetForwardID > 0 {
@@ -410,6 +424,13 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 					stepNode := nodesByID[step.RelayNodeID]
 					stepNodeName := nodeDisplay(step.RelayNodeID)
 					hopNames = append(hopNames, stepNodeName)
+
+					if isExternalRelay && !hasDownstreamSample && stepNode != nil && !stepNode.IsExternal() {
+						r.DownstreamUp = step.Up
+						r.DownstreamDown = step.Down
+						r.DownstreamSource = fmt.Sprintf("%s:%d", stepNodeName, step.ListenPort)
+						hasDownstreamSample = true
+					}
 
 					if r.UpstreamBrokenReason == "" {
 						if stepNode != nil && !stepNode.Enable {
@@ -466,20 +487,41 @@ func (s *ForwardService) enrichForwards(db *gorm.DB, rows []*model.Forward) erro
 							if !ib.Enable && r.UpstreamBrokenReason == "" {
 								r.UpstreamBrokenReason = fmt.Sprintf("末端落地入站 %s 已停用", r.TargetInboundRemark)
 							}
-							if disp := landingDisplay(termNode, ib); disp != "" {
+							disp := landingDisplay(termNode, ib)
+							if disp != "" {
 								hopNames = append(hopNames, disp)
+							}
+							if isExternalRelay && !hasDownstreamSample {
+								r.DownstreamUp = ib.Up
+								r.DownstreamDown = ib.Down
+								r.DownstreamSource = disp
+								hasDownstreamSample = true
 							}
 						}
 						break
 					}
-					if strings.TrimSpace(step.TargetHost) != "" && step.TargetPort > 0 {
+					if strings.TrimSpace(step.ExternalLink) != "" {
+						if parsed, pErr := ParseExternalProxyURI(step.ExternalLink); pErr == nil {
+							r.TerminalExternalProtocol = parsed.Protocol
+						}
+					}
+					if strings.TrimSpace(step.Remark) != "" {
+						hopNames = append(hopNames, strings.TrimSpace(step.Remark))
+					} else if strings.TrimSpace(step.TargetHost) != "" && step.TargetPort > 0 {
 						hopNames = append(hopNames, fmt.Sprintf("%s:%d", step.TargetHost, step.TargetPort))
 					}
 					break
 				}
 			}
-		} else if strings.TrimSpace(r.TargetHost) != "" && r.TargetPort > 0 {
-			hopNames = append(hopNames, fmt.Sprintf("%s:%d", r.TargetHost, r.TargetPort))
+		} else {
+			if strings.TrimSpace(r.ExternalLink) != "" {
+				if parsed, pErr := ParseExternalProxyURI(r.ExternalLink); pErr == nil {
+					r.TerminalExternalProtocol = parsed.Protocol
+				}
+			}
+			if strings.TrimSpace(r.TargetHost) != "" && r.TargetPort > 0 {
+				hopNames = append(hopNames, fmt.Sprintf("%s:%d", r.TargetHost, r.TargetPort))
+			}
 		}
 
 		if len(hopNames) >= 2 {
@@ -699,6 +741,8 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 	var targetForwardID *int
 	targetHost := strings.TrimSpace(in.TargetHost)
 	targetPort := in.TargetPort
+	targetHostCustom := false
+	externalLink := strings.TrimSpace(in.ExternalLink)
 
 	hasTargetInbound := in.TargetInboundID != nil && *in.TargetInboundID > 0
 	hasTargetForward := in.TargetForwardID != nil && *in.TargetForwardID > 0
@@ -707,6 +751,7 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 	}
 
 	if hasTargetInbound {
+		externalLink = ""
 		ibID := *in.TargetInboundID
 		targetInboundID = &ibID
 		var ib model.Inbound
@@ -725,22 +770,33 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 			}
 		}
 		autoHost, autoPort, epErr := resolveInboundTargetEndpoint(&ib, landingNode, in.RelayNodeID)
-		if targetHost == "" {
+		if in.TargetHostCustom != nil && !*in.TargetHostCustom {
 			if epErr != nil {
 				return nil, epErr
 			}
 			targetHost = autoHost
+			targetHostCustom = false
+		} else if targetHost == "" {
+			if epErr != nil {
+				return nil, epErr
+			}
+			targetHost = autoHost
+			targetHostCustom = false
 		} else {
 			normHost, hErr := normalizeForwardTargetHost(targetHost)
 			if hErr != nil {
 				return nil, hErr
 			}
 			targetHost = normHost
+			if epErr != nil || !strings.EqualFold(targetHost, autoHost) || (in.TargetHostCustom != nil && *in.TargetHostCustom) {
+				targetHostCustom = true
+			}
 		}
 		if targetPort <= 0 {
 			targetPort = autoPort
 		}
 	} else if hasTargetForward {
+		externalLink = ""
 		tfID := *in.TargetForwardID
 		targetForwardID = &tfID
 		var tf model.Forward
@@ -755,7 +811,23 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 			}
 		}
 		autoHost, autoPort, epErr := resolveForwardTargetEndpoint(&tf, tfRelayNode)
-		if epErr != nil {
+		if in.TargetHostCustom != nil && !*in.TargetHostCustom {
+			if epErr != nil {
+				return nil, epErr
+			}
+			targetHost = autoHost
+			targetHostCustom = false
+		} else if targetHost != "" && (epErr != nil || (in.TargetHostCustom != nil && *in.TargetHostCustom) || (existing == nil && !strings.EqualFold(targetHost, autoHost)) || (existing != nil && (existing.TargetHostCustom || targetHost != existing.TargetHost) && !strings.EqualFold(targetHost, autoHost))) {
+			normHost, hErr := normalizeForwardTargetHost(targetHost)
+			if hErr != nil {
+				return nil, hErr
+			}
+			targetHost = normHost
+			targetHostCustom = true
+		} else if epErr == nil {
+			targetHost = autoHost
+			targetHostCustom = false
+		} else {
 			if targetHost == "" {
 				return nil, epErr
 			}
@@ -764,11 +836,24 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 				return nil, hErr
 			}
 			targetHost = normHost
-		} else {
-			targetHost = autoHost
+			targetHostCustom = true
 		}
-		targetPort = autoPort
+		if autoPort > 0 {
+			targetPort = autoPort
+		}
 	} else {
+		if externalLink != "" {
+			parsedExt, extErr := ParseExternalProxyURI(externalLink)
+			if extErr != nil {
+				return nil, extErr
+			}
+			if targetHost == "" && parsedExt.Host != "" {
+				targetHost = parsedExt.Host
+			}
+			if targetPort <= 0 && parsedExt.Port > 0 {
+				targetPort = parsedExt.Port
+			}
+		}
 		normHost, hErr := normalizeForwardTargetHost(targetHost)
 		if hErr != nil {
 			return nil, hErr
@@ -803,6 +888,9 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 
 	listenPort := in.ListenPort
 	if listenPort <= 0 {
+		if relayNode.IsExternal() {
+			return nil, common.NewError("自定义前置机必须填写已配置的转发监听端口（1–65535）")
+		}
 		allocated, allocErr := allocateForwardListenPort(in.RelayNodeID, network)
 		if allocErr != nil {
 			return nil, allocErr
@@ -848,31 +936,51 @@ func (s *ForwardService) prepareForwardFields(in ForwardFormInput, existing *mod
 	}
 	totalBytes := max(int64(0), in.TotalBytes)
 	expiryTime := max(int64(0), in.ExpiryTime)
+	if relayNode.IsExternal() {
+		totalBytes = 0
+		expiryTime = 0
+	}
+
+	subSortIndex := 1
+	if existing != nil && existing.SubSortIndex >= 1 {
+		subSortIndex = existing.SubSortIndex
+	}
+	if in.SubSortIndex != nil {
+		subSortIndex = max(1, *in.SubSortIndex)
+	}
+	subRemark := strings.TrimSpace(in.SubRemark)
 
 	var up, down int64
 	if existing != nil {
 		up = existing.Up
 		down = existing.Down
 	}
-	autoDisabled := shouldAutoDisableForward(totalBytes, up, down, expiryTime, time.Now().UnixMilli())
+	autoDisabled := false
+	if !relayNode.IsExternal() {
+		autoDisabled = shouldAutoDisableForward(totalBytes, up, down, expiryTime, time.Now().UnixMilli())
+	}
 
 	out := &model.Forward{
-		RelayNodeID:     in.RelayNodeID,
-		ListenPort:      listenPort,
-		Network:         network,
-		TargetInboundID: targetInboundID,
-		TargetForwardID: targetForwardID,
-		TargetHost:      targetHost,
-		TargetPort:      targetPort,
-		Remark:          strings.TrimSpace(in.Remark),
-		ClientID:        clientID,
-		TotalBytes:      totalBytes,
-		ExpiryTime:      expiryTime,
-		Up:              up,
-		Down:            down,
-		Enable:          enable,
-		ForceDirectSub:  forceDirectSub,
-		AutoDisabled:    autoDisabled,
+		RelayNodeID:      in.RelayNodeID,
+		ListenPort:       listenPort,
+		Network:          network,
+		TargetInboundID:  targetInboundID,
+		TargetForwardID:  targetForwardID,
+		TargetHost:       targetHost,
+		TargetPort:       targetPort,
+		TargetHostCustom: targetHostCustom,
+		ExternalLink:     externalLink,
+		SubRemark:        subRemark,
+		SubSortIndex:     subSortIndex,
+		Remark:           strings.TrimSpace(in.Remark),
+		ClientID:         clientID,
+		TotalBytes:       totalBytes,
+		ExpiryTime:       expiryTime,
+		Up:               up,
+		Down:             down,
+		Enable:           enable,
+		ForceDirectSub:   forceDirectSub,
+		AutoDisabled:     autoDisabled,
 	}
 	if existing != nil {
 		out.Id = existing.Id
@@ -933,21 +1041,25 @@ func (s *ForwardService) Update(ctx context.Context, id int, in ForwardFormInput
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		updates := map[string]any{
-			"relay_node_id":     prepared.RelayNodeID,
-			"listen_port":       prepared.ListenPort,
-			"network":           prepared.Network,
-			"target_inbound_id": prepared.TargetInboundID,
-			"target_forward_id": prepared.TargetForwardID,
-			"target_host":       prepared.TargetHost,
-			"target_port":       prepared.TargetPort,
-			"remark":            prepared.Remark,
-			"client_id":         prepared.ClientID,
-			"total_bytes":       prepared.TotalBytes,
-			"expiry_time":       prepared.ExpiryTime,
-			"enable":            prepared.Enable,
-			"force_direct_sub":  prepared.ForceDirectSub,
-			"auto_disabled":     prepared.AutoDisabled,
-			"updated_at":        time.Now().UnixMilli(),
+			"relay_node_id":      prepared.RelayNodeID,
+			"listen_port":        prepared.ListenPort,
+			"network":            prepared.Network,
+			"target_inbound_id":  prepared.TargetInboundID,
+			"target_forward_id":  prepared.TargetForwardID,
+			"target_host":        prepared.TargetHost,
+			"target_port":        prepared.TargetPort,
+			"target_host_custom": prepared.TargetHostCustom,
+			"external_link":      prepared.ExternalLink,
+			"sub_remark":         prepared.SubRemark,
+			"sub_sort_index":     prepared.SubSortIndex,
+			"remark":             prepared.Remark,
+			"client_id":          prepared.ClientID,
+			"total_bytes":        prepared.TotalBytes,
+			"expiry_time":        prepared.ExpiryTime,
+			"enable":             prepared.Enable,
+			"force_direct_sub":   prepared.ForceDirectSub,
+			"auto_disabled":      prepared.AutoDisabled,
+			"updated_at":         time.Now().UnixMilli(),
 		}
 		if uErr := tx.Model(&model.Forward{}).Where("id = ?", id).Updates(updates).Error; uErr != nil {
 			return uErr
@@ -1161,6 +1273,11 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 				res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: err.Error()})
 				continue
 			}
+			var relayNode model.Node
+			if err := db.Select("id", "mode").Where("id = ?", f.RelayNodeID).First(&relayNode).Error; err == nil && relayNode.IsExternal() {
+				res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: "自定义前置机不支持流量额度与到期时间"})
+				continue
+			}
 			nextTotal := f.TotalBytes
 			if in.AddBytes > 0 {
 				if nextTotal > 0 {
@@ -1176,20 +1293,26 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 			}
 			en := f.Enable
 			forceSub := f.ForceDirectSub
+			hostCustom := f.TargetHostCustom
+			sortIdx := f.SubSortIndex
 			if _, err := s.Update(ctx, id, ForwardFormInput{
-				RelayNodeID:     f.RelayNodeID,
-				ListenPort:      f.ListenPort,
-				Network:         f.Network,
-				TargetInboundID: f.TargetInboundID,
-				TargetForwardID: f.TargetForwardID,
-				TargetHost:      f.TargetHost,
-				TargetPort:      f.TargetPort,
-				Remark:          f.Remark,
-				ClientID:        f.ClientID,
-				TotalBytes:      nextTotal,
-				ExpiryTime:      nextExpiry,
-				Enable:          &en,
-				ForceDirectSub:  &forceSub,
+				RelayNodeID:      f.RelayNodeID,
+				ListenPort:       f.ListenPort,
+				Network:          f.Network,
+				TargetInboundID:  f.TargetInboundID,
+				TargetForwardID:  f.TargetForwardID,
+				TargetHost:       f.TargetHost,
+				TargetPort:       f.TargetPort,
+				TargetHostCustom: &hostCustom,
+				ExternalLink:     f.ExternalLink,
+				SubRemark:        f.SubRemark,
+				SubSortIndex:     &sortIdx,
+				Remark:           f.Remark,
+				ClientID:         f.ClientID,
+				TotalBytes:       nextTotal,
+				ExpiryTime:       nextExpiry,
+				Enable:           &en,
+				ForceDirectSub:   &forceSub,
 			}); err != nil {
 				res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: err.Error()})
 				continue
@@ -1226,24 +1349,39 @@ func (s *ForwardService) Bulk(ctx context.Context, in ForwardBulkInput) (*Forwar
 					res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: conflict.String()})
 					continue
 				}
-				nextPort = 0
+				if targetNode.IsExternal() {
+					allocated, allocErr := allocateForwardListenPort(in.TargetRelayNodeID, f.Network)
+					if allocErr != nil {
+						res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: allocErr.Error()})
+						continue
+					}
+					nextPort = allocated
+				} else {
+					nextPort = 0
+				}
 			}
 			en := f.Enable
 			forceSub := f.ForceDirectSub
+			hostCustom := f.TargetHostCustom
+			sortIdx := f.SubSortIndex
 			if _, err := s.Update(ctx, id, ForwardFormInput{
-				RelayNodeID:     in.TargetRelayNodeID,
-				ListenPort:      nextPort,
-				Network:         f.Network,
-				TargetInboundID: f.TargetInboundID,
-				TargetForwardID: f.TargetForwardID,
-				TargetHost:      f.TargetHost,
-				TargetPort:      f.TargetPort,
-				Remark:          f.Remark,
-				ClientID:        f.ClientID,
-				TotalBytes:      f.TotalBytes,
-				ExpiryTime:      f.ExpiryTime,
-				Enable:          &en,
-				ForceDirectSub:  &forceSub,
+				RelayNodeID:      in.TargetRelayNodeID,
+				ListenPort:       nextPort,
+				Network:          f.Network,
+				TargetInboundID:  f.TargetInboundID,
+				TargetForwardID:  f.TargetForwardID,
+				TargetHost:       f.TargetHost,
+				TargetPort:       f.TargetPort,
+				TargetHostCustom: &hostCustom,
+				ExternalLink:     f.ExternalLink,
+				SubRemark:        f.SubRemark,
+				SubSortIndex:     &sortIdx,
+				Remark:           f.Remark,
+				ClientID:         f.ClientID,
+				TotalBytes:       f.TotalBytes,
+				ExpiryTime:       f.ExpiryTime,
+				Enable:           &en,
+				ForceDirectSub:   &forceSub,
 			}); err != nil {
 				res.Skipped = append(res.Skipped, ForwardBulkSkip{Id: id, Reason: err.Error()})
 				continue
@@ -1352,6 +1490,7 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 	hops := []model.Forward{fwd}
 	visited := map[int]bool{fwd.Id: true}
 	var terminalInboundID int
+	var terminalExternalFwd *model.Forward
 	var scopedClientID *int
 	if fwd.ClientID != nil && *fwd.ClientID > 0 {
 		cid := *fwd.ClientID
@@ -1385,17 +1524,17 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 			curr = nextFwd
 			continue
 		}
+		if strings.TrimSpace(curr.ExternalLink) != "" {
+			termCopy := curr
+			terminalExternalFwd = &termCopy
+		}
 		break
 	}
 
-	if terminalInboundID <= 0 {
+	if terminalInboundID <= 0 && terminalExternalFwd == nil {
 		return []ForwardShareLink{}, nil
 	}
 
-	var ib model.Inbound
-	if err := db.Where("id = ?", terminalInboundID).First(&ib).Error; err != nil {
-		return []ForwardShareLink{}, nil
-	}
 	var relayNode model.Node
 	if err := db.Where("id = ?", fwd.RelayNodeID).First(&relayNode).Error; err != nil {
 		return nil, err
@@ -1406,6 +1545,77 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 		if h.RelayNodeID > 0 {
 			hopNodeIDs = append(hopNodeIDs, h.RelayNodeID)
 		}
+	}
+
+	webDomain, _ := (&SettingService{}).GetWebDomain()
+	fallbackHost := preferPublicSubHost(extractBareSubHost(reqHost), webDomain)
+	relayHost := relayNode.EffectivePublicHost()
+	if relayHost == "" {
+		relayHost = fallbackHost
+	}
+	if relayHost == "" {
+		return []ForwardShareLink{}, nil
+	}
+
+	if terminalExternalFwd != nil {
+		nodesByID := make(map[int]*model.Node, len(hopNodeIDs))
+		if len(hopNodeIDs) > 0 {
+			var nodes []model.Node
+			if db.Where("id IN ?", hopNodeIDs).Find(&nodes).Error == nil {
+				for i := range nodes {
+					nodesByID[nodes[i].Id] = &nodes[i]
+				}
+			}
+		}
+		parsedExt, pErr := ParseExternalProxyURI(terminalExternalFwd.ExternalLink)
+		if pErr != nil {
+			return []ForwardShareLink{}, nil
+		}
+		hopNames := make([]string, 0, len(hops))
+		for _, h := range hops {
+			if n := nodesByID[h.RelayNodeID]; n != nil && strings.TrimSpace(n.Name) != "" {
+				hopNames = append(hopNames, strings.TrimSpace(n.Name))
+			} else {
+				hopNames = append(hopNames, fmt.Sprintf("#%d", h.RelayNodeID))
+			}
+		}
+		remark := strings.TrimSpace(fwd.SubRemark)
+		if remark == "" {
+			termLabel := strings.TrimSpace(terminalExternalFwd.Remark)
+			if termLabel == "" {
+				termLabel = parsedExt.Remark
+			}
+			if termLabel == "" {
+				termLabel = terminalExternalFwd.TargetHost
+			}
+			remark = composeExternalChainSubRemark(hopNames, termLabel)
+		}
+		uri, rErr := RewriteExternalProxyURI(terminalExternalFwd.ExternalLink, relayHost, fwd.ListenPort, remark)
+		if rErr != nil || strings.TrimSpace(uri) == "" {
+			return []ForwardShareLink{}, nil
+		}
+		ownerID := 0
+		ownerLabel := "全部订阅用户（保持外部原凭据）"
+		if scopedClientID != nil && *scopedClientID > 0 {
+			ownerID = *scopedClientID
+			var rec model.ClientRecord
+			if db.Select("id", "email").Where("id = ?", ownerID).First(&rec).Error == nil && rec.Email != "" {
+				ownerLabel = rec.Email
+			}
+		}
+		return []ForwardShareLink{
+			{
+				ClientID:    ownerID,
+				ClientEmail: ownerLabel,
+				Remark:      remark,
+				Link:        uri,
+			},
+		}, nil
+	}
+
+	var ib model.Inbound
+	if err := db.Where("id = ?", terminalInboundID).First(&ib).Error; err != nil {
+		return []ForwardShareLink{}, nil
 	}
 	landingID := database.LocalNodeID()
 	if ib.NodeID != nil && *ib.NodeID > 0 {
@@ -1425,16 +1635,6 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 	}
 	landingNode := nodesByID[landingID]
 
-	webDomain, _ := (&SettingService{}).GetWebDomain()
-	fallbackHost := preferPublicSubHost(extractBareSubHost(reqHost), webDomain)
-	relayHost := relayNode.EffectivePublicHost()
-	if relayHost == "" {
-		relayHost = fallbackHost
-	}
-	if relayHost == "" {
-		return []ForwardShareLink{}, nil
-	}
-
 	hopNames := make([]string, 0, len(hops))
 	for _, h := range hops {
 		if n := nodesByID[h.RelayNodeID]; n != nil && strings.TrimSpace(n.Name) != "" {
@@ -1443,7 +1643,10 @@ func (s *ForwardService) GetShareLinks(id int, reqHost string) ([]ForwardShareLi
 			hopNames = append(hopNames, fmt.Sprintf("#%d", h.RelayNodeID))
 		}
 	}
-	remark := composeChainSubRemark(hopNames, landingNode, &ib)
+	remark := strings.TrimSpace(fwd.SubRemark)
+	if remark == "" {
+		remark = composeChainSubRemark(hopNames, landingNode, &ib)
+	}
 
 	var links []model.ClientInbound
 	q := db.Where("inbound_id = ?", ib.Id)
@@ -1539,7 +1742,7 @@ func (s *ForwardService) BroadcastForwardsIfConnected() {
 
 func (s *ForwardService) applyRelayInboundUpsert(ctx context.Context, relayNodeID int, fwd *model.Forward) {
 	node, err := (&NodeService{}).GetById(relayNodeID)
-	if err != nil || node == nil || node.QuotaExceeded {
+	if err != nil || node == nil || node.QuotaExceeded || node.IsExternal() {
 		return
 	}
 	if node.IsLocal() {
@@ -1567,7 +1770,7 @@ func (s *ForwardService) applyRelayInboundUpsert(ctx context.Context, relayNodeI
 
 func (s *ForwardService) applyRelayInboundUpdate(ctx context.Context, relayNodeID int, oldTag string, fwd *model.Forward) {
 	node, err := (&NodeService{}).GetById(relayNodeID)
-	if err != nil || node == nil || node.QuotaExceeded {
+	if err != nil || node == nil || node.QuotaExceeded || node.IsExternal() {
 		return
 	}
 	if node.IsLocal() {
@@ -1597,7 +1800,7 @@ func (s *ForwardService) applyRelayInboundUpdate(ctx context.Context, relayNodeI
 
 func (s *ForwardService) applyRelayInboundDelete(ctx context.Context, relayNodeID int, tag string) {
 	node, err := (&NodeService{}).GetById(relayNodeID)
-	if err != nil || node == nil {
+	if err != nil || node == nil || node.IsExternal() {
 		return
 	}
 	if node.IsLocal() {
@@ -1625,7 +1828,7 @@ func (s *ForwardService) applyRelayInboundDelete(ctx context.Context, relayNodeI
 
 func (s *ForwardService) syncRelayProbesOnly(ctx context.Context, relayNodeID int) {
 	node, err := (&NodeService{}).GetById(relayNodeID)
-	if err != nil || node == nil || node.IsLocal() {
+	if err != nil || node == nil || node.IsLocal() || node.IsExternal() {
 		return
 	}
 	hub := agenthub.GetGlobal()
@@ -1739,7 +1942,7 @@ func SyncLandingNodeForwardsTargetHost(ctx context.Context, landingNodeID int, n
 	}
 
 	var forwards []model.Forward
-	fq := db.Where("target_host <> ?", normHost)
+	fq := db.Where("target_host <> ? AND COALESCE(target_host_custom, ?) = ?", normHost, false, false)
 	switch {
 	case len(inboundIDs) > 0 && len(relayFwdIDs) > 0:
 		fq = fq.Where("target_inbound_id IN ? OR target_forward_id IN ?", inboundIDs, relayFwdIDs)
@@ -1806,7 +2009,7 @@ func SyncDependentForwardsEndpoint(ctx context.Context, targetForwardID int, new
 	toUpdate := make([]model.Forward, 0, len(dependents))
 	for _, dep := range dependents {
 		nextHost := dep.TargetHost
-		if normHost != "" {
+		if !dep.TargetHostCustom && normHost != "" {
 			nextHost = normHost
 		}
 		if nextHost != dep.TargetHost || newListenPort != dep.TargetPort {

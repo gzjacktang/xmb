@@ -25,6 +25,7 @@ type NodeService struct{}
 
 type NodeFormInput struct {
 	Name          string `json:"name" form:"name"`
+	Mode          string `json:"mode,omitempty" form:"mode"`
 	Address       string `json:"address" form:"address"`
 	PublicHost    string `json:"publicHost" form:"publicHost"`
 	Role          string `json:"role" form:"role"`
@@ -131,6 +132,12 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 				n.XrayState = "stop"
 				n.XrayError = xraySvc.GetXrayResult()
 			}
+		} else if n.IsExternal() {
+			n.Status = "manual"
+			n.XrayVersion = ""
+			n.XrayState = ""
+			n.XrayError = ""
+			n.ConfigDirty = false
 		}
 	}
 
@@ -454,6 +461,27 @@ func (s *NodeService) normalize(n *model.Node) error {
 		n.InboundTags = nil
 		return nil
 	}
+	if n.IsExternal() {
+		if n.PublicHost == "" && strings.TrimSpace(n.Address) != "" {
+			ph, err := netsafe.NormalizeHost(n.Address)
+			if err != nil {
+				return common.NewError(err.Error())
+			}
+			n.PublicHost = ph
+		}
+		if n.PublicHost == "" {
+			return common.NewError("自定义前置机必须填写对外连接地址（IP 或域名）")
+		}
+		n.Address = n.PublicHost
+		n.QuotaBytes = 0
+		n.QuotaExceeded = false
+		n.Port = 443
+		n.Scheme = "https"
+		n.BasePath = "/"
+		n.InboundSyncMode = "all"
+		n.InboundTags = nil
+		return nil
+	}
 	if strings.TrimSpace(n.Address) == "" && n.PublicHost != "" {
 		n.Address = n.PublicHost
 	}
@@ -658,11 +686,13 @@ func (s *NodeService) SetEnable(id int, enable bool) error {
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)
 	}
-	if hub := agenthub.GetGlobal(); hub != nil {
-		if !enable {
-			hub.Disconnect(id, "node disabled")
-		} else {
-			hub.TriggerSync(id)
+	if !existing.IsExternal() {
+		if hub := agenthub.GetGlobal(); hub != nil {
+			if !enable {
+				hub.Disconnect(id, "node disabled")
+			} else {
+				hub.TriggerSync(id)
+			}
 		}
 	}
 	s.BroadcastNodesIfConnected()
@@ -704,7 +734,7 @@ func (s *NodeService) MarkNodeDirtyTx(tx *gorm.DB, id int) error {
 		return errors.New("nil db transaction")
 	}
 	return tx.Model(model.Node{}).
-		Where("id = ?", id).
+		Where("id = ? AND COALESCE(mode, '') <> ?", id, "external").
 		Updates(map[string]any{
 			"config_dirty":    true,
 			"config_dirty_at": time.Now().UnixMilli(),
@@ -744,6 +774,9 @@ func (s *NodeService) NodeSyncState(id int) (enabled bool, status string, dirty 
 	}
 	if row.Mode == "local" {
 		return true, "online", false, 0, nil
+	}
+	if row.Mode == "external" {
+		return row.Enable, "manual", false, 0, nil
 	}
 	return row.Enable, row.Status, row.ConfigDirty, row.ConfigDirtyAt, nil
 }

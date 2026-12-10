@@ -56,6 +56,9 @@ func (a *InboundController) validateInboundNodeAssignment(inbound *model.Inbound
 	if err != nil || node == nil {
 		return common.NewError("selected node does not exist")
 	}
+	if node.IsExternal() {
+		return common.NewError("自定义前置机不支持创建入站")
+	}
 	if !node.IsLocal() && !isNodeEligibleInboundProtocol(inbound.Protocol) {
 		return common.NewError("protocol is not supported on remote nodes")
 	}
@@ -427,7 +430,7 @@ func (a *InboundController) importInbound(c *gin.Context) {
 	inbound.UserId = user.Id
 	if inbound.NodeID != nil {
 		node, nErr := a.nodeService.GetById(*inbound.NodeID)
-		if nErr != nil || node == nil || (!node.IsLocal() && !isNodeEligibleInboundProtocol(inbound.Protocol)) {
+		if nErr != nil || node == nil || node.IsExternal() || (!node.IsLocal() && !isNodeEligibleInboundProtocol(inbound.Protocol)) {
 			inbound.NodeID = nil
 		}
 	}

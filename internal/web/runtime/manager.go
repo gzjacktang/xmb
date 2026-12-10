@@ -82,6 +82,9 @@ func (m *Manager) RuntimeFor(nodeID *int) (Runtime, error) {
 	if n.Mode == "local" {
 		return m.localRuntime(), nil
 	}
+	if n.IsExternal() {
+		return nil, errors.New("external front node " + n.Name + " has no managed runtime")
+	}
 	if !n.Enable {
 		return nil, errors.New("node " + n.Name + " is disabled")
 	}

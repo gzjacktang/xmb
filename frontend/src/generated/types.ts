@@ -117,6 +117,16 @@ export interface Client {
   updated_at?: number;
 }
 
+export interface ClientExternalLink {
+  clientId: number;
+  createdAt: number;
+  id: number;
+  kind: string;
+  remark: string;
+  sortIndex: number;
+  value: string;
+}
+
 export interface ClientInbound {
   clientId: number;
   createdAt: number;
@@ -147,6 +157,7 @@ export interface ClientRecord {
   secret: string;
   security: string;
   subId: string;
+  subItemOrder?: string;
   tgId: number;
   totalGB: number;
   updatedAt: number;
@@ -205,8 +216,12 @@ export interface Forward {
   consecutiveFails: number;
   createdAt: number;
   down: number;
+  downstreamDown?: number;
+  downstreamSource?: string;
+  downstreamUp?: number;
   enable: boolean;
   expiryTime: number;
+  externalLink?: string;
   forceDirectSub: boolean;
   id: number;
   landingCountryCode?: string;
@@ -221,18 +236,23 @@ export interface Forward {
   probeSamples: ForwardProbeSample[];
   relayCountryCode?: string;
   relayNodeId: number;
+  relayNodeMode?: string;
   relayNodeName?: string;
   relayPublicHost?: string;
   remark: string;
+  subRemark?: string;
+  subSortIndex: number;
   tag: string;
   targetForwardId?: number | null;
   targetForwardListenPort?: number;
   targetForwardRemark?: string;
   targetHost: string;
+  targetHostCustom: boolean;
   targetInboundId?: number | null;
   targetInboundProtocol?: string;
   targetInboundRemark?: string;
   targetPort: number;
+  terminalExternalProtocol?: string;
   terminalInboundId?: number;
   terminalNodeId?: number;
   terminalNodeName?: string;
@@ -265,13 +285,17 @@ export interface ForwardFormInput {
   clientId?: number | null;
   enable?: boolean | null;
   expiryTime: number;
+  externalLink?: string;
   forceDirectSub?: boolean | null;
   listenPort: number;
   network: string;
   relayNodeId: number;
   remark: string;
+  subRemark?: string;
+  subSortIndex?: number | null;
   targetForwardId?: number | null;
   targetHost: string;
+  targetHostCustom?: boolean | null;
   targetInboundId?: number | null;
   targetPort: number;
   totalBytes: number;
@@ -485,6 +509,7 @@ export interface NodeFormInput {
   address: string;
   countryCode: string;
   enable?: boolean | null;
+  mode?: string;
   name: string;
   provider: string;
   publicHost: string;
@@ -594,6 +619,22 @@ export interface Setting {
   id: number;
   key: string;
   value: string;
+}
+
+export interface SubOrderSaveInput {
+  applyGlobal?: boolean;
+  keys: string[];
+}
+
+export interface SubPreviewItem {
+  address: string;
+  key: string;
+  kind: string;
+  link: string;
+  links: string[];
+  port: number;
+  protocol: string;
+  remark: string;
 }
 
 export interface UFWParsedRule {

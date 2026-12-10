@@ -156,7 +156,7 @@ func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientT
 	if !hasOnline && hub != nil {
 		var ids []int
 		if err := database.GetDB().Model(model.Node{}).
-			Where("enable = ? AND (mode = ? OR agent_token_hash <> '')", true, "agent").
+			Where("enable = ? AND COALESCE(mode, '') <> ? AND (mode = ? OR agent_token_hash <> '')", true, "external", "agent").
 			Pluck("id", &ids).Error; err == nil {
 			for _, id := range ids {
 				if hub.IsOnline(id) {
@@ -204,10 +204,6 @@ type AgentNodeProvisionResult struct {
 }
 
 func (s *NodeService) CreateAgentNode(in NodeFormInput, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
-	plain, prefix, hash, err := agentproto.GenerateToken()
-	if err != nil {
-		return nil, err
-	}
 	enable := true
 	if in.Enable != nil {
 		enable = *in.Enable
@@ -219,6 +215,42 @@ func (s *NodeService) CreateAgentNode(in NodeFormInput, reqHost string, reqTLS b
 	}
 	if pubHost == "" && addr != "" {
 		pubHost = addr
+	}
+	if strings.EqualFold(strings.TrimSpace(in.Mode), "external") {
+		n := &model.Node{
+			Name:            strings.TrimSpace(in.Name),
+			Address:         addr,
+			PublicHost:      pubHost,
+			Role:            in.Role,
+			CountryCode:     in.CountryCode,
+			Provider:        in.Provider,
+			Remark:          strings.TrimSpace(in.Remark),
+			SortOrder:       in.SortOrder,
+			Enable:          enable,
+			Mode:            "external",
+			Scheme:          "https",
+			Port:            443,
+			BasePath:        "/",
+			TlsVerifyMode:   "verify",
+			InboundSyncMode: "all",
+			InboundTags:     []string{},
+			Status:          "manual",
+		}
+		if err := s.normalize(n); err != nil {
+			return nil, err
+		}
+		if n.InboundTags == nil {
+			n.InboundTags = []string{}
+		}
+		if err := database.GetDB().Create(n).Error; err != nil {
+			return nil, err
+		}
+		s.BroadcastNodesIfConnected()
+		return &AgentNodeProvisionResult{Node: n}, nil
+	}
+	plain, prefix, hash, err := agentproto.GenerateToken()
+	if err != nil {
+		return nil, err
 	}
 	n := &model.Node{
 		Name:             strings.TrimSpace(in.Name),
@@ -294,6 +326,16 @@ func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, er
 		if strings.TrimSpace(in.Address) != "" {
 			existing.Address = strings.TrimSpace(in.Address)
 		}
+	} else if existing.IsExternal() {
+		existing.Enable = enable
+		addr := strings.TrimSpace(in.Address)
+		if addr == "" && existing.PublicHost != "" {
+			addr = existing.PublicHost
+		}
+		existing.Address = addr
+		existing.QuotaBytes = 0
+		existing.QuotaExceeded = false
+		existing.Status = "manual"
 	} else {
 		existing.Enable = enable
 		addr := strings.TrimSpace(in.Address)
@@ -331,7 +373,7 @@ func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, er
 		if err := tx.Model(model.Node{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return err
 		}
-		if existing.IsLocal() {
+		if existing.IsLocal() || existing.IsExternal() {
 			return nil
 		}
 		return s.MarkNodeDirtyTx(tx, id)
@@ -341,7 +383,7 @@ func (s *NodeService) UpdateAgentNode(id int, in NodeFormInput) (*model.Node, er
 	if mgr := runtime.GetManager(); mgr != nil {
 		mgr.InvalidateNode(id)
 	}
-	if !existing.IsLocal() {
+	if !existing.IsLocal() && !existing.IsExternal() {
 		if hub := agenthub.GetGlobal(); hub != nil {
 			if !existing.Enable {
 				hub.Disconnect(id, "node disabled")
@@ -379,6 +421,9 @@ func (s *NodeService) RotateAgentToken(id int, reqHost string, reqTLS bool) (*Ag
 	if err := db.Where("id = ?", id).First(n).Error; err != nil {
 		return nil, err
 	}
+	if n.IsLocal() || n.IsExternal() {
+		return nil, common.NewError("该节点类型不支持轮换 Agent 令牌")
+	}
 	plain, prefix, hash, err := agentproto.GenerateToken()
 	if err != nil {
 		return nil, err
@@ -411,6 +456,9 @@ func (s *NodeService) GetAgentInstallInfo(id int, reqHost string, reqTLS bool) (
 	n, err := s.GetById(id)
 	if err != nil {
 		return nil, err
+	}
+	if n.IsExternal() {
+		return nil, common.NewError("自定义前置机不安装受控端")
 	}
 	if n.InboundTags == nil {
 		n.InboundTags = []string{}
@@ -719,19 +767,24 @@ func (s *NodeService) UpgradeAgentXray(ctx context.Context, nodeID int, version 
 	if !nodeXrayVersionRegex.MatchString(ver) {
 		return nil, common.NewError("invalid xray version:", version)
 	}
-	if targetNode, nErr := s.GetById(nodeID); nErr == nil && targetNode != nil && targetNode.IsLocal() {
-		if upErr := (&ServerService{}).UpdateXray(ver); upErr != nil {
-			return nil, upErr
+	if targetNode, nErr := s.GetById(nodeID); nErr == nil && targetNode != nil {
+		if targetNode.IsExternal() {
+			return nil, common.NewError("自定义前置机不运行 Xray")
 		}
-		updatedLocal, getErr := s.GetById(nodeID)
-		if getErr != nil {
-			return nil, getErr
+		if targetNode.IsLocal() {
+			if upErr := (&ServerService{}).UpdateXray(ver); upErr != nil {
+				return nil, upErr
+			}
+			updatedLocal, getErr := s.GetById(nodeID)
+			if getErr != nil {
+				return nil, getErr
+			}
+			if updatedLocal.InboundTags == nil {
+				updatedLocal.InboundTags = []string{}
+			}
+			s.BroadcastNodesIfConnected()
+			return updatedLocal, nil
 		}
-		if updatedLocal.InboundTags == nil {
-			updatedLocal.InboundTags = []string{}
-		}
-		s.BroadcastNodesIfConnected()
-		return updatedLocal, nil
 	}
 	hub := agenthub.GetGlobal()
 	if hub == nil || !hub.IsOnline(nodeID) {
@@ -775,10 +828,10 @@ func (s *NodeService) UpgradeAgentXray(ctx context.Context, nodeID int, version 
 func (s *NodeService) checkAndTriggerAgentConvergence(nodeID int, agentAppliedRev int64) {
 	var row model.Node
 	err := database.GetDB().Model(model.Node{}).
-		Select("id", "enable", "config_rev", "config_dirty").
+		Select("id", "enable", "mode", "config_rev", "config_dirty").
 		Where("id = ?", nodeID).
 		First(&row).Error
-	if err != nil || !row.Enable {
+	if err != nil || !row.Enable || row.IsExternal() {
 		return
 	}
 	if row.ConfigDirty || row.ConfigRev == 0 || agentAppliedRev != row.ConfigRev {
@@ -807,7 +860,7 @@ func (s *NodeService) TriggerDirtyAgentSyncs() {
 	}
 	var ids []int
 	err := database.GetDB().Model(model.Node{}).
-		Where("enable = ? AND (mode = ? OR agent_token_hash <> '') AND config_dirty = ?", true, "agent", true).
+		Where("enable = ? AND COALESCE(mode, '') <> ? AND (mode = ? OR agent_token_hash <> '') AND config_dirty = ?", true, "external", "agent", true).
 		Pluck("id", &ids).Error
 	if err != nil {
 		return
@@ -829,7 +882,7 @@ func (s *NodeService) SyncAgentNode(ctx context.Context, nodeID int) error {
 	if err := db.Where("id = ?", nodeID).First(&n).Error; err != nil {
 		return err
 	}
-	if !n.Enable {
+	if !n.Enable || n.IsExternal() {
 		return nil
 	}
 	rev := n.ConfigRev

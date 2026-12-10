@@ -118,6 +118,9 @@ func (s *NodeService) UpgradeAgent(ctx context.Context, nodeID int) (*model.Node
 	if node.IsLocal() {
 		return nil, common.NewError("主控本机节点随面板一起升级，请使用面板升级入口")
 	}
+	if node.IsExternal() {
+		return nil, common.NewError("自定义前置机不安装 Agent，不支持远程升级")
+	}
 	tag, ok := MasterAgentReleaseTag()
 	if !ok {
 		return nil, common.NewError("主控为开发版构建，无法确定被控端目标版本，请在被控 VPS 上使用安装命令加 --dev 手动更新")
