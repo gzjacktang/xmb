@@ -13,6 +13,7 @@ import (
 
 func setupSettingTestDB(t *testing.T) {
 	t.Helper()
+	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
 		t.Fatal(err)
 	}
