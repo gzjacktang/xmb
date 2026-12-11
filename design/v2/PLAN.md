@@ -198,5 +198,31 @@ flowchart LR
 - ✅ **订阅对外访问支持省略端口与自定义订阅基址（适配 CF 小黄云 + Origin Rules / 反代）**：
   - 系统设置暴露 `subPath`（订阅路径前缀，默认 `s`），并新增 `subNoPort`（订阅地址省略端口开关，默认 `false`）与 `subURI`（自定义对外订阅基址，可选）；`/panel/api/setting/defaultSettings` 同步下发，前端复制订阅地址与订阅预览二维码统一按此配置生成。
 
+### 已确认（2026-12-11 v2.0.7 测试补充：面板在 CDN / 反代后时的 Agent 接入）
+背景：面板套 CF 小黄云 + Origin Rules 后，安装命令里的 Agent WSS 地址强制带面板监听端口，且 `--pin` 是源站证书指纹，与 CF 边缘证书不符，节点无法连接主控（测试记录 2.0.7-1）。
+
+- ✅ **统一「面板对外地址」**：
+  - 系统设置新增 `publicBaseURL`（面板对外地址，形如 `https://xmb.example.com`，只含协议、主机和可选端口，可不带端口；默认空）。
+  - 订阅地址优先级：`subURI` > `publicBaseURL` + `subPath` > 现有「域名 + 端口 / `subNoPort`」逻辑；已填 `subURI` 的用户行为不变。
+  - Agent 接入地址在「经 CDN / 反代」模式下使用 `publicBaseURL` + 面板 `basePath` + Agent 路径 + `/ws`（`https` 自动转 `wss`，`http` 转 `ws`）。
+- ✅ **Agent 接入模式二选一**：设置新增 `agentConnectMode`（默认 `direct`，保持现状兼容）：
+  - `direct`（直连源站）：地址为「主机 + 面板监听端口」，安装命令带 `--pin`（源站证书指纹）。新增可选 `agentDirectHost`（灰云域名或主控 IP），填了就用它替代面板域名生成直连地址，方便面板走 CDN、Agent 绕过 CDN。
+  - `cdn`（经 CDN / 反代）：使用 `publicBaseURL` 生成地址（不带面板端口），安装命令**不生成 `--pin`**，Agent 走系统 CA 校验边缘证书；`publicBaseURL` 为空时禁止保存该模式并提示先填写。
+  - **Cloudflare 检测提示**：访问面板的请求带 `CF-Ray` 或 `CF-Connecting-IP` 时，「新增被控节点 / 查看重装命令」弹窗显示「检测到面板在 Cloudflare 后面」，说明两种模式的取舍（直连保留指纹防护、CDN 隐藏主控 IP），并可一键跳到设置。
+  - 安装命令弹窗同时展示当前生成的 WSS 地址与是否带 pin，便于核对。
+- ✅ **`install-agent.sh` 支持显式清除指纹**：
+  - 新增 `--no-pin`（等价 `--pin none`），写入 `certSha256: ""`，重装时不再沿用旧 `agent.json` 里的 pin；`--master` 有传入时一律以新值为准。
+  - `cdn` 模式生成的安装命令自动带 `--no-pin`，保证已装过的节点重装后能切到系统 CA 校验。
+- ✅ **CDN 后的真实来源 IP**：
+  - 设置新增 `trustCloudflare`（默认 `false`）。开启后，仅当 TCP 来源地址落在内置的 Cloudflare 官方 IPv4 / IPv6 网段内时，才从 `CF-Connecting-IP` 读取真实 IP；来源不是 CF 时忽略该请求头，防止伪造。
+  - 统一作用于 `getRemoteIp`：Agent 会话来源 IP（节点 `remote_ip` 与「对外连接地址留空自动回填」）、登录限流与审计等。
+  - CF 网段列表随版本内置，不在运行时联网拉取。
+- ✅ **Agent 多地址备用与在线切换**：
+  - `agent.json` 新增 `fallbacks: [{ "masterUrl": "...", "certSha256": "..." }]`，每个地址各自决定是否启用 pin；`install-agent.sh` 新增可重复的 `--fallback-master <url>` 与配套 `--fallback-pin <pin>` / `--fallback-no-pin`。
+  - 连接策略：主地址连续失败 3 次后按顺序切到备用地址；连上备用地址后每 10 分钟尝试一次回切主地址。当前使用的地址随握手上报，节点详情显示。
+  - 主控在「直连 + CDN」都配置时，安装命令默认主地址用 `agentConnectMode` 选定的方式，另一种作为备用一并生成。
+  - 新增 RPC `update_master_endpoints`：已在线的 Agent 可由主控下发新的主 / 备地址与 pin，Agent 先用新配置试连成功后再写回 `agent.json`，失败则保留旧配置，便于不重装就从直连迁移到 CDN（或反过来）。旧版 Agent 返回 `unsupported method` 时标记为「需重装」。
+- ✅ **兼容与默认值**：以上设置项都是新增键值，默认值保持 v2.0.7 现有行为；已安装节点不受影响，只有切换模式时才需要重装或经 `update_master_endpoints` 下发。新增设置与安装信息结构体按规则加入 `tools/openapigen` 的 `StructAllow` 并重新生成前端类型。
+
 ### 待确认
 - 暂无，可以按 P0 第 8 节开工。
