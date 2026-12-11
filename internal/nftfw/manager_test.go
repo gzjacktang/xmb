@@ -71,6 +71,47 @@ func TestBuildRulesetAndValidation(t *testing.T) {
 			t.Fatalf("expected invalid CIDR to be rejected")
 		}
 	})
+
+	t.Run("udp_hop_emits_prerouting_redirect_chain", func(t *testing.T) {
+		rs, _, err := BuildRuleset(BuildOptions{
+			Enabled:     true,
+			IncludeSSH:  true,
+			SSHPort:     22282,
+			IncludeAuto: true,
+			AutoRules: []RuleEntry{
+				{Action: ActionAccept, Proto: ProtoUDP, PortFrom: 8443, PortTo: 8443},
+				{Action: ActionAccept, Proto: ProtoUDP, PortFrom: 20000, PortTo: 50000, RedirectToPort: 8443},
+			},
+		})
+		if err != nil {
+			t.Fatalf("BuildRuleset unexpected error: %v", err)
+		}
+		for _, expected := range []string{
+			"tcp dport 22282 accept",
+			"udp dport 8443 accept",
+			"udp dport 20000-50000 accept",
+			"chain prerouting {",
+			"type nat hook prerouting priority dstnat; policy accept;",
+			"udp dport 20000-50000 redirect to :8443",
+		} {
+			if !strings.Contains(rs, expected) {
+				t.Errorf("ruleset missing %q:\n%s", expected, rs)
+			}
+		}
+	})
+
+	t.Run("rejects_invalid_redirect_to_port", func(t *testing.T) {
+		_, _, err := BuildRuleset(BuildOptions{
+			Enabled:     true,
+			IncludeAuto: true,
+			AutoRules: []RuleEntry{
+				{Action: ActionAccept, Proto: ProtoTCP, PortFrom: 20000, PortTo: 30000, RedirectToPort: 8443},
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "redirectToPort") {
+			t.Fatalf("expected non-UDP redirectToPort to be rejected, got %v", err)
+		}
+	})
 }
 
 func TestParseUFWNumberedStatus(t *testing.T) {

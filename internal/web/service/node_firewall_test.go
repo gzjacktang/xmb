@@ -367,3 +367,86 @@ func TestFirewallThreeGroupPortMutualExclusionAndUFWFiltering(t *testing.T) {
 		t.Fatalf("expected port 20223 emitted once by safety group only:\n%s", view.DesiredRuleset)
 	}
 }
+
+func TestHysteriaUDPHopAutoFirewallAndProtocolAwareExclusion(t *testing.T) {
+	setupNodeFirewallTestDB(t)
+	db := database.GetDB()
+	nodeSvc := &NodeService{}
+
+	prov, err := nodeSvc.CreateAgentNode(NodeFormInput{
+		Name:    "hy2-node",
+		Address: "hy2.example.com",
+		Role:    "landing",
+	}, "panel.example.com:2053", true)
+	if err != nil {
+		t.Fatalf("CreateAgentNode: %v", err)
+	}
+	nodeID := prov.Node.Id
+
+	sshPort := 22282
+	en := true
+	if _, err := nodeSvc.UpdateNodeFirewallSettings(nodeID, NodeFirewallSettingsInput{
+		FwEnabled: &en,
+		FwSshPort: &sshPort,
+	}); err != nil {
+		t.Fatalf("UpdateNodeFirewallSettings: %v", err)
+	}
+
+	hyIb := model.Inbound{
+		NodeID:         &nodeID,
+		Tag:            "n-hy2-8443",
+		Remark:         "JP-Hy2",
+		Port:           8443,
+		Protocol:       model.Hysteria,
+		Enable:         true,
+		StreamSettings: `{"network":"hysteria","security":"tls","finalmask":{"quicParams":{"congestion":"bbr","bbrProfile":"standard","udpHop":{"ports":"20000-50000","interval":"5-10"}}}}`,
+	}
+	if err := db.Create(&hyIb).Error; err != nil {
+		t.Fatalf("create hysteria inbound: %v", err)
+	}
+
+	if _, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "accept",
+		Proto:    "tcp",
+		PortFrom: 25000,
+		PortTo:   25000,
+		Remark:   "TCP Web 服务不受 UDP Hop 冲突影响",
+	}); err != nil {
+		t.Fatalf("expected TCP custom rule on 25000 to coexist with UDP Hop 20000-50000, got: %v", err)
+	}
+
+	if _, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "accept",
+		Proto:    "udp",
+		PortFrom: 25000,
+		PortTo:   25000,
+	}); err == nil || !strings.Contains(err.Error(), "自动关联组") {
+		t.Fatalf("expected UDP custom rule overlapping UDP Hop 20000-50000 rejected, got: %v", err)
+	}
+
+	if _, err := nodeSvc.AddFirewallRule(nodeID, FirewallRuleInput{
+		Action:   "accept",
+		Proto:    "both",
+		PortFrom: 30000,
+		PortTo:   30000,
+	}); err == nil || !strings.Contains(err.Error(), "自动关联组") {
+		t.Fatalf("expected TCP+UDP custom rule overlapping UDP Hop 20000-50000 rejected, got: %v", err)
+	}
+
+	view, err := nodeSvc.GetNodeFirewallView(context.Background(), nodeID)
+	if err != nil {
+		t.Fatalf("GetNodeFirewallView: %v", err)
+	}
+	for _, want := range []string{
+		"tcp dport 22282 accept",
+		"udp dport 8443 accept",
+		"udp dport 20000-50000 accept",
+		"tcp dport 25000 accept",
+		"chain prerouting {",
+		"udp dport 20000-50000 redirect to :8443",
+	} {
+		if !strings.Contains(view.DesiredRuleset, want) {
+			t.Errorf("DesiredRuleset missing %q:\n%s", want, view.DesiredRuleset)
+		}
+	}
+}

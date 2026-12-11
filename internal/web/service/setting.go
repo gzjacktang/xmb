@@ -79,6 +79,8 @@ var defaultValueMap = map[string]string{
 	"agentAutoUpgrade":            "true",
 	"agentPath":                   "xmb-agent",
 	"subPath":                     "s",
+	"subNoPort":                   "false",
+	"subURI":                      "",
 }
 
 // SettingService provides business logic for application settings management.
@@ -757,6 +759,8 @@ func (s *SettingService) GetDefaultSettings(_ string) (any, error) {
 		"accessLogEnable":  func() (any, error) { return s.GetAccessLogEnable() },
 		"webDomain":        func() (any, error) { return s.GetWebDomain() },
 		"subPath":          func() (any, error) { return s.GetSubPath() },
+		"subNoPort":        func() (any, error) { return s.GetSubNoPort() },
+		"subURI":           func() (any, error) { return s.GetSubURI() },
 		"devChannelEnable": func() (any, error) { return s.GetDevChannelEnable() },
 		"isDevBuild":       func() (any, error) { return config.IsDevBuild(), nil },
 	}
@@ -796,4 +800,16 @@ func (s *SettingService) GetSubPath() (string, error) {
 		return "s", nil
 	}
 	return trimmed, nil
+}
+
+func (s *SettingService) GetSubNoPort() (bool, error) {
+	return s.getBool("subNoPort")
+}
+
+func (s *SettingService) GetSubURI() (string, error) {
+	raw, err := s.getString("subURI")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(strings.TrimSpace(raw), "/"), nil
 }

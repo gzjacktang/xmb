@@ -2,6 +2,7 @@ package service
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/xlzd/gotp"
@@ -135,4 +136,70 @@ func TestVerifyTwoFactorCode(t *testing.T) {
 	if err := s.VerifyTwoFactorCode("000000"); err == nil {
 		t.Fatal("invalid code accepted")
 	}
+}
+
+func TestSubscriptionPublicAccessSettings(t *testing.T) {
+	t.Run("persist_and_expose_sub_settings", func(t *testing.T) {
+		setupSettingTestDB(t)
+		s := &SettingService{}
+
+		all, err := s.GetAllSetting()
+		if err != nil {
+			t.Fatalf("GetAllSetting: %v", err)
+		}
+		all.SubPath = "/custom-sub/"
+		all.SubNoPort = true
+		all.SubURI = "https://sub.example.com/"
+		if err := s.UpdateAllSetting(all); err != nil {
+			t.Fatalf("UpdateAllSetting: %v", err)
+		}
+
+		gotPath, err := s.GetSubPath()
+		if err != nil || gotPath != "custom-sub" {
+			t.Fatalf("GetSubPath = %q, %v; want %q", gotPath, err, "custom-sub")
+		}
+		gotNoPort, err := s.GetSubNoPort()
+		if err != nil || !gotNoPort {
+			t.Fatalf("GetSubNoPort = %v, %v; want true", gotNoPort, err)
+		}
+		gotURI, err := s.GetSubURI()
+		if err != nil || gotURI != "https://sub.example.com" {
+			t.Fatalf("GetSubURI = %q, %v; want %q", gotURI, err, "https://sub.example.com")
+		}
+
+		rawDefaults, err := s.GetDefaultSettings("")
+		if err != nil {
+			t.Fatalf("GetDefaultSettings: %v", err)
+		}
+		defMap, ok := rawDefaults.(map[string]any)
+		if !ok {
+			t.Fatalf("unexpected GetDefaultSettings type: %T", rawDefaults)
+		}
+		if defMap["subPath"] != "custom-sub" || defMap["subNoPort"] != true || defMap["subURI"] != "https://sub.example.com" {
+			t.Fatalf("unexpected defaultSettings subscription fields: %#v", defMap)
+		}
+	})
+
+	t.Run("rejects_invalid_sub_uri", func(t *testing.T) {
+		for _, bad := range []string{
+			"sub.example.com",
+			"ftp://sub.example.com",
+			"https://user:pass@sub.example.com",
+			"https://sub.example.com?token=1",
+		} {
+			t.Run(bad, func(t *testing.T) {
+				setupSettingTestDB(t)
+				s := &SettingService{}
+				all, err := s.GetAllSetting()
+				if err != nil {
+					t.Fatalf("GetAllSetting: %v", err)
+				}
+				all.SubURI = bad
+				err = s.UpdateAllSetting(all)
+				if err == nil || !strings.Contains(err.Error(), "自定义订阅基址") {
+					t.Fatalf("expected invalid SubURI %q rejected, got %v", bad, err)
+				}
+			})
+		}
+	})
 }

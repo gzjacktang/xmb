@@ -20,12 +20,13 @@ const (
 )
 
 type RuleEntry struct {
-	Action   string `json:"action" example:"accept"`
-	Proto    string `json:"proto" example:"tcp"`
-	PortFrom int    `json:"portFrom" example:"443"`
-	PortTo   int    `json:"portTo" example:"443"`
-	Source   string `json:"source,omitempty" example:""`
-	Remark   string `json:"remark,omitempty" example:"VLESS-443"`
+	Action         string `json:"action" example:"accept"`
+	Proto          string `json:"proto" example:"tcp"`
+	PortFrom       int    `json:"portFrom" example:"443"`
+	PortTo         int    `json:"portTo" example:"443"`
+	RedirectToPort int    `json:"redirectToPort,omitempty" example:"0"`
+	Source         string `json:"source,omitempty" example:""`
+	Remark         string `json:"remark,omitempty" example:"VLESS-443"`
 }
 
 type BuildOptions struct {
@@ -79,13 +80,24 @@ func NormalizeRuleEntry(in RuleEntry) (RuleEntry, error) {
 		return RuleEntry{}, errors.New("accept rule must specify either port or source CIDR")
 	}
 
+	redirectTo := in.RedirectToPort
+	if redirectTo != 0 {
+		if redirectTo < 1 || redirectTo > 65535 {
+			return RuleEntry{}, errors.New("redirectToPort must be between 1 and 65535")
+		}
+		if action != ActionAccept || proto != ProtoUDP || from < 1 {
+			return RuleEntry{}, errors.New("redirectToPort is only supported on UDP accept port rules")
+		}
+	}
+
 	return RuleEntry{
-		Action:   action,
-		Proto:    proto,
-		PortFrom: from,
-		PortTo:   to,
-		Source:   src,
-		Remark:   strings.TrimSpace(in.Remark),
+		Action:         action,
+		Proto:          proto,
+		PortFrom:       from,
+		PortTo:         to,
+		RedirectToPort: redirectTo,
+		Source:         src,
+		Remark:         strings.TrimSpace(in.Remark),
 	}, nil
 }
 
@@ -150,6 +162,9 @@ func BuildRuleset(opts BuildOptions) (string, string, error) {
 		}
 	}
 
+	var preroutingStmts []string
+	seenPrerouting := make(map[string]struct{})
+
 	if opts.IncludeAuto {
 		for _, r := range opts.AutoRules {
 			stmts, err := renderRuleStatements(r)
@@ -158,6 +173,16 @@ func BuildRuleset(opts BuildOptions) (string, string, error) {
 			}
 			for _, st := range stmts {
 				writeUnique(st)
+			}
+			redirectStmt, err := renderPreroutingRedirectStatement(r)
+			if err != nil {
+				return "", "", err
+			}
+			if redirectStmt != "" {
+				if _, dup := seenPrerouting[redirectStmt]; !dup {
+					seenPrerouting[redirectStmt] = struct{}{}
+					preroutingStmts = append(preroutingStmts, redirectStmt)
+				}
 			}
 		}
 	}
@@ -175,6 +200,16 @@ func BuildRuleset(opts BuildOptions) (string, string, error) {
 	}
 
 	b.WriteString("  }\n")
+	if len(preroutingStmts) > 0 {
+		b.WriteString("  chain prerouting {\n")
+		b.WriteString("    type nat hook prerouting priority dstnat; policy accept;\n")
+		for _, st := range preroutingStmts {
+			b.WriteString("    ")
+			b.WriteString(st)
+			b.WriteByte('\n')
+		}
+		b.WriteString("  }\n")
+	}
 	b.WriteString("}\n")
 	ruleset := b.String()
 	return ruleset, HashRuleset(ruleset), nil
@@ -229,6 +264,33 @@ func renderRuleStatements(entry RuleEntry) ([]string, error) {
 			fmt.Sprintf("%sudp dport %s %s", srcPrefix, portExpr, norm.Action),
 		}, nil
 	}
+}
+
+func renderPreroutingRedirectStatement(entry RuleEntry) (string, error) {
+	if entry.RedirectToPort == 0 {
+		return "", nil
+	}
+	norm, err := NormalizeRuleEntry(entry)
+	if err != nil {
+		return "", err
+	}
+	src, isV6, err := normalizeSourceAddr(norm.Source)
+	if err != nil {
+		return "", err
+	}
+	srcPrefix := ""
+	if src != "" {
+		if isV6 {
+			srcPrefix = "ip6 saddr " + src + " "
+		} else {
+			srcPrefix = "ip saddr " + src + " "
+		}
+	}
+	portExpr := strconv.Itoa(norm.PortFrom)
+	if norm.PortTo > norm.PortFrom {
+		portExpr = fmt.Sprintf("%d-%d", norm.PortFrom, norm.PortTo)
+	}
+	return fmt.Sprintf("%sudp dport %s redirect to :%d", srcPrefix, portExpr, norm.RedirectToPort), nil
 }
 
 func HashRuleset(ruleset string) string {

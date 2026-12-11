@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"math"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -42,6 +43,10 @@ type AllSetting struct {
 	ExternalTrafficInformURI    string `json:"externalTrafficInformURI" form:"externalTrafficInformURI"`
 	RestartXrayOnClientDisable  bool   `json:"restartXrayOnClientDisable" form:"restartXrayOnClientDisable"`
 	AgentAutoUpgrade            bool   `json:"agentAutoUpgrade" form:"agentAutoUpgrade"`
+
+	SubPath   string `json:"subPath" form:"subPath"`
+	SubNoPort bool   `json:"subNoPort" form:"subNoPort"`
+	SubURI    string `json:"subURI" form:"subURI"`
 
 	WarpUpdateInterval int `json:"warpUpdateInterval" form:"warpUpdateInterval" validate:"gte=0"`
 }
@@ -123,6 +128,38 @@ func (s *AllSetting) CheckValid() error {
 	if !strings.HasSuffix(s.WebBasePath, "/") {
 		s.WebBasePath += "/"
 	}
+
+	subPath := strings.Trim(strings.TrimSpace(s.SubPath), "/")
+	if subPath == "" {
+		subPath = "s"
+	}
+	if pathHasForbiddenChar(subPath) || strings.ContainsAny(subPath, ":?#@") {
+		return common.NewError("URI path contains an invalid character: sub path")
+	}
+	s.SubPath = subPath
+
+	subURI := strings.TrimSpace(s.SubURI)
+	if subURI != "" {
+		parsedSubURI, parseErr := url.Parse(subURI)
+		if parseErr != nil ||
+			(parsedSubURI.Scheme != "http" && parsedSubURI.Scheme != "https") ||
+			parsedSubURI.Host == "" ||
+			parsedSubURI.Hostname() == "" ||
+			parsedSubURI.User != nil ||
+			parsedSubURI.RawQuery != "" ||
+			parsedSubURI.Fragment != "" {
+			return common.NewError("自定义订阅基址需以 http:// 或 https:// 开头，且不能包含认证信息或查询参数:", subURI)
+		}
+		cleanSubURI := &url.URL{
+			Scheme: parsedSubURI.Scheme,
+			Host:   parsedSubURI.Host,
+			Path:   strings.TrimRight(parsedSubURI.Path, "/"),
+		}
+		s.SubURI = strings.TrimRight(cleanSubURI.String(), "/")
+	} else {
+		s.SubURI = ""
+	}
+
 	for cidr := range strings.SplitSeq(s.TrustedProxyCIDRs, ",") {
 		cidr = strings.TrimSpace(cidr)
 		if cidr == "" {
