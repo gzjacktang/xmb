@@ -185,5 +185,18 @@ flowchart LR
   - 升级用户「订阅 / 分享」弹窗为后端同源的实时订阅预览列表（`GET /panel/api/clients/:id/subPreview`），统一覆盖直连入站（`ib:<id>`）、转发链路（`fwd:<id>`）与用户自定义外部链接（`ext:<id>`），支持上下拖拽保存用户级顺序（`clients.sub_item_order`）并支持一键同步为全局默认排序（`inbounds.sub_sort_index` / `forwards.sub_sort_index`）。
   - 在用户编辑 / 订阅弹窗中补齐后端已有 `client_external_links` 的增删改前端入口。
 
+### 已确认（2026-12-11 v2.0.6 测试补充：入站协议传输增强与订阅对外基址）
+- ✅ **REALITY 与 TLS 客户端浏览器指纹模拟（uTLS Fingerprint）**：
+  - 入站编辑抽屉在 REALITY 与 TLS 安全模式下提供 uTLS 浏览器指纹选择（`chrome`、`safari`、`firefox`、`ios`、`android`、`edge`、`360`、`qq`、`random`、`randomized`、`randomizednoalpn` 等），写入 `realitySettings.settings.fingerprint` / `tlsSettings.settings.fingerprint` 并在订阅链接中透传 `fp`。
+- ✅ **Hysteria2 关键传输参数、防火墙 UDP Hop 自动重定向与被控端证书路径支持**：
+  - Hysteria2 传输配置补齐端口跳跃（UDP Hop 开关、`ports`、`interval`）、拥塞控制（`bbr` + `bbrProfile`、`reno`、`brutal` / `force-brutal` + 上下行带宽）与可选 Salamander UDP 混淆（`finalmask.udp`），订阅同步透传 `mport`、`obfs` / `obfs-password` 与 `fm`。
+  - 节点防火墙「自动关联组」识别启用状态的 Hysteria2 入站 `udpHop.ports`，在 `table inet xmb` 内自动生成 `chain prerouting` UDP 端口段 `redirect to :<入站主端口>` 与 `chain input` UDP 放行；防火墙保护组/自动关联组与自定义组的端口互斥升级为按协议（TCP / UDP）匹配，避免跨协议端口误冲突。
+  - 被控端 Hysteria2 TLS 证书沿用节点本机证书/私钥路径 + SNI（及可选 `pinSHA256` / `vcn`）手工配置方式，不增加自签证书下发与 `insecure=1` 开关。
+- ✅ **XHTTP（含上下行分离 `downloadSettings`）与 HTTPUpgrade 传输配置补齐**：
+  - XHTTP 传输表单补齐传输模式（`mode`）、核心的上下行分离（独立下载通道 `downloadSettings`：支持快捷带入已有 XHTTP 入站或手动配置 `address`、`port`、`path`、`host`、`security: none|tls|reality` 及对应安全参数），并在折叠的「高级传输选项」中提供 `xPaddingBytes`、`xPaddingObfsMode`、`uplinkHTTPMethod`、自定义 `headers`、`sessionID`/`seq` 位置、`noGRPCHeader`/`noSSEHeader` 与 `xmux`。
+  - HTTPUpgrade 拆分为独立传输状态，补齐 `acceptProxyProtocol` 与自定义请求头 `headers`。
+- ✅ **订阅对外访问支持省略端口与自定义订阅基址（适配 CF 小黄云 + Origin Rules / 反代）**：
+  - 系统设置暴露 `subPath`（订阅路径前缀，默认 `s`），并新增 `subNoPort`（订阅地址省略端口开关，默认 `false`）与 `subURI`（自定义对外订阅基址，可选）；`/panel/api/setting/defaultSettings` 同步下发，前端复制订阅地址与订阅预览二维码统一按此配置生成。
+
 ### 待确认
 - 暂无，可以按 P0 第 8 节开工。
