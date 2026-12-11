@@ -43,3 +43,43 @@ func TestDomainValidatorComparesHostNamesCaseInsensitively(t *testing.T) {
 		})
 	}
 }
+
+func TestDomainValidatorWithAgentAllow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	extra := []string{"agent.iwbb.cc", "cdn.iwbb.cc", "203.0.113.10"}
+	router := gin.New()
+	router.Use(DomainValidatorWithAgentAllow(
+		"xmb.iwbb.cc",
+		[]string{"/panel/xmb-agent/ws", "/xmb-agent/ws"},
+		func() []string { return extra },
+	))
+	router.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/panel/xmb-agent/ws", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/xmb-agent/ws", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	tests := []struct {
+		name string
+		path string
+		host string
+		want int
+	}{
+		{"webDomain on root", "/", "xmb.iwbb.cc:20223", http.StatusOK},
+		{"agentDirectHost on root rejected", "/", "agent.iwbb.cc:20223", http.StatusForbidden},
+		{"agentDirectHost on basePath agent ws allowed", "/panel/xmb-agent/ws", "agent.iwbb.cc:20223", http.StatusOK},
+		{"agentDirectHost on root agent ws allowed", "/xmb-agent/ws", "AGENT.IWBB.CC:20223", http.StatusOK},
+		{"publicBaseURL host on agent ws allowed", "/xmb-agent/ws", "cdn.iwbb.cc", http.StatusOK},
+		{"ip agentDirectHost on agent ws allowed", "/xmb-agent/ws", "203.0.113.10:20223", http.StatusOK},
+		{"unknown host on agent ws rejected", "/xmb-agent/ws", "evil.example.com:20223", http.StatusForbidden},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Host = tc.host
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("path %q host %q: status %d, want %d", tc.path, tc.host, rec.Code, tc.want)
+			}
+		})
+	}
+}
