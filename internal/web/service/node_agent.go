@@ -633,11 +633,6 @@ func (s *NodeService) ResolveAgentEndpoints(reqHost string, reqTLS bool) (string
 	return "direct", directEp, fallbacks
 }
 
-func (s *NodeService) resolveMasterAgentWSURL(reqHost string, reqTLS bool) string {
-	_, primary, _ := s.ResolveAgentEndpoints(reqHost, reqTLS)
-	return primary.MasterURL
-}
-
 func isDefaultPortForWSScheme(scheme string, port int) bool {
 	return (scheme == "wss" && port == 443) || (scheme == "ws" && port == 80)
 }

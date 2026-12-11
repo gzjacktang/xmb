@@ -112,6 +112,15 @@ func TestSettingCDNValidation(t *testing.T) {
 	})
 }
 
+type testAgentEndpointCfg struct {
+	webDomain   string
+	webPort     int
+	webBasePath string
+	publicBase  string
+	connectMode string
+	directHost  string
+}
+
 func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
 		t.Fatalf("InitDB: %v", err)
@@ -122,27 +131,13 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 	settingSvc := &SettingService{}
 	nodeSvc := &NodeService{}
 
-	configure := func(t *testing.T, fn func(all *struct {
-		webDomain   string
-		webPort     int
-		webBasePath string
-		publicBase  string
-		connectMode string
-		directHost  string
-	})) {
+	configure := func(t *testing.T, fn func(cfg *testAgentEndpointCfg)) {
 		t.Helper()
 		all, err := settingSvc.GetAllSetting()
 		if err != nil {
 			t.Fatalf("GetAllSetting: %v", err)
 		}
-		cfg := struct {
-			webDomain   string
-			webPort     int
-			webBasePath string
-			publicBase  string
-			connectMode string
-			directHost  string
-		}{
+		cfg := testAgentEndpointCfg{
 			webDomain:   "xmb.example.com",
 			webPort:     20223,
 			webBasePath: "/p/",
@@ -163,14 +158,7 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 	}
 
 	t.Run("direct mode with agentDirectHost and publicBaseURL generates CDN fallback", func(t *testing.T) {
-		configure(t, func(c *struct {
-			webDomain   string
-			webPort     int
-			webBasePath string
-			publicBase  string
-			connectMode string
-			directHost  string
-		}) {
+		configure(t, func(c *testAgentEndpointCfg) {
 			c.publicBase = "https://xmb.example.com"
 			c.directHost = "agent.example.com"
 			c.connectMode = "direct"
@@ -194,14 +182,7 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 	})
 
 	t.Run("cdn mode without separate direct host emits --no-pin and no broken fallback", func(t *testing.T) {
-		configure(t, func(c *struct {
-			webDomain   string
-			webPort     int
-			webBasePath string
-			publicBase  string
-			connectMode string
-			directHost  string
-		}) {
+		configure(t, func(c *testAgentEndpointCfg) {
 			c.publicBase = "https://xmb.example.com"
 			c.directHost = ""
 			c.connectMode = "cdn"
@@ -225,14 +206,7 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 	})
 
 	t.Run("cdn mode with agentDirectHost includes pinned direct fallback", func(t *testing.T) {
-		configure(t, func(c *struct {
-			webDomain   string
-			webPort     int
-			webBasePath string
-			publicBase  string
-			connectMode string
-			directHost  string
-		}) {
+		configure(t, func(c *testAgentEndpointCfg) {
 			c.publicBase = "https://xmb.example.com"
 			c.directHost = "203.0.113.55"
 			c.connectMode = "cdn"

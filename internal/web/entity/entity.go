@@ -74,12 +74,6 @@ func pathHasForbiddenChar(s string) bool {
 
 func normalizeDomain(name, value string) (string, error) {
 	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
-	if strings.HasPrefix(domain, "[") && strings.HasSuffix(domain, "]") {
-		inner := domain[1 : len(domain)-1]
-		if net.ParseIP(inner) != nil {
-			return inner, nil
-		}
-	}
 	if domain == "" || net.ParseIP(domain) != nil {
 		return domain, nil
 	}

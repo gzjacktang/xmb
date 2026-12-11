@@ -46,7 +46,7 @@ func (a *AgentWSController) HandleWS(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(c.GetHeader("X-XMB-Agent-Probe")) == "1" {
-		c.Status(http.StatusNoContent)
+		c.AbortWithStatus(http.StatusNoContent)
 		return
 	}
 	conn, err := agentUpgrader.Upgrade(c.Writer, c.Request, nil)
