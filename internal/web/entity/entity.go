@@ -58,9 +58,10 @@ type AllSetting struct {
 type AllSettingView struct {
 	AllSetting
 
-	HasTwoFactorToken bool `json:"hasTwoFactorToken"`
-	HasApiToken       bool `json:"hasApiToken"`
-	HasWarpSecret     bool `json:"hasWarpSecret"`
+	HasTwoFactorToken bool   `json:"hasTwoFactorToken"`
+	HasApiToken       bool   `json:"hasApiToken"`
+	HasWarpSecret     bool   `json:"hasWarpSecret"`
+	MasterPublicKey   string `json:"masterPublicKey"`
 }
 
 func pathHasForbiddenChar(s string) bool {

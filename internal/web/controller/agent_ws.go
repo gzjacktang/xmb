@@ -45,7 +45,9 @@ func (a *AgentWSController) HandleWS(c *gin.Context) {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
-	if strings.TrimSpace(c.GetHeader("X-XMB-Agent-Probe")) == "1" {
+	isProbe := strings.TrimSpace(c.GetHeader("X-XMB-Agent-Probe")) == "1"
+	wantE2E := strings.TrimSpace(c.GetHeader("X-XMB-E2E")) == "1"
+	if isProbe && !ws.IsWebSocketUpgrade(c.Request) {
 		c.AbortWithStatus(http.StatusNoContent)
 		return
 	}
@@ -54,5 +56,11 @@ func (a *AgentWSController) HandleWS(c *gin.Context) {
 		logger.Warningf("Failed to upgrade xmb-agent WebSocket for node %s: %v", node.Name, err)
 		return
 	}
-	a.hub.ServeSession(node, conn, getRemoteIp(c))
+	if isProbe {
+		if err := a.hub.HandleProbeHandshake(node, conn); err != nil {
+			logger.Warningf("xmb-agent E2E probe handshake failed for node %s: %v", node.Name, err)
+		}
+		return
+	}
+	a.hub.ServeSessionWithOptions(node, conn, getRemoteIp(c), wantE2E)
 }

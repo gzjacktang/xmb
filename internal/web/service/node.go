@@ -252,9 +252,13 @@ func (s *NodeService) GetAll() ([]*model.Node, error) {
 	ambiguous := ambiguousNodeGuids(nodes, selfGuid)
 	liveUpByNode, liveDownByNode := snapshotAgentNodeSpeeds()
 	latestAgentTag, hasLatestAgent := MasterAgentReleaseTag()
+	hub := agenthub.GetGlobal()
 	for _, n := range nodes {
 		if hasLatestAgent && n.IsAgent() {
 			n.AgentLatest = strings.TrimPrefix(latestAgentTag, "v")
+		}
+		if n.IsAgent() && hub != nil {
+			n.AgentE2E = hub.IsE2E(n.Id)
 		}
 		n.InboundCount = len(inboundsByNode[n.Id])
 		n.ForwardCount = forwardCountByNode[n.Id]
@@ -389,6 +393,11 @@ func (s *NodeService) GetById(id int) (*model.Node, error) {
 	n := &model.Node{}
 	if err := db.Model(model.Node{}).Where("id = ?", id).First(n).Error; err != nil {
 		return nil, err
+	}
+	if n.IsAgent() {
+		if hub := agenthub.GetGlobal(); hub != nil {
+			n.AgentE2E = hub.IsE2E(n.Id)
+		}
 	}
 	return n, nil
 }

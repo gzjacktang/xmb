@@ -157,7 +157,7 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 		}
 	}
 
-	t.Run("direct mode with agentDirectHost and publicBaseURL generates CDN fallback", func(t *testing.T) {
+	t.Run("direct mode with agentDirectHost and publicBaseURL generates masterKey, insecure-tls and CDN fallback", func(t *testing.T) {
 		configure(t, func(c *testAgentEndpointCfg) {
 			c.publicBase = "https://xmb.example.com"
 			c.directHost = "agent.example.com"
@@ -167,21 +167,27 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateAgentNode: %v", err)
 		}
-		if prov.ConnectMode != "direct" || !prov.UsePin || prov.CertSha256 == "" {
-			t.Fatalf("unexpected provision mode/pin: %+v", prov)
+		if prov.ConnectMode != "direct" || prov.UsePin || prov.CertSha256 != "" || prov.MasterPublicKey == "" || !prov.InsecureSkipTLSVerify {
+			t.Fatalf("unexpected provision mode/key: %+v", prov)
+		}
+		if _, err := agentproto.DecodeMasterPublicKey(prov.MasterPublicKey); err != nil {
+			t.Fatalf("invalid MasterPublicKey %q: %v", prov.MasterPublicKey, err)
 		}
 		if prov.MasterWsUrl != "wss://agent.example.com:20223/p/xmb-agent/ws" {
 			t.Fatalf("MasterWsUrl = %q", prov.MasterWsUrl)
 		}
-		if len(prov.Fallbacks) != 1 || prov.Fallbacks[0].MasterURL != "wss://xmb.example.com/p/xmb-agent/ws" || prov.Fallbacks[0].CertSha256 != "" {
+		if len(prov.Fallbacks) != 1 || prov.Fallbacks[0].MasterURL != "wss://xmb.example.com/p/xmb-agent/ws" || prov.Fallbacks[0].CertSha256 != "" || prov.Fallbacks[0].InsecureSkipTLSVerify {
 			t.Fatalf("Fallbacks = %+v", prov.Fallbacks)
 		}
-		if !strings.Contains(prov.InstallCommand, "--pin '") || !strings.Contains(prov.InstallCommand, "--fallback-master 'wss://xmb.example.com/p/xmb-agent/ws' --fallback-no-pin") {
+		if !strings.Contains(prov.InstallCommand, "--master-key '") ||
+			!strings.Contains(prov.InstallCommand, "--no-pin") ||
+			!strings.Contains(prov.InstallCommand, "--insecure-tls") ||
+			!strings.Contains(prov.InstallCommand, "--fallback-master 'wss://xmb.example.com/p/xmb-agent/ws' --fallback-no-pin") {
 			t.Fatalf("InstallCommand = %s", prov.InstallCommand)
 		}
 	})
 
-	t.Run("cdn mode without separate direct host emits --no-pin and no broken fallback", func(t *testing.T) {
+	t.Run("cdn mode without separate direct host emits --master-key, --no-pin and no broken fallback", func(t *testing.T) {
 		configure(t, func(c *testAgentEndpointCfg) {
 			c.publicBase = "https://xmb.example.com"
 			c.directHost = ""
@@ -191,7 +197,7 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateAgentNode: %v", err)
 		}
-		if prov.ConnectMode != "cdn" || prov.UsePin || prov.CertSha256 != "" {
+		if prov.ConnectMode != "cdn" || prov.UsePin || prov.CertSha256 != "" || prov.MasterPublicKey == "" || prov.InsecureSkipTLSVerify {
 			t.Fatalf("unexpected cdn provision: %+v", prov)
 		}
 		if prov.MasterWsUrl != "wss://xmb.example.com/p/xmb-agent/ws" {
@@ -200,12 +206,12 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 		if len(prov.Fallbacks) != 0 {
 			t.Fatalf("expected no fallback when webDomain matches publicBaseURL, got %+v", prov.Fallbacks)
 		}
-		if !strings.Contains(prov.InstallCommand, "--no-pin") || strings.Contains(prov.InstallCommand, " --pin ") {
+		if !strings.Contains(prov.InstallCommand, "--master-key '") || !strings.Contains(prov.InstallCommand, "--no-pin") || strings.Contains(prov.InstallCommand, " --pin ") || strings.Contains(prov.InstallCommand, "--insecure-tls") {
 			t.Fatalf("InstallCommand = %s", prov.InstallCommand)
 		}
 	})
 
-	t.Run("cdn mode with agentDirectHost includes pinned direct fallback", func(t *testing.T) {
+	t.Run("cdn mode with agentDirectHost includes direct fallback with --fallback-insecure-tls", func(t *testing.T) {
 		configure(t, func(c *testAgentEndpointCfg) {
 			c.publicBase = "https://xmb.example.com"
 			c.directHost = "203.0.113.55"
@@ -215,11 +221,32 @@ func TestResolveAgentEndpointsAndInstallCommand(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateAgentNode: %v", err)
 		}
-		if len(prov.Fallbacks) != 1 || prov.Fallbacks[0].MasterURL != "wss://203.0.113.55:20223/p/xmb-agent/ws" || prov.Fallbacks[0].CertSha256 == "" {
+		if len(prov.Fallbacks) != 1 || prov.Fallbacks[0].MasterURL != "wss://203.0.113.55:20223/p/xmb-agent/ws" || prov.Fallbacks[0].CertSha256 != "" || !prov.Fallbacks[0].InsecureSkipTLSVerify {
 			t.Fatalf("Fallbacks = %+v", prov.Fallbacks)
 		}
-		if !strings.Contains(prov.InstallCommand, "--no-pin") || !strings.Contains(prov.InstallCommand, "--fallback-master 'wss://203.0.113.55:20223/p/xmb-agent/ws' --fallback-pin '") {
+		if !strings.Contains(prov.InstallCommand, "--master-key '") || !strings.Contains(prov.InstallCommand, "--no-pin") || !strings.Contains(prov.InstallCommand, "--fallback-master 'wss://203.0.113.55:20223/p/xmb-agent/ws' --fallback-no-pin --fallback-insecure-tls") {
 			t.Fatalf("InstallCommand = %s", prov.InstallCommand)
+		}
+	})
+
+	t.Run("master Ed25519 key persists stably across repeated reads", func(t *testing.T) {
+		k1, err := settingSvc.GetMasterPublicKey()
+		if err != nil {
+			t.Fatalf("GetMasterPublicKey(1): %v", err)
+		}
+		k2, err := settingSvc.GetMasterPublicKey()
+		if err != nil {
+			t.Fatalf("GetMasterPublicKey(2): %v", err)
+		}
+		if k1 == "" || k1 != k2 {
+			t.Fatalf("master public key not stable: %q vs %q", k1, k2)
+		}
+		view, err := settingSvc.GetAllSettingView()
+		if err != nil {
+			t.Fatalf("GetAllSettingView: %v", err)
+		}
+		if view.MasterPublicKey != k1 {
+			t.Fatalf("view.MasterPublicKey = %q, want %q", view.MasterPublicKey, k1)
 		}
 	})
 

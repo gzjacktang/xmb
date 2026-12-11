@@ -25,6 +25,8 @@ const (
 	KindTrafficAck = "traffic_ack"
 	KindClientIPs  = "client_ips"
 	KindProbe      = "probe"
+	KindAuthInit   = "auth_init"
+	KindAuthResp   = "auth_resp"
 
 	MethodSyncConfig            = "sync_config"
 	MethodAddInbound            = "add_inbound"
@@ -213,14 +215,17 @@ type UpgradeAgentResult struct {
 }
 
 type MasterEndpoint struct {
-	MasterURL  string `json:"masterUrl"`
-	CertSha256 string `json:"certSha256,omitempty"`
+	MasterURL             string `json:"masterUrl"`
+	CertSha256            string `json:"certSha256,omitempty"`
+	InsecureSkipTLSVerify bool   `json:"insecureSkipTlsVerify,omitempty"`
 }
 
 type UpdateMasterEndpointsRequest struct {
-	MasterURL  string           `json:"masterUrl"`
-	CertSha256 string           `json:"certSha256,omitempty"`
-	Fallbacks  []MasterEndpoint `json:"fallbacks,omitempty"`
+	MasterURL             string           `json:"masterUrl"`
+	CertSha256            string           `json:"certSha256,omitempty"`
+	MasterKey             string           `json:"masterKey,omitempty"`
+	InsecureSkipTLSVerify bool             `json:"insecureSkipTlsVerify,omitempty"`
+	Fallbacks             []MasterEndpoint `json:"fallbacks,omitempty"`
 }
 
 type UpdateMasterEndpointsResult struct {

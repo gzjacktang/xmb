@@ -574,6 +574,7 @@ type Node struct {
 
 	InboundCount  int    `json:"inboundCount" gorm:"-" example:"5"`
 	AgentLatest   string `json:"agentLatestVersion,omitempty" gorm:"-" example:"2.0.3"`
+	AgentE2E      bool   `json:"agentE2e,omitempty" gorm:"-"`
 	ForwardCount  int    `json:"forwardCount" gorm:"-" example:"2"`
 	ClientCount   int    `json:"clientCount" gorm:"-" example:"27"`
 	OnlineCount   int    `json:"onlineCount" gorm:"-" example:"3"`

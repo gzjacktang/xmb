@@ -105,11 +105,18 @@ func (c *AgentClient) snapshotEndpoints() []agentproto.MasterEndpoint {
 	defer c.cfgMu.RUnlock()
 	eps := make([]agentproto.MasterEndpoint, 0, 1+len(c.cfg.Fallbacks))
 	eps = append(eps, agentproto.MasterEndpoint{
-		MasterURL:  c.cfg.MasterURL,
-		CertSha256: c.cfg.CertSha256,
+		MasterURL:             c.cfg.MasterURL,
+		CertSha256:            c.cfg.CertSha256,
+		InsecureSkipTLSVerify: c.cfg.InsecureSkipTLSVerify,
 	})
 	eps = append(eps, c.cfg.Fallbacks...)
 	return eps
+}
+
+func (c *AgentClient) snapshotMasterKey() string {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return strings.TrimSpace(c.cfg.MasterKey)
 }
 
 func (c *AgentClient) currentActiveMasterURL() string {
@@ -206,8 +213,50 @@ func (c *AgentClient) Run(ctx context.Context) error {
 	}
 }
 
+func (c *AgentClient) performClientHandshake(conn *websocket.Conn, masterKey string) (*agentproto.E2ECipher, error) {
+	masterPub, err := agentproto.DecodeMasterPublicKey(masterKey)
+	if err != nil {
+		return nil, err
+	}
+	tokenHash := agentproto.HashToken(c.cfg.NodeToken)
+	hs, initPayload, err := agentproto.NewClientHandshake(masterPub, tokenHash)
+	if err != nil {
+		return nil, err
+	}
+	initWire, err := agentproto.MarshalEnvelope(agentproto.KindAuthInit, "hs", "", true, "", initPayload)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(writeDeadlineWait))
+	if err := conn.WriteMessage(websocket.TextMessage, initWire); err != nil {
+		return nil, err
+	}
+	conn.SetReadLimit(maxAgentFrameSize)
+	_ = conn.SetReadDeadline(time.Now().Add(writeDeadlineWait))
+	_, respRaw, err := conn.ReadMessage()
+	if err != nil {
+		return nil, err
+	}
+	var env agentproto.Envelope
+	if err := json.Unmarshal(respRaw, &env); err != nil {
+		return nil, fmt.Errorf("invalid auth_resp envelope: %w", err)
+	}
+	if env.Kind != agentproto.KindAuthResp || !env.OK {
+		if env.Error != "" {
+			return nil, errors.New(env.Error)
+		}
+		return nil, fmt.Errorf("unexpected handshake response kind=%q", env.Kind)
+	}
+	var respPayload agentproto.AuthRespPayload
+	if err := json.Unmarshal(env.Payload, &respPayload); err != nil {
+		return nil, fmt.Errorf("invalid auth_resp payload: %w", err)
+	}
+	return hs.Finish(respPayload)
+}
+
 func (c *AgentClient) connectAndServeEndpoint(ctx context.Context, ep agentproto.MasterEndpoint, isFallback bool) (connected bool, switchToPrimary bool, err error) {
-	tlsCfg, err := agentproto.BuildMasterTLSConfig(ep.CertSha256)
+	masterKey := c.snapshotMasterKey()
+	tlsCfg, err := agentproto.BuildMasterTLSConfigWithOptions(ep.CertSha256, ep.InsecureSkipTLSVerify, masterKey != "")
 	if err != nil {
 		return false, false, err
 	}
@@ -222,6 +271,9 @@ func (c *AgentClient) connectAndServeEndpoint(ctx context.Context, ep agentproto
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer "+strings.TrimSpace(c.cfg.NodeToken))
 	headers.Set("User-Agent", "xmb-agent/"+config.GetPanelVersion())
+	if masterKey != "" {
+		headers.Set("X-XMB-E2E", "1")
+	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	conn, resp, err := dialer.DialContext(dialCtx, ep.MasterURL, headers)
@@ -232,14 +284,35 @@ func (c *AgentClient) connectAndServeEndpoint(ctx context.Context, ep agentproto
 	if err != nil {
 		return false, false, err
 	}
+
+	var ciph *agentproto.E2ECipher
+	if masterKey != "" {
+		ciph, err = c.performClientHandshake(conn, masterKey)
+		if err != nil {
+			_ = conn.Close()
+			return false, false, fmt.Errorf("master identity handshake failed: %w", err)
+		}
+	}
+
 	c.setActiveMasterURL(ep.MasterURL)
-	log.Printf("xmb-agent: connected to master %s", ep.MasterURL)
+	if ciph != nil {
+		log.Printf("xmb-agent: connected to master %s (E2E encrypted)", ep.MasterURL)
+	} else {
+		log.Printf("xmb-agent: connected to master %s", ep.MasterURL)
+	}
 
 	var writeMu sync.Mutex
 	writeFrame := func(data []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		_ = conn.SetWriteDeadline(time.Now().Add(writeDeadlineWait))
+		if ciph != nil {
+			sealed, sErr := ciph.Seal(data)
+			if sErr != nil {
+				return sErr
+			}
+			return conn.WriteMessage(websocket.BinaryMessage, sealed)
+		}
 		return conn.WriteMessage(websocket.TextMessage, data)
 	}
 
@@ -293,11 +366,22 @@ func (c *AgentClient) connectAndServeEndpoint(ctx context.Context, ep agentproto
 	go c.probeLoop(sessCtx, writeFrame)
 
 	for {
-		_, raw, err := conn.ReadMessage()
+		msgType, raw, err := conn.ReadMessage()
 		if err != nil {
 			return connected, wantPrimary.Load(), err
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(readDeadlineWait))
+
+		if ciph != nil {
+			if msgType != websocket.BinaryMessage {
+				return connected, wantPrimary.Load(), errors.New("unexpected plaintext frame on encrypted session")
+			}
+			plain, decErr := ciph.Open(raw)
+			if decErr != nil {
+				return connected, wantPrimary.Load(), fmt.Errorf("frame decryption failed: %w", decErr)
+			}
+			raw = plain
+		}
 
 		var env agentproto.Envelope
 		if err := json.Unmarshal(raw, &env); err != nil {
@@ -328,11 +412,13 @@ func (c *AgentClient) primaryProbeLoop(ctx context.Context, current agentproto.M
 				continue
 			}
 			primary := eps[0]
-			if primary.MasterURL == current.MasterURL && primary.CertSha256 == current.CertSha256 {
+			if primary.MasterURL == current.MasterURL &&
+				primary.CertSha256 == current.CertSha256 &&
+				primary.InsecureSkipTLSVerify == current.InsecureSkipTLSVerify {
 				continue
 			}
 			probeCtx, cancel := context.WithTimeout(ctx, endpointProbeTimeout)
-			err := c.probeMasterEndpoint(probeCtx, primary)
+			err := c.probeMasterEndpoint(probeCtx, primary, c.snapshotMasterKey())
 			cancel()
 			if err == nil {
 				onPrimaryReady()
@@ -361,12 +447,44 @@ func wsURLToHTTPURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func (c *AgentClient) probeMasterEndpoint(ctx context.Context, ep agentproto.MasterEndpoint) error {
+func (c *AgentClient) probeMasterEndpoint(ctx context.Context, ep agentproto.MasterEndpoint, masterKey string) error {
+	trimmedKey := strings.TrimSpace(masterKey)
+	if trimmedKey != "" {
+		tlsCfg, err := agentproto.BuildMasterTLSConfigWithOptions(ep.CertSha256, ep.InsecureSkipTLSVerify, true)
+		if err != nil {
+			return err
+		}
+		dialer := websocket.Dialer{
+			HandshakeTimeout:  endpointProbeTimeout,
+			ReadBufferSize:    16384,
+			WriteBufferSize:   16384,
+			EnableCompression: true,
+			TLSClientConfig:   tlsCfg,
+		}
+		headers := http.Header{}
+		headers.Set("Authorization", "Bearer "+strings.TrimSpace(c.cfg.NodeToken))
+		headers.Set("User-Agent", "xmb-agent/"+config.GetPanelVersion())
+		headers.Set("X-XMB-Agent-Probe", "1")
+		headers.Set("X-XMB-E2E", "1")
+		conn, resp, err := dialer.DialContext(ctx, ep.MasterURL, headers)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if _, err := c.performClientHandshake(conn, trimmedKey); err != nil {
+			return err
+		}
+		return nil
+	}
+
 	httpURL, err := wsURLToHTTPURL(ep.MasterURL)
 	if err != nil {
 		return err
 	}
-	tlsCfg, err := agentproto.BuildMasterTLSConfig(ep.CertSha256)
+	tlsCfg, err := agentproto.BuildMasterTLSConfigWithOptions(ep.CertSha256, ep.InsecureSkipTLSVerify, false)
 	if err != nil {
 		return err
 	}
@@ -404,14 +522,21 @@ func (c *AgentClient) probeMasterEndpoint(ctx context.Context, ep agentproto.Mas
 func (c *AgentClient) updateMasterEndpoints(req agentproto.UpdateMasterEndpointsRequest) (*agentproto.UpdateMasterEndpointsResult, error) {
 	primaryURL := strings.TrimSpace(req.MasterURL)
 	primaryPin := strings.TrimSpace(req.CertSha256)
+	nextMasterKey := strings.TrimSpace(req.MasterKey)
 	if primaryURL == "" {
 		return nil, errors.New("masterUrl is required")
 	}
 	if _, err := wsURLToHTTPURL(primaryURL); err != nil {
 		return nil, err
 	}
-	if _, err := agentproto.BuildMasterTLSConfig(primaryPin); err != nil {
-		return nil, fmt.Errorf("invalid certSha256: %w", err)
+	hasMasterKey := nextMasterKey != ""
+	if hasMasterKey {
+		if _, err := agentproto.DecodeMasterPublicKey(nextMasterKey); err != nil {
+			return nil, fmt.Errorf("invalid masterKey: %w", err)
+		}
+	}
+	if _, err := agentproto.BuildMasterTLSConfigWithOptions(primaryPin, req.InsecureSkipTLSVerify, hasMasterKey); err != nil {
+		return nil, fmt.Errorf("invalid TLS config: %w", err)
 	}
 
 	cleanFallbacks := make([]agentproto.MasterEndpoint, 0, len(req.Fallbacks))
@@ -424,28 +549,32 @@ func (c *AgentClient) updateMasterEndpoints(req agentproto.UpdateMasterEndpoints
 			return nil, fmt.Errorf("invalid fallback %q: %w", fbURL, err)
 		}
 		fbPin := strings.TrimSpace(fb.CertSha256)
-		if _, err := agentproto.BuildMasterTLSConfig(fbPin); err != nil {
-			return nil, fmt.Errorf("invalid fallback certSha256 for %s: %w", fbURL, err)
+		if _, err := agentproto.BuildMasterTLSConfigWithOptions(fbPin, fb.InsecureSkipTLSVerify, hasMasterKey); err != nil {
+			return nil, fmt.Errorf("invalid fallback TLS config for %s: %w", fbURL, err)
 		}
 		cleanFallbacks = append(cleanFallbacks, agentproto.MasterEndpoint{
-			MasterURL:  fbURL,
-			CertSha256: fbPin,
+			MasterURL:             fbURL,
+			CertSha256:            fbPin,
+			InsecureSkipTLSVerify: fb.InsecureSkipTLSVerify,
 		})
 	}
 
 	probeCtx, cancel := context.WithTimeout(context.Background(), endpointProbeTimeout)
 	defer cancel()
 	if err := c.probeMasterEndpoint(probeCtx, agentproto.MasterEndpoint{
-		MasterURL:  primaryURL,
-		CertSha256: primaryPin,
-	}); err != nil {
+		MasterURL:             primaryURL,
+		CertSha256:            primaryPin,
+		InsecureSkipTLSVerify: req.InsecureSkipTLSVerify,
+	}, nextMasterKey); err != nil {
 		return nil, fmt.Errorf("新接入地址试连失败（已保留旧配置）: %w", err)
 	}
 
 	c.cfgMu.Lock()
 	nextCfg := *c.cfg
 	nextCfg.MasterURL = primaryURL
+	nextCfg.MasterKey = nextMasterKey
 	nextCfg.CertSha256 = primaryPin
+	nextCfg.InsecureSkipTLSVerify = req.InsecureSkipTLSVerify
 	nextCfg.Fallbacks = cleanFallbacks
 	if c.configPath != "" {
 		if err := atomicWriteJSON(c.configPath, nextCfg, 0o600); err != nil {
@@ -454,7 +583,9 @@ func (c *AgentClient) updateMasterEndpoints(req agentproto.UpdateMasterEndpoints
 		}
 	}
 	c.cfg.MasterURL = primaryURL
+	c.cfg.MasterKey = nextMasterKey
 	c.cfg.CertSha256 = primaryPin
+	c.cfg.InsecureSkipTLSVerify = req.InsecureSkipTLSVerify
 	c.cfg.Fallbacks = cleanFallbacks
 	c.cfgMu.Unlock()
 

@@ -2,6 +2,7 @@ package agenthub
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ const (
 	pongWait          = 45 * time.Second
 	writeWait         = 15 * time.Second
 	defaultRPCTimeout = 20 * time.Second
+	handshakeWait     = 15 * time.Second
 	maxFrameBytes     = 32 << 20
 	syncQueueSize     = 256
 )
@@ -33,6 +35,7 @@ var (
 
 type Hooks struct {
 	Authenticate func(plainToken string) (*model.Node, error)
+	MasterKey    func() (ed25519.PrivateKey, error)
 	OnHello      func(ctx context.Context, nodeID int, remoteIP string, rttMs int, hello agentproto.HelloPayload)
 	OnHeartbeat  func(ctx context.Context, nodeID int, remoteIP string, rttMs int, hb agentproto.HeartbeatPayload)
 	OnTraffic    func(ctx context.Context, nodeID int, sample agentproto.TrafficSamplePayload) error
@@ -51,6 +54,7 @@ type session struct {
 	remoteIP string
 	gen      uint64
 	conn     *websocket.Conn
+	cipher   *agentproto.E2ECipher
 
 	writeMu   sync.Mutex
 	pendMu    sync.Mutex
@@ -65,14 +69,21 @@ type session struct {
 	done         chan struct{}
 }
 
-func (s *session) writeMessage(msgType int, data []byte) error {
+func (s *session) writeEnvelope(plaintext []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if s.closed.Load() {
 		return ErrAgentOffline
 	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(writeWait))
-	return s.conn.WriteMessage(msgType, data)
+	if s.cipher != nil {
+		sealed, err := s.cipher.Seal(plaintext)
+		if err != nil {
+			return err
+		}
+		return s.conn.WriteMessage(websocket.BinaryMessage, sealed)
+	}
+	return s.conn.WriteMessage(websocket.TextMessage, plaintext)
 }
 
 func (s *session) writeControl(msgType int, data []byte) error {
@@ -168,6 +179,13 @@ func (h *Hub) IsOnline(nodeID int) bool {
 	return ok && sess != nil && !sess.closed.Load()
 }
 
+func (h *Hub) IsE2E(nodeID int) bool {
+	h.mu.RLock()
+	sess, ok := h.sessions[nodeID]
+	h.mu.RUnlock()
+	return ok && sess != nil && !sess.closed.Load() && sess.cipher != nil
+}
+
 func (h *Hub) Disconnect(nodeID int, reason string) {
 	h.mu.Lock()
 	sess, ok := h.sessions[nodeID]
@@ -250,10 +268,88 @@ func (h *Hub) launchNodeSync(nodeID int) {
 	}()
 }
 
+func (h *Hub) performServerHandshake(node *model.Node, conn *websocket.Conn) (*agentproto.E2ECipher, error) {
+	if h.hooks.MasterKey == nil {
+		return nil, errors.New("master Ed25519 key provider unavailable")
+	}
+	masterPriv, err := h.hooks.MasterKey()
+	if err != nil {
+		return nil, err
+	}
+	conn.SetReadLimit(maxFrameBytes)
+	_ = conn.SetReadDeadline(time.Now().Add(handshakeWait))
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		return nil, err
+	}
+	var env agentproto.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("invalid auth_init envelope: %w", err)
+	}
+	if !agentproto.IsCompatibleProtocolVersion(env.Version) {
+		return nil, errors.New("Agent 需要升级")
+	}
+	if env.Kind != agentproto.KindAuthInit {
+		return nil, fmt.Errorf("expected %s frame, got %s", agentproto.KindAuthInit, env.Kind)
+	}
+	var initPayload agentproto.AuthInitPayload
+	if err := json.Unmarshal(env.Payload, &initPayload); err != nil {
+		return nil, fmt.Errorf("invalid auth_init payload: %w", err)
+	}
+	respPayload, ciph, err := agentproto.CompleteServerHandshake(masterPriv, node.AgentTokenHash, initPayload)
+	if err != nil {
+		return nil, err
+	}
+	wire, err := agentproto.MarshalEnvelope(agentproto.KindAuthResp, env.ID, "", true, "", respPayload)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(handshakeWait))
+	if err := conn.WriteMessage(websocket.TextMessage, wire); err != nil {
+		return nil, err
+	}
+	return ciph, nil
+}
+
+func (h *Hub) HandleProbeHandshake(node *model.Node, conn *websocket.Conn) error {
+	defer func() {
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "probe ok"),
+			time.Now().Add(2*time.Second),
+		)
+		_ = conn.Close()
+	}()
+	if h.ctx.Err() != nil {
+		return ErrHubClosed
+	}
+	_, err := h.performServerHandshake(node, conn)
+	return err
+}
+
 func (h *Hub) ServeSession(node *model.Node, conn *websocket.Conn, remoteIP string) {
+	h.ServeSessionWithOptions(node, conn, remoteIP, false)
+}
+
+func (h *Hub) ServeSessionWithOptions(node *model.Node, conn *websocket.Conn, remoteIP string, requireE2E bool) {
 	if h.ctx.Err() != nil {
 		_ = conn.Close()
 		return
+	}
+	var ciph *agentproto.E2ECipher
+	if requireE2E {
+		var err error
+		ciph, err = h.performServerHandshake(node, conn)
+		if err != nil {
+			logger.Warningf("agenthub: E2E handshake failed for node %d (%s): %v", node.Id, node.Name, err)
+			_ = conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "handshake failed"),
+				time.Now().Add(2*time.Second),
+			)
+			_ = conn.Close()
+			return
+		}
 	}
 	gen := h.genSeq.Add(1)
 	sess := &session{
@@ -262,6 +358,7 @@ func (h *Hub) ServeSession(node *model.Node, conn *websocket.Conn, remoteIP stri
 		remoteIP:  remoteIP,
 		gen:       gen,
 		conn:      conn,
+		cipher:    ciph,
 		pending:   make(map[string]*pendingCall),
 		trafficCh: make(chan agentproto.TrafficSamplePayload, 16),
 		done:      make(chan struct{}),
@@ -329,7 +426,7 @@ func (h *Hub) trafficWorker(sess *session) {
 					agentproto.TrafficAckPayload{SampleUUID: sample.SampleUUID},
 				)
 				if err == nil {
-					_ = sess.writeMessage(websocket.TextMessage, ack)
+					_ = sess.writeEnvelope(ack)
 				}
 			}
 		}
@@ -381,12 +478,26 @@ func (h *Hub) readLoop(sess *session) {
 	}()
 
 	for {
-		_, raw, err := sess.conn.ReadMessage()
+		msgType, raw, err := sess.conn.ReadMessage()
 		if err != nil {
 			disconnectReason = err.Error()
 			return
 		}
 		_ = sess.conn.SetReadDeadline(time.Now().Add(pongWait))
+
+		if sess.cipher != nil {
+			if msgType != websocket.BinaryMessage {
+				disconnectReason = "unexpected plaintext frame on encrypted session"
+				return
+			}
+			plain, decErr := sess.cipher.Open(raw)
+			if decErr != nil {
+				logger.Warningf("agenthub: frame decryption failed from node %d (%s): %v", sess.nodeID, sess.nodeName, decErr)
+				disconnectReason = "encrypted frame verification failed"
+				return
+			}
+			raw = plain
+		}
 
 		var env agentproto.Envelope
 		if err := json.Unmarshal(raw, &env); err != nil {
@@ -489,7 +600,7 @@ func (h *Hub) Call(ctx context.Context, nodeID int, method string, req any, out 
 	sess.pending[reqID] = call
 	sess.pendMu.Unlock()
 
-	if err := sess.writeMessage(websocket.TextMessage, wire); err != nil {
+	if err := sess.writeEnvelope(wire); err != nil {
 		sess.pendMu.Lock()
 		delete(sess.pending, reqID)
 		sess.pendMu.Unlock()

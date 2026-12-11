@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -180,10 +181,6 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		return nil, err
 	}
 
-	if webDomain != "" {
-		engine.Use(middleware.DomainValidatorMiddleware(webDomain))
-	}
-
 	secret, err := s.settingService.GetSecret()
 	if err != nil {
 		return nil, err
@@ -192,6 +189,29 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	basePath, err := s.settingService.GetBasePath()
 	if err != nil {
 		return nil, err
+	}
+	agentPath, apErr := s.settingService.GetAgentPath()
+	if apErr != nil || agentPath == "" {
+		agentPath = "xmb-agent"
+	}
+
+	if webDomain != "" {
+		agentWSPaths := []string{basePath + agentPath + "/ws"}
+		if basePath != "/" {
+			agentWSPaths = append(agentWSPaths, "/"+agentPath+"/ws")
+		}
+		engine.Use(middleware.DomainValidatorWithAgentAllow(webDomain, agentWSPaths, func() []string {
+			var hosts []string
+			if directHost, dErr := s.settingService.GetAgentDirectHost(); dErr == nil && directHost != "" {
+				hosts = append(hosts, directHost)
+			}
+			if publicBase, pErr := s.settingService.GetPublicBaseURL(); pErr == nil && publicBase != "" {
+				if parsed, uErr := url.Parse(publicBase); uErr == nil && parsed.Hostname() != "" {
+					hosts = append(hosts, parsed.Hostname())
+				}
+			}
+			return hosts
+		}))
 	}
 	assetsBasePath := basePath + "assets/"
 	engine.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPaths([]string{assetsBasePath})))
@@ -258,10 +278,6 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	g.GET("/ws", s.ws.HandleWebSocket)
 
 	if s.agentHub != nil {
-		agentPath, apErr := s.settingService.GetAgentPath()
-		if apErr != nil || agentPath == "" {
-			agentPath = "xmb-agent"
-		}
 		s.agentWS = controller.NewAgentWSController(s.agentHub)
 		g.GET("/"+agentPath+"/ws", s.agentWS.HandleWS)
 		if basePath != "/" {
@@ -419,8 +435,12 @@ func (s *Server) start(restartXray bool) (err error) {
 	// add/update/delete to either the local xray or a remote node panel.
 	// The closures bridge into XrayService (which owns the running xray
 	// process state) without forcing the runtime package to import service.
+	if _, keyErr := s.settingService.GetOrCreateMasterEd25519Key(); keyErr != nil {
+		return keyErr
+	}
 	s.agentHub = agenthub.NewHub(agenthub.Hooks{
 		Authenticate: s.nodeService.AuthenticateAgentToken,
+		MasterKey:    s.settingService.GetOrCreateMasterEd25519Key,
 		OnHello:      s.nodeService.HandleAgentHello,
 		OnHeartbeat:  s.nodeService.HandleAgentHeartbeat,
 		OnTraffic:    s.nodeService.HandleAgentTraffic,

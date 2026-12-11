@@ -52,8 +52,21 @@ func DecodeCertPin(pin string) ([32]byte, error) {
 }
 
 func BuildMasterTLSConfig(pin string) (*tls.Config, error) {
+	return BuildMasterTLSConfigWithOptions(pin, false, false)
+}
+
+func BuildMasterTLSConfigWithOptions(pin string, insecureSkipVerify bool, hasMasterKey bool) (*tls.Config, error) {
 	trimmed := strings.TrimSpace(pin)
 	if trimmed == "" {
+		if insecureSkipVerify {
+			if !hasMasterKey {
+				return nil, errors.New("insecureSkipTlsVerify requires masterKey to be configured")
+			}
+			return &tls.Config{
+				MinVersion:         tls.VersionTLS12,
+				InsecureSkipVerify: true,
+			}, nil
+		}
 		return &tls.Config{
 			MinVersion: tls.VersionTLS12,
 		}, nil

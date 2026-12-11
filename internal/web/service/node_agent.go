@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -197,15 +198,17 @@ func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientT
 }
 
 type AgentNodeProvisionResult struct {
-	Node               *model.Node                 `json:"node"`
-	NodeToken          string                      `json:"nodeToken,omitempty" example:"xmbt_0123456789abcdef0123456789abcdef0123456789abcdef"`
-	MasterWsUrl        string                      `json:"masterWsUrl" example:"wss://panel.example.com:2053/xmb-agent/ws"`
-	CertSha256         string                      `json:"certSha256,omitempty" example:"AbCdEf0123456789+/=="`
-	InstallCommand     string                      `json:"installCommand" example:"curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'"`
-	ConnectMode        string                      `json:"connectMode" example:"direct"`
-	UsePin             bool                        `json:"usePin" example:"true"`
-	Fallbacks          []agentproto.MasterEndpoint `json:"fallbacks,omitempty"`
-	CloudflareDetected bool                        `json:"cloudflareDetected" example:"false"`
+	Node                  *model.Node                 `json:"node"`
+	NodeToken             string                      `json:"nodeToken,omitempty" example:"xmbt_0123456789abcdef0123456789abcdef0123456789abcdef"`
+	MasterWsUrl           string                      `json:"masterWsUrl" example:"wss://panel.example.com:2053/xmb-agent/ws"`
+	MasterPublicKey       string                      `json:"masterPublicKey,omitempty" example:"AbCdEf0123456789+/0123456789abcdef012345678="`
+	CertSha256            string                      `json:"certSha256,omitempty" example:"AbCdEf0123456789+/=="`
+	InsecureSkipTLSVerify bool                        `json:"insecureSkipTlsVerify" example:"false"`
+	InstallCommand        string                      `json:"installCommand" example:"curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'"`
+	ConnectMode           string                      `json:"connectMode" example:"direct"`
+	UsePin                bool                        `json:"usePin" example:"false"`
+	Fallbacks             []agentproto.MasterEndpoint `json:"fallbacks,omitempty"`
+	CloudflareDetected    bool                        `json:"cloudflareDetected" example:"false"`
 }
 
 type AgentEndpointsBatchItem struct {
@@ -505,6 +508,7 @@ func (s *NodeService) AuthenticateAgentToken(plainToken string) (*model.Node, er
 }
 
 func (s *NodeService) buildProvisionResult(n *model.Node, plainToken string, reqHost string, reqTLS bool) *AgentNodeProvisionResult {
+	masterKey, _ := (&SettingService{}).GetMasterPublicKey()
 	mode, primary, fallbacks := s.ResolveAgentEndpoints(reqHost, reqTLS)
 	tok := plainToken
 	if tok == "" {
@@ -515,10 +519,16 @@ func (s *NodeService) buildProvisionResult(n *model.Node, plainToken string, req
 		shellSingleQuote(primary.MasterURL),
 		shellSingleQuote(tok),
 	)
+	if masterKey != "" {
+		cmd += " --master-key " + shellSingleQuote(masterKey)
+	}
 	if primary.CertSha256 != "" {
 		cmd += " --pin " + shellSingleQuote(primary.CertSha256)
-	} else if mode == "cdn" {
+	} else {
 		cmd += " --no-pin"
+	}
+	if primary.InsecureSkipTLSVerify {
+		cmd += " --insecure-tls"
 	}
 	for _, fb := range fallbacks {
 		cmd += " --fallback-master " + shellSingleQuote(fb.MasterURL)
@@ -527,16 +537,21 @@ func (s *NodeService) buildProvisionResult(n *model.Node, plainToken string, req
 		} else {
 			cmd += " --fallback-no-pin"
 		}
+		if fb.InsecureSkipTLSVerify {
+			cmd += " --fallback-insecure-tls"
+		}
 	}
 	return &AgentNodeProvisionResult{
-		Node:           n,
-		NodeToken:      plainToken,
-		MasterWsUrl:    primary.MasterURL,
-		CertSha256:     primary.CertSha256,
-		InstallCommand: cmd,
-		ConnectMode:    mode,
-		UsePin:         primary.CertSha256 != "",
-		Fallbacks:      fallbacks,
+		Node:                  n,
+		NodeToken:             plainToken,
+		MasterWsUrl:           primary.MasterURL,
+		MasterPublicKey:       masterKey,
+		CertSha256:            primary.CertSha256,
+		InsecureSkipTLSVerify: primary.InsecureSkipTLSVerify,
+		InstallCommand:        cmd,
+		ConnectMode:           mode,
+		UsePin:                primary.CertSha256 != "",
+		Fallbacks:             fallbacks,
 	}
 }
 
@@ -558,7 +573,11 @@ func (s *NodeService) ResolveAgentEndpoints(reqHost string, reqTLS bool) (string
 
 	prefix := normalizeBasePath(basePath)
 	hasCert := strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != ""
-	pin := s.readMasterCertPin()
+	masterKey, _ := settings.GetMasterPublicKey()
+	fallbackPin := ""
+	if masterKey == "" {
+		fallbackPin = s.readMasterCertPin()
+	}
 
 	var cdnEp agentproto.MasterEndpoint
 	var cdnHost string
@@ -605,8 +624,9 @@ func (s *NodeService) ResolveAgentEndpoints(reqHost string, reqTLS bool) (string
 		}
 	}
 	directEp := agentproto.MasterEndpoint{
-		MasterURL:  fmt.Sprintf("%s://%s%s%s/ws", directScheme, directHostPort, prefix, agentPath),
-		CertSha256: pin,
+		MasterURL:             fmt.Sprintf("%s://%s%s%s/ws", directScheme, directHostPort, prefix, agentPath),
+		CertSha256:            fallbackPin,
+		InsecureSkipTLSVerify: directScheme == "wss" && masterKey != "" && directNeedsInsecureTLS(certFile, directHostPort),
 	}
 
 	hasExplicitDirectForCDN := false
@@ -620,17 +640,83 @@ func (s *NodeService) ResolveAgentEndpoints(reqHost string, reqTLS bool) (string
 
 	if mode == "cdn" && hasCDN {
 		var fallbacks []agentproto.MasterEndpoint
-		if hasExplicitDirectForCDN && (directEp.MasterURL != cdnEp.MasterURL || directEp.CertSha256 != cdnEp.CertSha256) {
+		if hasExplicitDirectForCDN && !sameMasterEndpoint(directEp, cdnEp) {
 			fallbacks = []agentproto.MasterEndpoint{directEp}
 		}
 		return "cdn", cdnEp, fallbacks
 	}
 
 	var fallbacks []agentproto.MasterEndpoint
-	if hasCDN && (cdnEp.MasterURL != directEp.MasterURL || cdnEp.CertSha256 != directEp.CertSha256) {
+	if hasCDN && !sameMasterEndpoint(cdnEp, directEp) {
 		fallbacks = []agentproto.MasterEndpoint{cdnEp}
 	}
 	return "direct", directEp, fallbacks
+}
+
+func sameMasterEndpoint(a, b agentproto.MasterEndpoint) bool {
+	return a.MasterURL == b.MasterURL &&
+		a.CertSha256 == b.CertSha256 &&
+		a.InsecureSkipTLSVerify == b.InsecureSkipTLSVerify
+}
+
+func directNeedsInsecureTLS(certFile string, directHost string) bool {
+	trimmedCert := strings.TrimSpace(certFile)
+	if trimmedCert == "" {
+		return false
+	}
+	host := strings.TrimSpace(directHost)
+	if host == "" {
+		return true
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	raw, err := os.ReadFile(trimmedCert)
+	if err != nil {
+		return true
+	}
+	var certs []*x509.Certificate
+	rest := raw
+	for len(rest) > 0 {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, parseErr := x509.ParseCertificate(block.Bytes)
+		if parseErr != nil {
+			return true
+		}
+		certs = append(certs, cert)
+	}
+	if len(certs) == 0 {
+		return true
+	}
+	leaf := certs[0]
+	if err := leaf.VerifyHostname(host); err != nil {
+		return true
+	}
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
+		return true
+	}
+	intermediates := x509.NewCertPool()
+	for _, c := range certs[1:] {
+		intermediates.AddCert(c)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{
+		DNSName:       host,
+		Intermediates: intermediates,
+	}); err != nil {
+		return true
+	}
+	return false
 }
 
 func isDefaultPortForWSScheme(scheme string, port int) bool {
@@ -929,11 +1015,14 @@ func (s *NodeService) UpdateAgentMasterEndpoints(ctx context.Context, nodeID int
 		return nil, common.NewError("node agent is offline")
 	}
 
+	masterKey, _ := (&SettingService{}).GetMasterPublicKey()
 	_, primary, fallbacks := s.ResolveAgentEndpoints(reqHost, reqTLS)
 	req := agentproto.UpdateMasterEndpointsRequest{
-		MasterURL:  primary.MasterURL,
-		CertSha256: primary.CertSha256,
-		Fallbacks:  fallbacks,
+		MasterURL:             primary.MasterURL,
+		CertSha256:            primary.CertSha256,
+		MasterKey:             masterKey,
+		InsecureSkipTLSVerify: primary.InsecureSkipTLSVerify,
+		Fallbacks:             fallbacks,
 	}
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc

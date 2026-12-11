@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/ed25519"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -12,11 +13,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
@@ -85,7 +88,10 @@ var defaultValueMap = map[string]string{
 	"agentConnectMode":            "direct",
 	"agentDirectHost":             "",
 	"trustCloudflare":             "false",
+	"masterEd25519PrivateKey":     "",
 }
+
+var masterEd25519KeyMu sync.Mutex
 
 // SettingService provides business logic for application settings management.
 // It handles configuration storage, retrieval, and validation for all system settings.
@@ -188,6 +194,9 @@ func (s *SettingService) GetAllSettingView() (*entity.AllSettingView, error) {
 		view.HasApiToken = apiTokenCount > 0
 	}
 	view.TwoFactorToken = ""
+	if pub, pubErr := s.GetMasterPublicKey(); pubErr == nil {
+		view.MasterPublicKey = pub
+	}
 	return view, nil
 }
 
@@ -772,6 +781,7 @@ func (s *SettingService) GetDefaultSettings(_ string) (any, error) {
 		"agentConnectMode": func() (any, error) { return s.GetAgentConnectMode() },
 		"agentDirectHost":  func() (any, error) { return s.GetAgentDirectHost() },
 		"trustCloudflare":  func() (any, error) { return s.GetTrustCloudflare() },
+		"masterPublicKey":  func() (any, error) { return s.GetMasterPublicKey() },
 		"devChannelEnable": func() (any, error) { return s.GetDevChannelEnable() },
 		"isDevBuild":       func() (any, error) { return config.IsDevBuild(), nil },
 	}
@@ -855,4 +865,40 @@ func (s *SettingService) GetAgentDirectHost() (string, error) {
 
 func (s *SettingService) GetTrustCloudflare() (bool, error) {
 	return s.getBool("trustCloudflare")
+}
+
+func (s *SettingService) GetOrCreateMasterEd25519Key() (ed25519.PrivateKey, error) {
+	masterEd25519KeyMu.Lock()
+	defer masterEd25519KeyMu.Unlock()
+
+	raw, err := s.getString("masterEd25519PrivateKey")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(raw) != "" {
+		if priv, decErr := agentproto.DecodeMasterPrivateKey(raw); decErr == nil {
+			return priv, nil
+		}
+		logger.Warning("stored masterEd25519PrivateKey is invalid; regenerating Ed25519 host key")
+	}
+	_, priv, genErr := agentproto.GenerateMasterKeyPair()
+	if genErr != nil {
+		return nil, genErr
+	}
+	if saveErr := s.saveSetting("masterEd25519PrivateKey", agentproto.EncodeMasterPrivateKey(priv)); saveErr != nil {
+		return nil, saveErr
+	}
+	return priv, nil
+}
+
+func (s *SettingService) GetMasterPublicKey() (string, error) {
+	priv, err := s.GetOrCreateMasterEd25519Key()
+	if err != nil {
+		return "", err
+	}
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		return "", errors.New("unexpected Ed25519 public key type")
+	}
+	return agentproto.EncodeMasterPublicKey(pub), nil
 }

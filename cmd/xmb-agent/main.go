@@ -27,16 +27,18 @@ const (
 )
 
 type AgentConfig struct {
-	MasterURL      string                      `json:"masterUrl"`
-	NodeToken      string                      `json:"nodeToken"`
-	CertSha256     string                      `json:"certSha256,omitempty"`
-	Fallbacks      []agentproto.MasterEndpoint `json:"fallbacks,omitempty"`
-	NodeGuid       string                      `json:"nodeGuid,omitempty"`
-	XrayBin        string                      `json:"xrayBin,omitempty"`
-	AssetDir       string                      `json:"assetDir,omitempty"`
-	XrayConfigPath string                      `json:"xrayConfigPath,omitempty"`
-	StatePath      string                      `json:"statePath,omitempty"`
-	APIPort        int                         `json:"apiPort,omitempty"`
+	MasterURL             string                      `json:"masterUrl"`
+	NodeToken             string                      `json:"nodeToken"`
+	MasterKey             string                      `json:"masterKey,omitempty"`
+	CertSha256            string                      `json:"certSha256,omitempty"`
+	InsecureSkipTLSVerify bool                        `json:"insecureSkipTlsVerify,omitempty"`
+	Fallbacks             []agentproto.MasterEndpoint `json:"fallbacks,omitempty"`
+	NodeGuid              string                      `json:"nodeGuid,omitempty"`
+	XrayBin               string                      `json:"xrayBin,omitempty"`
+	AssetDir              string                      `json:"assetDir,omitempty"`
+	XrayConfigPath        string                      `json:"xrayConfigPath,omitempty"`
+	StatePath             string                      `json:"statePath,omitempty"`
+	APIPort               int                         `json:"apiPort,omitempty"`
 }
 
 func loadAgentConfig(path string) (*AgentConfig, error) {
@@ -50,6 +52,7 @@ func loadAgentConfig(path string) (*AgentConfig, error) {
 	}
 	cfg.MasterURL = strings.TrimSpace(cfg.MasterURL)
 	cfg.NodeToken = strings.TrimSpace(cfg.NodeToken)
+	cfg.MasterKey = strings.TrimSpace(cfg.MasterKey)
 	cfg.CertSha256 = strings.TrimSpace(cfg.CertSha256)
 	cfg.NodeGuid = strings.TrimSpace(cfg.NodeGuid)
 	if cfg.MasterURL == "" {
@@ -58,8 +61,14 @@ func loadAgentConfig(path string) (*AgentConfig, error) {
 	if !strings.HasPrefix(cfg.MasterURL, "wss://") && !strings.HasPrefix(cfg.MasterURL, "ws://") {
 		return nil, fmt.Errorf("masterUrl must use wss:// or ws://, got %q", cfg.MasterURL)
 	}
-	if _, err := agentproto.BuildMasterTLSConfig(cfg.CertSha256); err != nil {
-		return nil, fmt.Errorf("invalid certSha256 in agent.json: %w", err)
+	hasMasterKey := cfg.MasterKey != ""
+	if hasMasterKey {
+		if _, err := agentproto.DecodeMasterPublicKey(cfg.MasterKey); err != nil {
+			return nil, fmt.Errorf("invalid masterKey in agent.json: %w", err)
+		}
+	}
+	if _, err := agentproto.BuildMasterTLSConfigWithOptions(cfg.CertSha256, cfg.InsecureSkipTLSVerify, hasMasterKey); err != nil {
+		return nil, fmt.Errorf("invalid TLS config in agent.json: %w", err)
 	}
 	cleanFallbacks := make([]agentproto.MasterEndpoint, 0, len(cfg.Fallbacks))
 	for _, fb := range cfg.Fallbacks {
@@ -71,12 +80,13 @@ func loadAgentConfig(path string) (*AgentConfig, error) {
 			return nil, fmt.Errorf("fallback masterUrl must use wss:// or ws://, got %q", fbURL)
 		}
 		fbPin := strings.TrimSpace(fb.CertSha256)
-		if _, err := agentproto.BuildMasterTLSConfig(fbPin); err != nil {
-			return nil, fmt.Errorf("invalid fallback certSha256 for %s: %w", fbURL, err)
+		if _, err := agentproto.BuildMasterTLSConfigWithOptions(fbPin, fb.InsecureSkipTLSVerify, hasMasterKey); err != nil {
+			return nil, fmt.Errorf("invalid fallback TLS config for %s: %w", fbURL, err)
 		}
 		cleanFallbacks = append(cleanFallbacks, agentproto.MasterEndpoint{
-			MasterURL:  fbURL,
-			CertSha256: fbPin,
+			MasterURL:             fbURL,
+			CertSha256:            fbPin,
+			InsecureSkipTLSVerify: fb.InsecureSkipTLSVerify,
 		})
 	}
 	cfg.Fallbacks = cleanFallbacks
