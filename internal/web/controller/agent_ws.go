@@ -45,6 +45,10 @@ func (a *AgentWSController) HandleWS(c *gin.Context) {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
+	if strings.TrimSpace(c.GetHeader("X-XMB-Agent-Probe")) == "1" {
+		c.Status(http.StatusNoContent)
+		return
+	}
 	conn, err := agentUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		logger.Warningf("Failed to upgrade xmb-agent WebSocket for node %s: %v", node.Name, err)

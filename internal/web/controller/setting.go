@@ -92,12 +92,14 @@ func (a *SettingController) getAllSetting(c *gin.Context) {
 	jsonObj(c, allSetting, nil)
 }
 
-// getDefaultSettings retrieves the default settings based on the host.
 func (a *SettingController) getDefaultSettings(c *gin.Context) {
 	result, err := a.settingService.GetDefaultSettings(c.Request.Host)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.getSettings"), err)
 		return
+	}
+	if m, ok := result.(map[string]any); ok {
+		m["cloudflareDetected"] = isCloudflareRequest(c)
 	}
 	jsonObj(c, result, nil)
 }

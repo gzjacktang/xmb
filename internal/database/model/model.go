@@ -531,6 +531,9 @@ type Node struct {
 	AgentUpgradeTarget  string   `json:"agentUpgradeTarget,omitempty" gorm:"column:agent_upgrade_target"`
 	AgentUpgradeError   string   `json:"agentUpgradeError,omitempty" gorm:"column:agent_upgrade_error"`
 	AgentUpgradeAt      int64    `json:"agentUpgradeAt,omitempty" gorm:"column:agent_upgrade_at;default:0"`
+	ActiveMasterURL     string   `json:"activeMasterUrl,omitempty" gorm:"column:active_master_url"`
+	EndpointSyncState   string   `json:"endpointSyncState,omitempty" gorm:"column:endpoint_sync_state"`
+	EndpointSyncError   string   `json:"endpointSyncError,omitempty" gorm:"column:endpoint_sync_error"`
 
 	// Guid is the remote panel's stable self-identifier (its panelGuid),
 	// learned from each heartbeat. It is the globally stable node identity used

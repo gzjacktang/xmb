@@ -81,6 +81,10 @@ var defaultValueMap = map[string]string{
 	"subPath":                     "s",
 	"subNoPort":                   "false",
 	"subURI":                      "",
+	"publicBaseURL":               "",
+	"agentConnectMode":            "direct",
+	"agentDirectHost":             "",
+	"trustCloudflare":             "false",
 }
 
 // SettingService provides business logic for application settings management.
@@ -764,6 +768,10 @@ func (s *SettingService) GetDefaultSettings(_ string) (any, error) {
 		"subPath":          func() (any, error) { return s.GetSubPath() },
 		"subNoPort":        func() (any, error) { return s.GetSubNoPort() },
 		"subURI":           func() (any, error) { return s.GetSubURI() },
+		"publicBaseURL":    func() (any, error) { return s.GetPublicBaseURL() },
+		"agentConnectMode": func() (any, error) { return s.GetAgentConnectMode() },
+		"agentDirectHost":  func() (any, error) { return s.GetAgentDirectHost() },
+		"trustCloudflare":  func() (any, error) { return s.GetTrustCloudflare() },
 		"devChannelEnable": func() (any, error) { return s.GetDevChannelEnable() },
 		"isDevBuild":       func() (any, error) { return config.IsDevBuild(), nil },
 	}
@@ -815,4 +823,36 @@ func (s *SettingService) GetSubURI() (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(strings.TrimSpace(raw), "/"), nil
+}
+
+func (s *SettingService) GetPublicBaseURL() (string, error) {
+	raw, err := s.getString("publicBaseURL")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(strings.TrimSpace(raw), "/"), nil
+}
+
+func (s *SettingService) GetAgentConnectMode() (string, error) {
+	raw, err := s.getString("agentConnectMode")
+	if err != nil {
+		return "direct", err
+	}
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "cdn" {
+		return "cdn", nil
+	}
+	return "direct", nil
+}
+
+func (s *SettingService) GetAgentDirectHost() (string, error) {
+	raw, err := s.getString("agentDirectHost")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(raw), nil
+}
+
+func (s *SettingService) GetTrustCloudflare() (bool, error) {
+	return s.getBool("trustCloudflare")
 }

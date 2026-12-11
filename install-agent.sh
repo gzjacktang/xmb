@@ -36,7 +36,10 @@ esac
 MASTER_URL="${XMB_MASTER_URL:-}"
 NODE_TOKEN="${XMB_NODE_TOKEN:-}"
 CERT_PIN="${XMB_CERT_PIN:-}"
+PIN_EXPLICIT=0
 RELEASE_TAG="${XMB_AGENT_VERSION:-}"
+FALLBACK_URLS=()
+FALLBACK_PINS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -49,8 +52,42 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --pin)
-            CERT_PIN="${2:-}"
+            PIN_EXPLICIT=1
+            pin_val="${2:-}"
+            if [[ "${pin_val,,}" == "none" || -z "$pin_val" ]]; then
+                CERT_PIN=""
+            else
+                CERT_PIN="$pin_val"
+            fi
             shift 2
+            ;;
+        --no-pin)
+            PIN_EXPLICIT=1
+            CERT_PIN=""
+            shift
+            ;;
+        --fallback-master)
+            [[ -n "${2:-}" ]] || fail "--fallback-master requires a URL argument."
+            FALLBACK_URLS+=("$2")
+            FALLBACK_PINS+=("")
+            shift 2
+            ;;
+        --fallback-pin)
+            [[ ${#FALLBACK_URLS[@]} -gt 0 ]] || fail "--fallback-pin must follow --fallback-master."
+            last_idx=$((${#FALLBACK_URLS[@]} - 1))
+            fb_pin_val="${2:-}"
+            if [[ "${fb_pin_val,,}" == "none" || -z "$fb_pin_val" ]]; then
+                FALLBACK_PINS[$last_idx]=""
+            else
+                FALLBACK_PINS[$last_idx]="$fb_pin_val"
+            fi
+            shift 2
+            ;;
+        --fallback-no-pin)
+            [[ ${#FALLBACK_URLS[@]} -gt 0 ]] || fail "--fallback-no-pin must follow --fallback-master."
+            last_idx=$((${#FALLBACK_URLS[@]} - 1))
+            FALLBACK_PINS[$last_idx]=""
+            shift
             ;;
         --version)
             RELEASE_TAG="${2:-}"
@@ -72,7 +109,7 @@ fi
 if [[ -z "$NODE_TOKEN" && -r "${CONF_DIR}/agent.json" ]]; then
     NODE_TOKEN=$(sed -n 's/.*"nodeToken"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${CONF_DIR}/agent.json" | head -n1)
 fi
-if [[ -z "$CERT_PIN" && -r "${CONF_DIR}/agent.json" ]]; then
+if [[ "$PIN_EXPLICIT" -eq 0 && -z "$CERT_PIN" && -r "${CONF_DIR}/agent.json" ]]; then
     CERT_PIN=$(sed -n 's/.*"certSha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${CONF_DIR}/agent.json" | head -n1)
 fi
 
@@ -82,7 +119,7 @@ fi
 if [[ -z "$NODE_TOKEN" && -t 0 ]]; then
     read -rp "Node Token (xmbt_...): " NODE_TOKEN
 fi
-if [[ -z "$CERT_PIN" && -t 0 ]]; then
+if [[ "$PIN_EXPLICIT" -eq 0 && -z "$CERT_PIN" && -t 0 ]]; then
     read -rp "Optional Master TLS SHA-256 Pin (leave blank for system CA): " CERT_PIN
 fi
 
@@ -223,13 +260,28 @@ WantedBy=multi-user.target
 EOF
 fi
 
+FALLBACKS_JSON=""
+if [[ ${#FALLBACK_URLS[@]} -gt 0 ]]; then
+    FALLBACKS_JSON=$'  "fallbacks": [\n'
+    for i in "${!FALLBACK_URLS[@]}"; do
+        fb_url=$(json_escape "${FALLBACK_URLS[$i]}")
+        fb_pin=$(json_escape "${FALLBACK_PINS[$i]}")
+        sep=","
+        if [[ $i -eq $((${#FALLBACK_URLS[@]} - 1)) ]]; then
+            sep=""
+        fi
+        FALLBACKS_JSON+="    {\"masterUrl\": \"${fb_url}\", \"certSha256\": \"${fb_pin}\"}${sep}"$'\n'
+    done
+    FALLBACKS_JSON+=$'  ],\n'
+fi
+
 TMP_CONF="${CONF_DIR}/.agent.json.tmp.$$"
 cat > "$TMP_CONF" <<EOF
 {
   "masterUrl": "$(json_escape "$MASTER_URL")",
   "nodeToken": "$(json_escape "$NODE_TOKEN")",
   "certSha256": "$(json_escape "$CERT_PIN")",
-  "xrayBin": "${AGENT_DIR}/bin/xray-linux-amd64",
+${FALLBACKS_JSON}  "xrayBin": "${AGENT_DIR}/bin/xray-linux-amd64",
   "assetDir": "${AGENT_DIR}/bin",
   "xrayConfigPath": "${CONF_DIR}/config.json",
   "statePath": "${CONF_DIR}/state.json"

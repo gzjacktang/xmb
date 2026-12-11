@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -196,11 +197,30 @@ func (s *NodeService) MergedAgentLiveTraffic() ([]*xray.Traffic, []*xray.ClientT
 }
 
 type AgentNodeProvisionResult struct {
-	Node           *model.Node `json:"node"`
-	NodeToken      string      `json:"nodeToken,omitempty" example:"xmbt_0123456789abcdef0123456789abcdef0123456789abcdef"`
-	MasterWsUrl    string      `json:"masterWsUrl" example:"wss://panel.example.com:2053/xmb-agent/ws"`
-	CertSha256     string      `json:"certSha256,omitempty" example:"AbCdEf0123456789+/=="`
-	InstallCommand string      `json:"installCommand" example:"curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'"`
+	Node               *model.Node                 `json:"node"`
+	NodeToken          string                      `json:"nodeToken,omitempty" example:"xmbt_0123456789abcdef0123456789abcdef0123456789abcdef"`
+	MasterWsUrl        string                      `json:"masterWsUrl" example:"wss://panel.example.com:2053/xmb-agent/ws"`
+	CertSha256         string                      `json:"certSha256,omitempty" example:"AbCdEf0123456789+/=="`
+	InstallCommand     string                      `json:"installCommand" example:"curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'"`
+	ConnectMode        string                      `json:"connectMode" example:"direct"`
+	UsePin             bool                        `json:"usePin" example:"true"`
+	Fallbacks          []agentproto.MasterEndpoint `json:"fallbacks,omitempty"`
+	CloudflareDetected bool                        `json:"cloudflareDetected" example:"false"`
+}
+
+type AgentEndpointsBatchItem struct {
+	NodeID   int    `json:"nodeId"`
+	NodeName string `json:"nodeName"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+}
+
+type AgentEndpointsBatchResult struct {
+	Updated     int                       `json:"updated"`
+	Unsupported int                       `json:"unsupported"`
+	Failed      int                       `json:"failed"`
+	Offline     int                       `json:"offline"`
+	Items       []AgentEndpointsBatchItem `json:"items"`
 }
 
 func (s *NodeService) CreateAgentNode(in NodeFormInput, reqHost string, reqTLS bool) (*AgentNodeProvisionResult, error) {
@@ -485,26 +505,38 @@ func (s *NodeService) AuthenticateAgentToken(plainToken string) (*model.Node, er
 }
 
 func (s *NodeService) buildProvisionResult(n *model.Node, plainToken string, reqHost string, reqTLS bool) *AgentNodeProvisionResult {
-	wsURL := s.resolveMasterAgentWSURL(reqHost, reqTLS)
-	pin := s.readMasterCertPin()
+	mode, primary, fallbacks := s.ResolveAgentEndpoints(reqHost, reqTLS)
 	tok := plainToken
 	if tok == "" {
 		tok = "<NODE_TOKEN>"
 	}
 	cmd := fmt.Sprintf("curl -fsSL %s | sudo bash -s -- --master %s --token %s",
 		agentInstallScriptURL,
-		shellSingleQuote(wsURL),
+		shellSingleQuote(primary.MasterURL),
 		shellSingleQuote(tok),
 	)
-	if pin != "" {
-		cmd += " --pin " + shellSingleQuote(pin)
+	if primary.CertSha256 != "" {
+		cmd += " --pin " + shellSingleQuote(primary.CertSha256)
+	} else if mode == "cdn" {
+		cmd += " --no-pin"
+	}
+	for _, fb := range fallbacks {
+		cmd += " --fallback-master " + shellSingleQuote(fb.MasterURL)
+		if fb.CertSha256 != "" {
+			cmd += " --fallback-pin " + shellSingleQuote(fb.CertSha256)
+		} else {
+			cmd += " --fallback-no-pin"
+		}
 	}
 	return &AgentNodeProvisionResult{
 		Node:           n,
 		NodeToken:      plainToken,
-		MasterWsUrl:    wsURL,
-		CertSha256:     pin,
+		MasterWsUrl:    primary.MasterURL,
+		CertSha256:     primary.CertSha256,
 		InstallCommand: cmd,
+		ConnectMode:    mode,
+		UsePin:         primary.CertSha256 != "",
+		Fallbacks:      fallbacks,
 	}
 }
 
@@ -512,42 +544,98 @@ func shellSingleQuote(val string) string {
 	return "'" + strings.ReplaceAll(val, "'", "'\\''") + "'"
 }
 
-func (s *NodeService) resolveMasterAgentWSURL(reqHost string, reqTLS bool) string {
+func (s *NodeService) ResolveAgentEndpoints(reqHost string, reqTLS bool) (string, agentproto.MasterEndpoint, []agentproto.MasterEndpoint) {
 	settings := SettingService{}
-	certFile, _ := settings.GetCertFile()
-	keyFile, _ := settings.GetKeyFile()
-	hasCert := strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != ""
-
-	scheme := "ws"
-	if hasCert || reqTLS {
-		scheme = "wss"
-	}
-
-	hostPort := strings.TrimSpace(reqHost)
+	mode, _ := settings.GetAgentConnectMode()
+	publicBaseURL, _ := settings.GetPublicBaseURL()
+	agentDirectHost, _ := settings.GetAgentDirectHost()
 	webDomain, _ := settings.GetWebDomain()
 	panelPort, _ := settings.GetPort()
-	if strings.TrimSpace(webDomain) != "" {
-		normHost, err := netsafe.NormalizeHost(webDomain)
-		if err == nil && normHost != "" {
-			if panelPort > 0 && !isDefaultPortForWSScheme(scheme, panelPort) {
-				hostPort = net.JoinHostPort(normHost, strconv.Itoa(panelPort))
+	certFile, _ := settings.GetCertFile()
+	keyFile, _ := settings.GetKeyFile()
+	basePath, _ := settings.GetBasePath()
+	agentPath, _ := settings.GetAgentPath()
+
+	prefix := normalizeBasePath(basePath)
+	hasCert := strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != ""
+	pin := s.readMasterCertPin()
+
+	var cdnEp agentproto.MasterEndpoint
+	var cdnHost string
+	hasCDN := false
+	if parsedBase, err := url.Parse(strings.TrimSpace(publicBaseURL)); err == nil &&
+		(parsedBase.Scheme == "http" || parsedBase.Scheme == "https") &&
+		parsedBase.Host != "" &&
+		parsedBase.Hostname() != "" {
+		wsScheme := "ws"
+		if strings.EqualFold(parsedBase.Scheme, "https") {
+			wsScheme = "wss"
+		}
+		cdnEp = agentproto.MasterEndpoint{
+			MasterURL:  fmt.Sprintf("%s://%s%s%s/ws", wsScheme, parsedBase.Host, prefix, agentPath),
+			CertSha256: "",
+		}
+		cdnHost = strings.ToLower(strings.TrimSpace(parsedBase.Hostname()))
+		hasCDN = true
+	}
+
+	directScheme := "ws"
+	if hasCert || reqTLS {
+		directScheme = "wss"
+	}
+	directHostCandidate := strings.TrimSpace(agentDirectHost)
+	if directHostCandidate == "" {
+		directHostCandidate = strings.TrimSpace(webDomain)
+	}
+	directHostPort := strings.TrimSpace(reqHost)
+	if directHostCandidate != "" {
+		if normHost, err := netsafe.NormalizeHost(directHostCandidate); err == nil && normHost != "" {
+			if panelPort > 0 && !isDefaultPortForWSScheme(directScheme, panelPort) {
+				directHostPort = net.JoinHostPort(normHost, strconv.Itoa(panelPort))
 			} else {
-				hostPort = normHost
+				directHostPort = normHost
 			}
 		}
 	}
-	if hostPort == "" {
+	if directHostPort == "" {
 		if panelPort > 0 {
-			hostPort = net.JoinHostPort("127.0.0.1", strconv.Itoa(panelPort))
+			directHostPort = net.JoinHostPort("127.0.0.1", strconv.Itoa(panelPort))
 		} else {
-			hostPort = "127.0.0.1:2053"
+			directHostPort = "127.0.0.1:2053"
+		}
+	}
+	directEp := agentproto.MasterEndpoint{
+		MasterURL:  fmt.Sprintf("%s://%s%s%s/ws", directScheme, directHostPort, prefix, agentPath),
+		CertSha256: pin,
+	}
+
+	hasExplicitDirectForCDN := false
+	if strings.TrimSpace(agentDirectHost) != "" {
+		hasExplicitDirectForCDN = true
+	} else if wd := strings.TrimSpace(webDomain); wd != "" && cdnHost != "" {
+		if normWD, err := netsafe.NormalizeHost(wd); err == nil && normWD != "" && !strings.EqualFold(normWD, cdnHost) {
+			hasExplicitDirectForCDN = true
 		}
 	}
 
-	basePath, _ := settings.GetBasePath()
-	agentPath, _ := settings.GetAgentPath()
-	prefix := normalizeBasePath(basePath)
-	return fmt.Sprintf("%s://%s%s%s/ws", scheme, hostPort, prefix, agentPath)
+	if mode == "cdn" && hasCDN {
+		var fallbacks []agentproto.MasterEndpoint
+		if hasExplicitDirectForCDN && (directEp.MasterURL != cdnEp.MasterURL || directEp.CertSha256 != cdnEp.CertSha256) {
+			fallbacks = []agentproto.MasterEndpoint{directEp}
+		}
+		return "cdn", cdnEp, fallbacks
+	}
+
+	var fallbacks []agentproto.MasterEndpoint
+	if hasCDN && (cdnEp.MasterURL != directEp.MasterURL || cdnEp.CertSha256 != directEp.CertSha256) {
+		fallbacks = []agentproto.MasterEndpoint{cdnEp}
+	}
+	return "direct", directEp, fallbacks
+}
+
+func (s *NodeService) resolveMasterAgentWSURL(reqHost string, reqTLS bool) string {
+	_, primary, _ := s.ResolveAgentEndpoints(reqHost, reqTLS)
+	return primary.MasterURL
 }
 
 func isDefaultPortForWSScheme(scheme string, port int) bool {
@@ -596,6 +684,9 @@ func (s *NodeService) HandleAgentHello(_ context.Context, nodeID int, remoteIP s
 	if hello.FirewallHash != "" {
 		updates["fw_applied_hash"] = hello.FirewallHash
 	}
+	if strings.TrimSpace(hello.ActiveMasterURL) != "" {
+		updates["active_master_url"] = strings.TrimSpace(hello.ActiveMasterURL)
+	}
 	if hello.NodeGuid != "" {
 		updates["guid"] = hello.NodeGuid
 		s.warnOnDuplicateGuid(nodeID, hello.NodeGuid)
@@ -642,6 +733,9 @@ func (s *NodeService) HandleAgentHeartbeat(_ context.Context, nodeID int, remote
 	}
 	if hb.FirewallHash != "" {
 		updates["fw_applied_hash"] = hb.FirewallHash
+	}
+	if strings.TrimSpace(hb.ActiveMasterURL) != "" {
+		updates["active_master_url"] = strings.TrimSpace(hb.ActiveMasterURL)
 	}
 	if hb.NodeGuid != "" {
 		updates["guid"] = hb.NodeGuid
@@ -823,6 +917,127 @@ func (s *NodeService) UpgradeAgentXray(ctx context.Context, nodeID int, version 
 	}
 	s.BroadcastNodesIfConnected()
 	return updated, nil
+}
+
+const agentEndpointUnsupportedMsg = "该 Agent 版本过旧，不支持在线切换接入地址，请在被控 VPS 上重跑一次安装命令"
+
+func (s *NodeService) UpdateAgentMasterEndpoints(ctx context.Context, nodeID int, reqHost string, reqTLS bool) (*model.Node, error) {
+	node, err := s.GetById(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node.IsLocal() || node.IsExternal() {
+		return nil, common.NewError("该节点类型不支持下发 Agent 接入地址")
+	}
+	hub := agenthub.GetGlobal()
+	if hub == nil || !hub.IsOnline(nodeID) {
+		return nil, common.NewError("node agent is offline")
+	}
+
+	_, primary, fallbacks := s.ResolveAgentEndpoints(reqHost, reqTLS)
+	req := agentproto.UpdateMasterEndpointsRequest{
+		MasterURL:  primary.MasterURL,
+		CertSha256: primary.CertSha256,
+		Fallbacks:  fallbacks,
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+	}
+
+	var res agentproto.UpdateMasterEndpointsResult
+	callErr := hub.Call(ctx, nodeID, agentproto.MethodUpdateMasterEndpoints, req, &res)
+	db := database.GetDB()
+	switch {
+	case callErr != nil && strings.Contains(callErr.Error(), "unsupported method"):
+		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Updates(map[string]any{
+			"endpoint_sync_state": "unsupported",
+			"endpoint_sync_error": agentEndpointUnsupportedMsg,
+		}).Error
+		s.BroadcastNodesIfConnected()
+		return nil, common.NewError(agentEndpointUnsupportedMsg)
+	case callErr != nil:
+		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Updates(map[string]any{
+			"endpoint_sync_state": "failed",
+			"endpoint_sync_error": callErr.Error(),
+		}).Error
+		s.BroadcastNodesIfConnected()
+		return nil, callErr
+	default:
+		updates := map[string]any{
+			"endpoint_sync_state": "",
+			"endpoint_sync_error": "",
+		}
+		if strings.TrimSpace(res.ActiveMasterURL) != "" {
+			updates["active_master_url"] = strings.TrimSpace(res.ActiveMasterURL)
+		}
+		_ = db.Model(model.Node{}).Where("id = ?", nodeID).Updates(updates).Error
+	}
+
+	updated, getErr := s.GetById(nodeID)
+	if getErr != nil {
+		return nil, getErr
+	}
+	if updated.InboundTags == nil {
+		updated.InboundTags = []string{}
+	}
+	s.BroadcastNodesIfConnected()
+	return updated, nil
+}
+
+func (s *NodeService) UpdateAllOnlineAgentsMasterEndpoints(ctx context.Context, reqHost string, reqTLS bool) (*AgentEndpointsBatchResult, error) {
+	nodes, err := s.GetAll()
+	if err != nil {
+		return nil, err
+	}
+	hub := agenthub.GetGlobal()
+	result := &AgentEndpointsBatchResult{
+		Items: make([]AgentEndpointsBatchItem, 0),
+	}
+	for _, n := range nodes {
+		if n == nil || !n.IsAgent() {
+			continue
+		}
+		if !n.Enable || hub == nil || !hub.IsOnline(n.Id) {
+			result.Offline++
+			result.Items = append(result.Items, AgentEndpointsBatchItem{
+				NodeID:   n.Id,
+				NodeName: n.Name,
+				Status:   "offline",
+			})
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		_, callErr := s.UpdateAgentMasterEndpoints(callCtx, n.Id, reqHost, reqTLS)
+		cancel()
+		switch {
+		case callErr == nil:
+			result.Updated++
+			result.Items = append(result.Items, AgentEndpointsBatchItem{
+				NodeID:   n.Id,
+				NodeName: n.Name,
+				Status:   "updated",
+			})
+		case strings.Contains(callErr.Error(), "重跑一次安装命令"):
+			result.Unsupported++
+			result.Items = append(result.Items, AgentEndpointsBatchItem{
+				NodeID:   n.Id,
+				NodeName: n.Name,
+				Status:   "unsupported",
+				Error:    callErr.Error(),
+			})
+		default:
+			result.Failed++
+			result.Items = append(result.Items, AgentEndpointsBatchItem{
+				NodeID:   n.Id,
+				NodeName: n.Name,
+				Status:   "failed",
+				Error:    callErr.Error(),
+			})
+		}
+	}
+	return result, nil
 }
 
 func (s *NodeService) checkAndTriggerAgentConvergence(nodeID int, agentAppliedRev int64) {

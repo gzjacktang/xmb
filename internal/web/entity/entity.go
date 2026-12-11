@@ -44,9 +44,13 @@ type AllSetting struct {
 	RestartXrayOnClientDisable  bool   `json:"restartXrayOnClientDisable" form:"restartXrayOnClientDisable"`
 	AgentAutoUpgrade            bool   `json:"agentAutoUpgrade" form:"agentAutoUpgrade"`
 
-	SubPath   string `json:"subPath" form:"subPath"`
-	SubNoPort bool   `json:"subNoPort" form:"subNoPort"`
-	SubURI    string `json:"subURI" form:"subURI"`
+	SubPath          string `json:"subPath" form:"subPath"`
+	SubNoPort        bool   `json:"subNoPort" form:"subNoPort"`
+	SubURI           string `json:"subURI" form:"subURI"`
+	PublicBaseURL    string `json:"publicBaseURL" form:"publicBaseURL"`
+	AgentConnectMode string `json:"agentConnectMode" form:"agentConnectMode"`
+	AgentDirectHost  string `json:"agentDirectHost" form:"agentDirectHost"`
+	TrustCloudflare  bool   `json:"trustCloudflare" form:"trustCloudflare"`
 
 	WarpUpdateInterval int `json:"warpUpdateInterval" form:"warpUpdateInterval" validate:"gte=0"`
 }
@@ -70,6 +74,12 @@ func pathHasForbiddenChar(s string) bool {
 
 func normalizeDomain(name, value string) (string, error) {
 	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+	if strings.HasPrefix(domain, "[") && strings.HasSuffix(domain, "]") {
+		inner := domain[1 : len(domain)-1]
+		if net.ParseIP(inner) != nil {
+			return inner, nil
+		}
+	}
 	if domain == "" || net.ParseIP(domain) != nil {
 		return domain, nil
 	}
@@ -85,6 +95,7 @@ func (s *AllSetting) CheckValid() error {
 		value *string
 	}{
 		{"web domain", &s.WebDomain},
+		{"agent direct host", &s.AgentDirectHost},
 	} {
 		domain, err := normalizeDomain(d.name, *d.value)
 		if err != nil {
@@ -159,6 +170,40 @@ func (s *AllSetting) CheckValid() error {
 	} else {
 		s.SubURI = ""
 	}
+
+	publicBase := strings.TrimSpace(s.PublicBaseURL)
+	if publicBase != "" {
+		parsedBase, parseErr := url.Parse(publicBase)
+		if parseErr != nil ||
+			(parsedBase.Scheme != "http" && parsedBase.Scheme != "https") ||
+			parsedBase.Host == "" ||
+			parsedBase.Hostname() == "" ||
+			parsedBase.User != nil ||
+			parsedBase.RawQuery != "" ||
+			parsedBase.Fragment != "" ||
+			strings.TrimRight(parsedBase.Path, "/") != "" {
+			return common.NewError("面板对外地址需为 http(s)://主机[:端口] 格式，不能包含路径、认证信息或查询参数:", publicBase)
+		}
+		cleanBase := &url.URL{
+			Scheme: strings.ToLower(parsedBase.Scheme),
+			Host:   parsedBase.Host,
+		}
+		s.PublicBaseURL = strings.TrimRight(cleanBase.String(), "/")
+	} else {
+		s.PublicBaseURL = ""
+	}
+
+	connectMode := strings.ToLower(strings.TrimSpace(s.AgentConnectMode))
+	if connectMode == "" {
+		connectMode = "direct"
+	}
+	if connectMode != "direct" && connectMode != "cdn" {
+		return common.NewError("Agent 接入模式仅支持 direct 或 cdn:", s.AgentConnectMode)
+	}
+	if connectMode == "cdn" && s.PublicBaseURL == "" {
+		return common.NewError("选择「经 CDN / 反代」模式前，请先填写面板对外地址（publicBaseURL）")
+	}
+	s.AgentConnectMode = connectMode
 
 	for cidr := range strings.SplitSeq(s.TrustedProxyCIDRs, ",") {
 		cidr = strings.TrimSpace(cidr)

@@ -16,11 +16,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// getRemoteIp extracts the real IP address from the request headers or remote address.
 func getRemoteIp(c *gin.Context) string {
 	remoteIP, ok := extractTrustedIP(c.Request.RemoteAddr)
 	if !ok {
 		return "unknown"
+	}
+
+	if trustCloudflareEnabled() && isCloudflareIP(remoteIP) {
+		if cfIP, hasCF := extractTrustedIP(c.GetHeader("CF-Connecting-IP")); hasCF {
+			return cfIP
+		}
+		return remoteIP
 	}
 
 	if !isTrustedProxy(remoteIP) {
@@ -58,7 +64,13 @@ func forwardedForClient(xff string) (string, bool) {
 
 func isTrustedForwardedRequest(c *gin.Context) bool {
 	remoteIP, ok := extractTrustedIP(c.Request.RemoteAddr)
-	return ok && isTrustedProxy(remoteIP)
+	if !ok {
+		return false
+	}
+	if trustCloudflareEnabled() && isCloudflareIP(remoteIP) {
+		return true
+	}
+	return isTrustedProxy(remoteIP)
 }
 
 func isTrustedProxy(ip string) bool {

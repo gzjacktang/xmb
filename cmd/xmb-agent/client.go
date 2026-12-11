@@ -6,12 +6,16 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,28 +27,43 @@ import (
 )
 
 const (
-	heartbeatInterval = 10 * time.Second
-	trafficInterval   = 5 * time.Second
-	probeInterval     = 30 * time.Second
-	readDeadlineWait  = 50 * time.Second
-	writeDeadlineWait = 15 * time.Second
-	maxAgentFrameSize = 32 << 20
+	heartbeatInterval        = 10 * time.Second
+	trafficInterval          = 5 * time.Second
+	probeInterval            = 30 * time.Second
+	readDeadlineWait         = 50 * time.Second
+	writeDeadlineWait        = 15 * time.Second
+	maxAgentFrameSize        = 32 << 20
+	primaryFailoverThreshold = 3
+)
+
+var (
+	primaryRetryInterval   = 10 * time.Minute
+	endpointProbeTimeout   = 15 * time.Second
+	endpointReconnectDelay = 300 * time.Millisecond
 )
 
 type AgentClient struct {
 	cfg        *AgentConfig
+	configPath string
 	supervisor *XraySupervisor
 	upgrader   *AgentUpgrader
 	hostOS     string
+
+	cfgMu            sync.RWMutex
+	activeMasterURL  string
+	sessCancelMu     sync.Mutex
+	sessCancel       context.CancelFunc
+	endpointsUpdated atomic.Bool
 
 	trafficMu     sync.Mutex
 	pendingSample *agentproto.TrafficSamplePayload
 	lastHadOnline bool
 }
 
-func NewAgentClient(cfg *AgentConfig, sup *XraySupervisor, upgrader *AgentUpgrader) *AgentClient {
+func NewAgentClient(cfg *AgentConfig, configPath string, sup *XraySupervisor, upgrader *AgentUpgrader) *AgentClient {
 	return &AgentClient{
 		cfg:        cfg,
+		configPath: configPath,
 		supervisor: sup,
 		upgrader:   upgrader,
 		hostOS:     detectHostOS(),
@@ -81,32 +100,100 @@ func detectHostOS() string {
 	return runtime.GOOS + "/" + runtime.GOARCH
 }
 
+func (c *AgentClient) snapshotEndpoints() []agentproto.MasterEndpoint {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	eps := make([]agentproto.MasterEndpoint, 0, 1+len(c.cfg.Fallbacks))
+	eps = append(eps, agentproto.MasterEndpoint{
+		MasterURL:  c.cfg.MasterURL,
+		CertSha256: c.cfg.CertSha256,
+	})
+	eps = append(eps, c.cfg.Fallbacks...)
+	return eps
+}
+
+func (c *AgentClient) currentActiveMasterURL() string {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	if c.activeMasterURL != "" {
+		return c.activeMasterURL
+	}
+	return c.cfg.MasterURL
+}
+
+func (c *AgentClient) setActiveMasterURL(raw string) {
+	c.cfgMu.Lock()
+	c.activeMasterURL = raw
+	c.cfgMu.Unlock()
+}
+
+func (c *AgentClient) setSessionCancel(fn context.CancelFunc) {
+	c.sessCancelMu.Lock()
+	c.sessCancel = fn
+	c.sessCancelMu.Unlock()
+}
+
+func (c *AgentClient) cancelActiveSession() {
+	c.sessCancelMu.Lock()
+	fn := c.sessCancel
+	c.sessCancelMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 func (c *AgentClient) Run(ctx context.Context) error {
-	tlsCfg, err := agentproto.BuildMasterTLSConfig(c.cfg.CertSha256)
-	if err != nil {
-		return err
-	}
-
-	dialer := websocket.Dialer{
-		HandshakeTimeout:  15 * time.Second,
-		ReadBufferSize:    65536,
-		WriteBufferSize:   65536,
-		EnableCompression: true,
-		TLSClientConfig:   tlsCfg,
-	}
-
+	endpointIdx := 0
+	consecutiveFails := 0
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		err := c.connectAndServe(ctx, &dialer)
+		eps := c.snapshotEndpoints()
+		if len(eps) == 0 {
+			return errors.New("no master endpoints configured")
+		}
+		if endpointIdx >= len(eps) {
+			endpointIdx = 0
+		}
+		ep := eps[endpointIdx]
+		isFallback := endpointIdx > 0
+
+		connected, switchToPrimary, err := c.connectAndServeEndpoint(ctx, ep, isFallback)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if err != nil {
-			log.Printf("xmb-agent: session disconnected: %v", err)
+		if c.endpointsUpdated.Swap(false) {
+			endpointIdx = 0
+			consecutiveFails = 0
+			attempt = 0
+			continue
 		}
+		if switchToPrimary {
+			log.Printf("xmb-agent: primary master reachable again, switching back to primary endpoint")
+			endpointIdx = 0
+			consecutiveFails = 0
+			attempt = 0
+			continue
+		}
+		if err != nil {
+			log.Printf("xmb-agent: session disconnected (%s): %v", ep.MasterURL, err)
+		}
+		if connected {
+			consecutiveFails = 0
+			attempt = 0
+		} else {
+			consecutiveFails++
+			if len(eps) > 1 && consecutiveFails >= primaryFailoverThreshold {
+				endpointIdx = (endpointIdx + 1) % len(eps)
+				consecutiveFails = 0
+				attempt = 0
+				log.Printf("xmb-agent: failed %d times on %s, switching to %s", primaryFailoverThreshold, ep.MasterURL, eps[endpointIdx].MasterURL)
+				continue
+			}
+		}
+
 		backoff := computeBackoff(attempt)
 		attempt++
 		timer := time.NewTimer(backoff)
@@ -119,21 +206,34 @@ func (c *AgentClient) Run(ctx context.Context) error {
 	}
 }
 
-func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dialer) error {
+func (c *AgentClient) connectAndServeEndpoint(ctx context.Context, ep agentproto.MasterEndpoint, isFallback bool) (connected bool, switchToPrimary bool, err error) {
+	tlsCfg, err := agentproto.BuildMasterTLSConfig(ep.CertSha256)
+	if err != nil {
+		return false, false, err
+	}
+	dialer := websocket.Dialer{
+		HandshakeTimeout:  15 * time.Second,
+		ReadBufferSize:    65536,
+		WriteBufferSize:   65536,
+		EnableCompression: true,
+		TLSClientConfig:   tlsCfg,
+	}
+
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer "+strings.TrimSpace(c.cfg.NodeToken))
 	headers.Set("User-Agent", "xmb-agent/"+config.GetPanelVersion())
 
 	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	conn, resp, err := dialer.DialContext(dialCtx, c.cfg.MasterURL, headers)
+	conn, resp, err := dialer.DialContext(dialCtx, ep.MasterURL, headers)
 	cancel()
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return err
+		return false, false, err
 	}
-	log.Printf("xmb-agent: connected to master %s", c.cfg.MasterURL)
+	c.setActiveMasterURL(ep.MasterURL)
+	log.Printf("xmb-agent: connected to master %s", ep.MasterURL)
 
 	var writeMu sync.Mutex
 	writeFrame := func(data []byte) error {
@@ -157,7 +257,9 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 	})
 
 	sessCtx, sessCancel := context.WithCancel(ctx)
+	c.setSessionCancel(sessCancel)
 	defer func() {
+		c.setSessionCancel(nil)
 		sessCancel()
 		writeMu.Lock()
 		_ = conn.Close()
@@ -172,9 +274,18 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 	}()
 
 	if err := c.sendHello(writeFrame); err != nil {
-		return err
+		return false, false, err
 	}
+	connected = true
 	_ = c.flushPendingTraffic(writeFrame)
+
+	var wantPrimary atomic.Bool
+	if isFallback {
+		go c.primaryProbeLoop(sessCtx, ep, func() {
+			wantPrimary.Store(true)
+			sessCancel()
+		})
+	}
 
 	go c.watchSessionStable(sessCtx)
 	go c.heartbeatLoop(sessCtx, writeFrame)
@@ -184,7 +295,7 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
-			return err
+			return connected, wantPrimary.Load(), err
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(readDeadlineWait))
 
@@ -202,6 +313,161 @@ func (c *AgentClient) connectAndServe(ctx context.Context, dialer *websocket.Dia
 			}
 		}
 	}
+}
+
+func (c *AgentClient) primaryProbeLoop(ctx context.Context, current agentproto.MasterEndpoint, onPrimaryReady func()) {
+	ticker := time.NewTicker(primaryRetryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			eps := c.snapshotEndpoints()
+			if len(eps) == 0 {
+				continue
+			}
+			primary := eps[0]
+			if primary.MasterURL == current.MasterURL && primary.CertSha256 == current.CertSha256 {
+				continue
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, endpointProbeTimeout)
+			err := c.probeMasterEndpoint(probeCtx, primary)
+			cancel()
+			if err == nil {
+				onPrimaryReady()
+				return
+			}
+		}
+	}
+}
+
+func wsURLToHTTPURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "wss":
+		u.Scheme = "https"
+	case "ws":
+		u.Scheme = "http"
+	default:
+		return "", fmt.Errorf("masterUrl must use wss:// or ws://, got %q", raw)
+	}
+	if u.Host == "" {
+		return "", fmt.Errorf("masterUrl missing host: %q", raw)
+	}
+	return u.String(), nil
+}
+
+func (c *AgentClient) probeMasterEndpoint(ctx context.Context, ep agentproto.MasterEndpoint) error {
+	httpURL, err := wsURLToHTTPURL(ep.MasterURL)
+	if err != nil {
+		return err
+	}
+	tlsCfg, err := agentproto.BuildMasterTLSConfig(ep.CertSha256)
+	if err != nil {
+		return err
+	}
+	transport := &http.Transport{
+		TLSClientConfig:     tlsCfg,
+		TLSHandshakeTimeout: 10 * time.Second,
+		DisableKeepAlives:   true,
+	}
+	defer transport.CloseIdleConnections()
+
+	httpClient := &http.Client{
+		Transport: transport,
+		Timeout:   endpointProbeTimeout,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(c.cfg.NodeToken))
+	req.Header.Set("User-Agent", "xmb-agent/"+config.GetPanelVersion())
+	req.Header.Set("X-XMB-Agent-Probe", "1")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	return fmt.Errorf("probe %s returned HTTP %d", ep.MasterURL, resp.StatusCode)
+}
+
+func (c *AgentClient) updateMasterEndpoints(req agentproto.UpdateMasterEndpointsRequest) (*agentproto.UpdateMasterEndpointsResult, error) {
+	primaryURL := strings.TrimSpace(req.MasterURL)
+	primaryPin := strings.TrimSpace(req.CertSha256)
+	if primaryURL == "" {
+		return nil, errors.New("masterUrl is required")
+	}
+	if _, err := wsURLToHTTPURL(primaryURL); err != nil {
+		return nil, err
+	}
+	if _, err := agentproto.BuildMasterTLSConfig(primaryPin); err != nil {
+		return nil, fmt.Errorf("invalid certSha256: %w", err)
+	}
+
+	cleanFallbacks := make([]agentproto.MasterEndpoint, 0, len(req.Fallbacks))
+	for _, fb := range req.Fallbacks {
+		fbURL := strings.TrimSpace(fb.MasterURL)
+		if fbURL == "" {
+			continue
+		}
+		if _, err := wsURLToHTTPURL(fbURL); err != nil {
+			return nil, fmt.Errorf("invalid fallback %q: %w", fbURL, err)
+		}
+		fbPin := strings.TrimSpace(fb.CertSha256)
+		if _, err := agentproto.BuildMasterTLSConfig(fbPin); err != nil {
+			return nil, fmt.Errorf("invalid fallback certSha256 for %s: %w", fbURL, err)
+		}
+		cleanFallbacks = append(cleanFallbacks, agentproto.MasterEndpoint{
+			MasterURL:  fbURL,
+			CertSha256: fbPin,
+		})
+	}
+
+	probeCtx, cancel := context.WithTimeout(context.Background(), endpointProbeTimeout)
+	defer cancel()
+	if err := c.probeMasterEndpoint(probeCtx, agentproto.MasterEndpoint{
+		MasterURL:  primaryURL,
+		CertSha256: primaryPin,
+	}); err != nil {
+		return nil, fmt.Errorf("新接入地址试连失败（已保留旧配置）: %w", err)
+	}
+
+	c.cfgMu.Lock()
+	nextCfg := *c.cfg
+	nextCfg.MasterURL = primaryURL
+	nextCfg.CertSha256 = primaryPin
+	nextCfg.Fallbacks = cleanFallbacks
+	if c.configPath != "" {
+		if err := atomicWriteJSON(c.configPath, nextCfg, 0o600); err != nil {
+			c.cfgMu.Unlock()
+			return nil, fmt.Errorf("failed to persist agent.json: %w", err)
+		}
+	}
+	c.cfg.MasterURL = primaryURL
+	c.cfg.CertSha256 = primaryPin
+	c.cfg.Fallbacks = cleanFallbacks
+	c.cfgMu.Unlock()
+
+	c.endpointsUpdated.Store(true)
+	go func() {
+		time.Sleep(endpointReconnectDelay)
+		c.cancelActiveSession()
+	}()
+
+	return &agentproto.UpdateMasterEndpointsResult{
+		ActiveMasterURL: primaryURL,
+		Reconnecting:    true,
+	}, nil
 }
 
 func (c *AgentClient) watchSessionStable(ctx context.Context) {
@@ -240,6 +506,7 @@ func (c *AgentClient) sendHello(writeFrame func([]byte) error) error {
 		FirewallHash:    fwHash,
 		SSHPort:         sshPort,
 		UpgradeError:    c.upgradeError(),
+		ActiveMasterURL: c.currentActiveMasterURL(),
 	}
 	wire, err := agentproto.MarshalEnvelope(agentproto.KindHello, "", "", true, "", hello)
 	if err != nil {
@@ -270,6 +537,7 @@ func (c *AgentClient) heartbeatLoop(ctx context.Context, writeFrame func([]byte)
 				FirewallBackend: fwBackend,
 				FirewallHash:    fwHash,
 				SSHPort:         sshPort,
+				ActiveMasterURL: c.currentActiveMasterURL(),
 			}
 			wire, err := agentproto.MarshalEnvelope(agentproto.KindHeartbeat, "", "", true, "", hb)
 			if err != nil {
@@ -427,6 +695,12 @@ func (c *AgentClient) dispatchMethod(method string, raw json.RawMessage) (any, e
 		return c.supervisor.ConfirmFirewall(req)
 	case agentproto.MethodRollbackFirewall:
 		return c.supervisor.RollbackFirewall()
+	case agentproto.MethodUpdateMasterEndpoints:
+		var req agentproto.UpdateMasterEndpointsRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		return c.updateMasterEndpoints(req)
 	default:
 		return nil, errors.New("unsupported method: " + method)
 	}

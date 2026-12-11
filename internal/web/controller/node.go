@@ -45,6 +45,8 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	g.POST("/sync/:id", a.syncNode)
 	g.POST("/installXray/:id", a.installNodeXray)
 	g.POST("/upgradeAgent/:id", a.upgradeNodeAgent)
+	g.POST("/updateMasterEndpoints/:id", a.updateNodeMasterEndpoints)
+	g.POST("/updateMasterEndpointsAll", a.updateAllNodesMasterEndpoints)
 	g.POST("/xraySettings/:id", a.saveNodeXraySettings)
 	g.POST("/testConfig/:id", a.testNodeConfig)
 	g.POST("/testOutbound/:id", a.testNodeOutbound)
@@ -100,6 +102,9 @@ func (a *NodeController) addNode(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if res != nil {
+		res.CloudflareDetected = isCloudflareRequest(c)
 	}
 	jsonMsgObj(c, I18nWeb(c, "pages.nodes.toasts.created"), res, nil)
 }
@@ -168,6 +173,9 @@ func (a *NodeController) rotateToken(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	if res != nil {
+		res.CloudflareDetected = isCloudflareRequest(c)
+	}
 	jsonMsgObj(c, I18nWeb(c, "pages.nodes.toasts.tokenRotated"), res, nil)
 }
 
@@ -182,6 +190,9 @@ func (a *NodeController) getInstallCommand(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if res != nil {
+		res.CloudflareDetected = isCloudflareRequest(c)
 	}
 	jsonObj(c, res, nil)
 }
@@ -287,6 +298,35 @@ func (a *NodeController) upgradeNodeAgent(c *gin.Context) {
 		return
 	}
 	jsonMsgObj(c, "已下发 Agent 升级，节点将自动重启并重连", updated, nil)
+}
+
+func (a *NodeController) updateNodeMasterEndpoints(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	reqHost, reqTLS := requestOriginForAgent(c)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	updated, err := a.nodeService.UpdateAgentMasterEndpoints(ctx, id, reqHost, reqTLS)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsgObj(c, "已下发新接入地址，节点正在重连切换", updated, nil)
+}
+
+func (a *NodeController) updateAllNodesMasterEndpoints(c *gin.Context) {
+	reqHost, reqTLS := requestOriginForAgent(c)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
+	defer cancel()
+	res, err := a.nodeService.UpdateAllOnlineAgentsMasterEndpoints(ctx, reqHost, reqTLS)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonMsgObj(c, "已完成在线节点接入地址批量下发", res, nil)
 }
 
 func (a *NodeController) getNodeXraySettings(c *gin.Context) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mhsanaei/3x-ui/v3/internal/agentproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 )
 
@@ -26,15 +27,16 @@ const (
 )
 
 type AgentConfig struct {
-	MasterURL      string `json:"masterUrl"`
-	NodeToken      string `json:"nodeToken"`
-	CertSha256     string `json:"certSha256,omitempty"`
-	NodeGuid       string `json:"nodeGuid,omitempty"`
-	XrayBin        string `json:"xrayBin,omitempty"`
-	AssetDir       string `json:"assetDir,omitempty"`
-	XrayConfigPath string `json:"xrayConfigPath,omitempty"`
-	StatePath      string `json:"statePath,omitempty"`
-	APIPort        int    `json:"apiPort,omitempty"`
+	MasterURL      string                      `json:"masterUrl"`
+	NodeToken      string                      `json:"nodeToken"`
+	CertSha256     string                      `json:"certSha256,omitempty"`
+	Fallbacks      []agentproto.MasterEndpoint `json:"fallbacks,omitempty"`
+	NodeGuid       string                      `json:"nodeGuid,omitempty"`
+	XrayBin        string                      `json:"xrayBin,omitempty"`
+	AssetDir       string                      `json:"assetDir,omitempty"`
+	XrayConfigPath string                      `json:"xrayConfigPath,omitempty"`
+	StatePath      string                      `json:"statePath,omitempty"`
+	APIPort        int                         `json:"apiPort,omitempty"`
 }
 
 func loadAgentConfig(path string) (*AgentConfig, error) {
@@ -56,6 +58,28 @@ func loadAgentConfig(path string) (*AgentConfig, error) {
 	if !strings.HasPrefix(cfg.MasterURL, "wss://") && !strings.HasPrefix(cfg.MasterURL, "ws://") {
 		return nil, fmt.Errorf("masterUrl must use wss:// or ws://, got %q", cfg.MasterURL)
 	}
+	if _, err := agentproto.BuildMasterTLSConfig(cfg.CertSha256); err != nil {
+		return nil, fmt.Errorf("invalid certSha256 in agent.json: %w", err)
+	}
+	cleanFallbacks := make([]agentproto.MasterEndpoint, 0, len(cfg.Fallbacks))
+	for _, fb := range cfg.Fallbacks {
+		fbURL := strings.TrimSpace(fb.MasterURL)
+		if fbURL == "" {
+			continue
+		}
+		if !strings.HasPrefix(fbURL, "wss://") && !strings.HasPrefix(fbURL, "ws://") {
+			return nil, fmt.Errorf("fallback masterUrl must use wss:// or ws://, got %q", fbURL)
+		}
+		fbPin := strings.TrimSpace(fb.CertSha256)
+		if _, err := agentproto.BuildMasterTLSConfig(fbPin); err != nil {
+			return nil, fmt.Errorf("invalid fallback certSha256 for %s: %w", fbURL, err)
+		}
+		cleanFallbacks = append(cleanFallbacks, agentproto.MasterEndpoint{
+			MasterURL:  fbURL,
+			CertSha256: fbPin,
+		})
+	}
+	cfg.Fallbacks = cleanFallbacks
 	if cfg.NodeToken == "" {
 		return nil, errors.New("nodeToken is required in agent.json")
 	}
@@ -136,7 +160,7 @@ func main() {
 		cancel()
 	}()
 
-	client := NewAgentClient(cfg, sup, upgrader)
+	client := NewAgentClient(cfg, *configPath, sup, upgrader)
 	if err := client.Run(ctx); err != nil {
 		log.Fatalf("xmb-agent: exited with error: %v", err)
 	}

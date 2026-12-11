@@ -87,6 +87,8 @@ func run(root, outDir string) error {
 		{
 			Path: resolveRel(root, "internal/web/service"),
 			StructAllow: setOf(
+				"AgentEndpointsBatchItem",
+				"AgentEndpointsBatchResult",
 				"AgentNodeProvisionResult",
 				"ForwardBulkInput",
 				"ForwardBulkResult",
@@ -117,6 +119,11 @@ func run(root, outDir string) error {
 				"UFWParsedRule",
 			),
 			AliasAllow: setOf(),
+		},
+		{
+			Path:        resolveRel(root, "internal/agentproto"),
+			StructAllow: setOf("MasterEndpoint"),
+			AliasAllow:  setOf(),
 		},
 		{
 			Path:        resolveRel(root, "internal/realityscan"),

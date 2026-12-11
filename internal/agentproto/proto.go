@@ -26,27 +26,28 @@ const (
 	KindClientIPs  = "client_ips"
 	KindProbe      = "probe"
 
-	MethodSyncConfig       = "sync_config"
-	MethodAddInbound       = "add_inbound"
-	MethodDelInbound       = "del_inbound"
-	MethodUpdateInbound    = "update_inbound"
-	MethodAddUser          = "add_user"
-	MethodRemoveUser       = "remove_user"
-	MethodUpdateUser       = "update_user"
-	MethodDropUsers        = "drop_users"
-	MethodKickUsers        = "kick_users"
-	MethodUpgradeXray      = "upgrade_xray"
-	MethodUpgradeAgent     = "upgrade_agent"
-	MethodRestartXray      = "restart_xray"
-	MethodListTags         = "list_tags"
-	MethodTestConfig       = "test_config"
-	MethodTestOutbound     = "test_outbound"
-	MethodScanReality      = "scan_reality"
-	MethodTailLog          = "tail_log"
-	MethodApplyFirewall    = "apply_firewall"
-	MethodConfirmFirewall  = "confirm_firewall"
-	MethodRollbackFirewall = "rollback_firewall"
-	MethodGetFirewall      = "get_firewall"
+	MethodSyncConfig            = "sync_config"
+	MethodAddInbound            = "add_inbound"
+	MethodDelInbound            = "del_inbound"
+	MethodUpdateInbound         = "update_inbound"
+	MethodAddUser               = "add_user"
+	MethodRemoveUser            = "remove_user"
+	MethodUpdateUser            = "update_user"
+	MethodDropUsers             = "drop_users"
+	MethodKickUsers             = "kick_users"
+	MethodUpgradeXray           = "upgrade_xray"
+	MethodUpgradeAgent          = "upgrade_agent"
+	MethodRestartXray           = "restart_xray"
+	MethodListTags              = "list_tags"
+	MethodTestConfig            = "test_config"
+	MethodTestOutbound          = "test_outbound"
+	MethodScanReality           = "scan_reality"
+	MethodTailLog               = "tail_log"
+	MethodApplyFirewall         = "apply_firewall"
+	MethodConfirmFirewall       = "confirm_firewall"
+	MethodRollbackFirewall      = "rollback_firewall"
+	MethodGetFirewall           = "get_firewall"
+	MethodUpdateMasterEndpoints = "update_master_endpoints"
 )
 
 type Envelope struct {
@@ -72,6 +73,7 @@ type HelloPayload struct {
 	FirewallHash    string   `json:"firewallHash,omitempty"`
 	SSHPort         int      `json:"sshPort,omitempty"`
 	UpgradeError    string   `json:"upgradeError,omitempty"`
+	ActiveMasterURL string   `json:"activeMasterUrl,omitempty"`
 }
 
 type HeartbeatPayload struct {
@@ -86,6 +88,7 @@ type HeartbeatPayload struct {
 	FirewallBackend string   `json:"firewallBackend,omitempty"`
 	FirewallHash    string   `json:"firewallHash,omitempty"`
 	SSHPort         int      `json:"sshPort,omitempty"`
+	ActiveMasterURL string   `json:"activeMasterUrl,omitempty"`
 }
 
 type ProbeTarget struct {
@@ -207,6 +210,22 @@ type UpgradeAgentResult struct {
 	FromVersion string `json:"fromVersion"`
 	ToVersion   string `json:"toVersion"`
 	Restarting  bool   `json:"restarting"`
+}
+
+type MasterEndpoint struct {
+	MasterURL  string `json:"masterUrl"`
+	CertSha256 string `json:"certSha256,omitempty"`
+}
+
+type UpdateMasterEndpointsRequest struct {
+	MasterURL  string           `json:"masterUrl"`
+	CertSha256 string           `json:"certSha256,omitempty"`
+	Fallbacks  []MasterEndpoint `json:"fallbacks,omitempty"`
+}
+
+type UpdateMasterEndpointsResult struct {
+	ActiveMasterURL string `json:"activeMasterUrl"`
+	Reconnecting    bool   `json:"reconnecting"`
 }
 
 func IsCompatibleProtocolVersion(v int) bool {
