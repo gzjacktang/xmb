@@ -11,6 +11,10 @@ export const DefaultsPayloadSchema = z.object({
   subPath: z.string().optional(),
   subNoPort: z.boolean().optional(),
   subURI: z.string().optional(),
+  publicBaseURL: z.string().optional(),
+  agentConnectMode: z.enum(['direct', 'cdn']).optional(),
+  agentDirectHost: z.string().optional(),
+  trustCloudflare: z.boolean().optional(),
 }).loose();
 
 export type DefaultsPayload = z.infer<typeof DefaultsPayloadSchema>;

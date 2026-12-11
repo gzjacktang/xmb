@@ -46,7 +46,7 @@ export function useAllSettings() {
   const saveMut = useMutation({
     mutationFn: async (next: SettingSavePayload): Promise<Msg<unknown>> => {
       const payload = { ...next };
-      const body = AllSettingSchema.partial().safeParse(payload);
+      const body = AllSettingSchema.safeParse(payload);
       if (!body.success) {
         console.warn('[zod] setting/update body failed validation', body.error.issues);
       }

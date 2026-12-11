@@ -24,6 +24,10 @@ export class AllSetting {
   subPath = 's';
   subNoPort = false;
   subURI = '';
+  publicBaseURL = '';
+  agentConnectMode: 'direct' | 'cdn' = 'direct';
+  agentDirectHost = '';
+  trustCloudflare = false;
 
   timeLocation = 'Local';
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
 import * as OTPAuth from 'otpauth';
 import QRCode from 'qrcode';
 import {
+  Cloud,
   Copy,
   Download,
   KeyRound,
@@ -9,16 +10,23 @@ import {
   RefreshCw,
   RotateCw,
   Save,
+  Send,
   Shield,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useAllSettings } from '@/api/queries/useAllSettings';
+import {
+  AgentEndpointsBatchResultSchema,
+  type AgentEndpointsBatchResult,
+} from '@/generated/zod';
 import { buildClientSubUrl } from '@/lib/clients/share-links';
 import { AllSettingSchema } from '@/schemas/setting';
 import { TotpCodeSchema } from '@/schemas/login';
 import { ClipboardManager, HttpUtil, IntlUtil, PromiseUtil, RandomUtil } from '@/utils';
 import { getMessage } from '@/utils/messageBus';
+import { parseMsg } from '@/utils/zodValidate';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -65,6 +73,9 @@ export default function SettingsPage() {
   const [newTokenName, setNewTokenName] = useState('');
   const [createdTokenPlain, setCreatedTokenPlain] = useState('');
   const [geoUpdating, setGeoUpdating] = useState(false);
+  const [pushingEndpoints, setPushingEndpoints] = useState(false);
+  const [endpointsBatchResult, setEndpointsBatchResult] =
+    useState<AgentEndpointsBatchResult | null>(null);
 
   const loadTokens = useCallback(async () => {
     const msg = await HttpUtil.get<ApiTokenRow[]>('/panel/api/setting/apiTokens', undefined, {
@@ -237,6 +248,25 @@ export default function SettingsPage() {
     }
   };
 
+  const handlePushEndpointsAll = async () => {
+    if (!saveDisabled) {
+      getMessage().warning('请先点击右上角「保存配置」，再向在线节点下发新接入地址');
+      return;
+    }
+    setPushingEndpoints(true);
+    try {
+      const msg = await HttpUtil.post('/panel/api/nodes/updateMasterEndpointsAll');
+      if (msg?.success) {
+        const parsed = parseMsg(msg, AgentEndpointsBatchResultSchema, 'nodes/updateMasterEndpointsAll');
+        if (parsed.obj) {
+          setEndpointsBatchResult(parsed.obj);
+        }
+      }
+    } finally {
+      setPushingEndpoints(false);
+    }
+  };
+
   if (!fetched) {
     return (
       <GlassCard className="py-12 text-center text-sm text-[color:var(--xmb-text-muted)]">
@@ -353,12 +383,157 @@ export default function SettingsPage() {
             </GlassCard>
 
             <GlassCard className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-[color:var(--xmb-text)]">
+                    <Cloud className="h-4 w-4 text-[color:var(--xmb-inbound)]" />
+                    对外地址、Agent 接入与 Cloudflare 适配
+                  </div>
+                  <p className="mt-0.5 text-xs text-[color:var(--xmb-text-muted)]">
+                    面板套 Cloudflare 小黄云（Origin Rules）或反代后，可统一设置面板对外地址，并选择 Agent 直连源站或经 CDN / 反代接入；两者都配置时将自动互为备用地址。
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={pushingEndpoints}
+                  onClick={() => void handlePushEndpointsAll()}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {pushingEndpoints ? '正在下发…' : '下发至所有在线节点'}
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                    面板对外地址（publicBaseURL，仅协议+主机[:端口]）
+                  </span>
+                  <Input
+                    aria-label="面板对外地址"
+                    value={allSetting.publicBaseURL}
+                    onChange={(e) => updateSetting({ publicBaseURL: e.target.value })}
+                    placeholder="https://xmb.example.com"
+                    className="font-mono text-xs"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                    Agent 直连地址（可选，灰云域名或主控 IP）
+                  </span>
+                  <Input
+                    aria-label="Agent 直连地址"
+                    value={allSetting.agentDirectHost}
+                    onChange={(e) => updateSetting({ agentDirectHost: e.target.value })}
+                    placeholder="agent.example.com 或主控公网 IP"
+                    className="font-mono text-xs"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  Agent 接入模式
+                </span>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    aria-pressed={allSetting.agentConnectMode === 'direct'}
+                    onClick={() => updateSetting({ agentConnectMode: 'direct' })}
+                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      allSetting.agentConnectMode === 'direct'
+                        ? 'border-[color:var(--xmb-inbound)] bg-[color:var(--xmb-inbound)]/10'
+                        : 'border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] hover:bg-[color:var(--xmb-card-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[color:var(--xmb-text)]">
+                        直连源站（推荐）
+                      </span>
+                      <Badge tone={allSetting.agentConnectMode === 'direct' ? 'primary' : 'neutral'}>
+                        带证书指纹 --pin
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[color:var(--xmb-text-muted)]">
+                      连接「直连地址/面板域名 + 监听端口」，保留源站证书 SHA-256 指纹防中间人劫持；配置灰云域名或 IP 可绕过 Cloudflare。
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={allSetting.agentConnectMode === 'cdn'}
+                    onClick={() => updateSetting({ agentConnectMode: 'cdn' })}
+                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      allSetting.agentConnectMode === 'cdn'
+                        ? 'border-[color:var(--xmb-inbound)] bg-[color:var(--xmb-inbound)]/10'
+                        : 'border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card-inner)] hover:bg-[color:var(--xmb-card-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[color:var(--xmb-text)]">
+                        经 CDN / 反代
+                      </span>
+                      <Badge tone={allSetting.agentConnectMode === 'cdn' ? 'primary' : 'neutral'}>
+                        系统 CA · --no-pin
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[color:var(--xmb-text-muted)]">
+                      使用面板对外地址（不带面板端口），自动传递 --no-pin 走系统 CA 校验边缘证书，隐藏主控源站 IP；需先填写面板对外地址。
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              <div className="xmb-inner flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <div>
+                  <div className="text-sm font-medium text-[color:var(--xmb-text)]">
+                    信任 Cloudflare 真实来源 IP
+                  </div>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">
+                    仅当 TCP 来源位于内置 Cloudflare 官方 IPv4 / IPv6 网段内时，才从 CF-Connecting-IP 读取真实 IP（用于节点 IP 自动回填、登录限流与审计）
+                  </div>
+                </div>
+                <Switch
+                  checked={allSetting.trustCloudflare}
+                  onCheckedChange={(checked) => updateSetting({ trustCloudflare: checked })}
+                  aria-label="信任 Cloudflare 真实来源 IP"
+                />
+              </div>
+
+              {endpointsBatchResult ? (
+                <InnerTile className="space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-[color:var(--xmb-text)]">批量下发结果：</span>
+                    <Badge tone="green">成功 {endpointsBatchResult.updated}</Badge>
+                    {endpointsBatchResult.unsupported > 0 ? (
+                      <Badge tone="amber">需重装 {endpointsBatchResult.unsupported}</Badge>
+                    ) : null}
+                    {endpointsBatchResult.failed > 0 ? (
+                      <Badge tone="red">失败 {endpointsBatchResult.failed}</Badge>
+                    ) : null}
+                    {endpointsBatchResult.offline > 0 ? (
+                      <Badge tone="neutral">离线跳过 {endpointsBatchResult.offline}</Badge>
+                    ) : null}
+                  </div>
+                  {endpointsBatchResult.items
+                    .filter((item) => item.error)
+                    .map((item) => (
+                      <div key={item.nodeId} className="text-[11px] text-[color:var(--xmb-danger)]">
+                        {item.nodeName}：{item.error}
+                      </div>
+                    ))}
+                </InnerTile>
+              ) : null}
+            </GlassCard>
+
+            <GlassCard className="space-y-4">
               <div>
                 <div className="text-sm font-semibold text-[color:var(--xmb-text)]">
                   对外订阅链接配置
                 </div>
                 <p className="text-xs text-[color:var(--xmb-text-muted)]">
-                  面板套 Cloudflare 小黄云（Origin Rules 回源非标端口）或 Nginx 443 反代时，可开启「省略端口」或指定独立的对外订阅基址（修改订阅路径前缀后需重启面板生效）
+                  订阅地址优先级：自定义订阅基址 &gt; 面板对外地址 + 订阅路径 &gt; 域名与端口（修改订阅路径前缀后需重启面板生效）
                 </p>
               </div>
 
@@ -414,6 +589,7 @@ export default function SettingsPage() {
                     webDomain: allSetting.webDomain,
                     subNoPort: allSetting.subNoPort,
                     subURI: allSetting.subURI,
+                    publicBaseURL: allSetting.publicBaseURL,
                   }).replace('%3CSubID%3E', '<SubID>')}
                 </code>
               </div>

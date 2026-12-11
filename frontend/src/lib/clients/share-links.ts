@@ -10,6 +10,7 @@ export interface BuildClientSubUrlOptions {
   webDomain?: string;
   subNoPort?: boolean;
   subURI?: string;
+  publicBaseURL?: string;
 }
 
 export function buildClientSubUrl(
@@ -32,6 +33,18 @@ export function buildClientSubUrl(
         return hasPathAlready
           ? `${customBase}/${encodedToken}`
           : `${customBase}/${cleanPath}/${encodedToken}`;
+      }
+    } catch {
+      void 0;
+    }
+  }
+
+  const publicBase = (opts?.publicBaseURL ?? '').trim().replace(/\/+$/, '');
+  if (publicBase) {
+    try {
+      const parsed = new URL(publicBase);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return `${parsed.origin}/${cleanPath}/${encodedToken}`;
       }
     } catch {
       void 0;

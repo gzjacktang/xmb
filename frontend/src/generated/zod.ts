@@ -15,23 +15,47 @@ export type settingLookup = z.infer<typeof settingLookupSchema>;
 export const transportBitsSchema = z.number().int();
 export type transportBits = z.infer<typeof transportBitsSchema>;
 
+export const AgentEndpointsBatchItemSchema = z.object({
+  error: z.string().optional(),
+  nodeId: z.number().int(),
+  nodeName: z.string(),
+  status: z.string(),
+});
+export type AgentEndpointsBatchItem = z.infer<typeof AgentEndpointsBatchItemSchema>;
+
+export const AgentEndpointsBatchResultSchema = z.object({
+  failed: z.number().int(),
+  items: z.array(z.lazy(() => AgentEndpointsBatchItemSchema)),
+  offline: z.number().int(),
+  unsupported: z.number().int(),
+  updated: z.number().int(),
+});
+export type AgentEndpointsBatchResult = z.infer<typeof AgentEndpointsBatchResultSchema>;
+
 export const AgentNodeProvisionResultSchema = z.object({
   certSha256: z.string().optional(),
+  cloudflareDetected: z.boolean(),
+  connectMode: z.string(),
+  fallbacks: z.array(z.lazy(() => MasterEndpointSchema)).optional(),
   installCommand: z.string(),
   masterWsUrl: z.string(),
   node: z.lazy(() => NodeSchema).nullable().optional(),
   nodeToken: z.string().optional(),
+  usePin: z.boolean(),
 });
 export type AgentNodeProvisionResult = z.infer<typeof AgentNodeProvisionResultSchema>;
 
 export const AllSettingSchema = z.object({
   agentAutoUpgrade: z.boolean(),
+  agentConnectMode: z.string(),
+  agentDirectHost: z.string(),
   datepicker: z.string(),
   expireDiff: z.number().int().min(0),
   externalTrafficInformEnable: z.boolean(),
   externalTrafficInformURI: z.string(),
   pageSize: z.number().int().min(0).max(1000),
   panelOutbound: z.string(),
+  publicBaseURL: z.string(),
   remarkTemplate: z.string(),
   restartXrayOnClientDisable: z.boolean(),
   sessionMaxAge: z.number().int().min(1).max(525600),
@@ -40,6 +64,7 @@ export const AllSettingSchema = z.object({
   subURI: z.string(),
   timeLocation: z.string(),
   trafficDiff: z.number().int().min(0).max(100),
+  trustCloudflare: z.boolean(),
   trustedProxyCIDRs: z.string(),
   twoFactorEnable: z.boolean(),
   twoFactorToken: z.string(),
@@ -55,6 +80,8 @@ export type AllSetting = z.infer<typeof AllSettingSchema>;
 
 export const AllSettingViewSchema = z.object({
   agentAutoUpgrade: z.boolean(),
+  agentConnectMode: z.string(),
+  agentDirectHost: z.string(),
   datepicker: z.string(),
   expireDiff: z.number().int().min(0),
   externalTrafficInformEnable: z.boolean(),
@@ -64,6 +91,7 @@ export const AllSettingViewSchema = z.object({
   hasWarpSecret: z.boolean(),
   pageSize: z.number().int().min(0).max(1000),
   panelOutbound: z.string(),
+  publicBaseURL: z.string(),
   remarkTemplate: z.string(),
   restartXrayOnClientDisable: z.boolean(),
   sessionMaxAge: z.number().int().min(1).max(525600),
@@ -72,6 +100,7 @@ export const AllSettingViewSchema = z.object({
   subURI: z.string(),
   timeLocation: z.string(),
   trafficDiff: z.number().int().min(0).max(100),
+  trustCloudflare: z.boolean(),
   trustedProxyCIDRs: z.string(),
   twoFactorEnable: z.boolean(),
   twoFactorToken: z.string(),
@@ -433,6 +462,12 @@ export const InboundOptionSchema = z.object({
 });
 export type InboundOption = z.infer<typeof InboundOptionSchema>;
 
+export const MasterEndpointSchema = z.object({
+  certSha256: z.string().optional(),
+  masterUrl: z.string(),
+});
+export type MasterEndpoint = z.infer<typeof MasterEndpointSchema>;
+
 export const MsgSchema = z.object({
   msg: z.string(),
   obj: z.unknown(),
@@ -442,6 +477,7 @@ export type Msg = z.infer<typeof MsgSchema>;
 
 export const NodeSchema = z.object({
   activeCount: z.number().int(),
+  activeMasterUrl: z.string().optional(),
   address: z.string(),
   agentLatestVersion: z.string().optional(),
   agentTokenPrefix: z.string().optional(),
@@ -463,6 +499,8 @@ export const NodeSchema = z.object({
   depletedCount: z.number().int(),
   disabledCount: z.number().int(),
   enable: z.boolean(),
+  endpointSyncError: z.string().optional(),
+  endpointSyncState: z.string().optional(),
   firewallBackend: z.string().optional(),
   forwardCount: z.number().int(),
   fwAppliedHash: z.string().optional(),

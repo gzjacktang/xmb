@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpCircle, KeyRound, RefreshCw, RotateCw, Terminal } from 'lucide-react';
+import { ArrowUpCircle, KeyRound, Link2, RefreshCw, RotateCw, Terminal } from 'lucide-react';
 import { keys } from '@/api/queryKeys';
 import type { Node, NodeTailLogResult } from '@/generated/zod';
 import { HttpUtil } from '@/utils';
@@ -37,6 +37,7 @@ export function NodeAgentLogsTab({
   const [selectedVersion, setSelectedVersion] = useState('');
   const [upgrading, setUpgrading] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
+  const [syncingEndpoints, setSyncingEndpoints] = useState(false);
 
   const agentLatest = node.agentLatestVersion ?? '';
   const agentOutdated =
@@ -53,6 +54,18 @@ export function NodeAgentLogsTab({
       }
     } finally {
       setUpgradingAgent(false);
+    }
+  };
+
+  const handleUpdateMasterEndpoints = async () => {
+    setSyncingEndpoints(true);
+    try {
+      const msg = await HttpUtil.post(`/panel/api/nodes/updateMasterEndpoints/${node.id}`);
+      if (msg.success) {
+        void queryClient.invalidateQueries({ queryKey: keys.nodes.root() });
+      }
+    } finally {
+      setSyncingEndpoints(false);
     }
   };
 
@@ -153,6 +166,14 @@ export function NodeAgentLogsTab({
                 {isLocal ? '无需令牌' : node.agentTokenPrefix || '已签发'}
               </div>
             </InnerTile>
+            {!isLocal ? (
+              <InnerTile className="col-span-2">
+                <div className="text-[color:var(--xmb-text-muted)]">当前接入地址</div>
+                <div className="mt-1 break-all font-mono text-[color:var(--xmb-text)]">
+                  {node.activeMasterUrl || '未上报（需新版 Agent）'}
+                </div>
+              </InnerTile>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -181,6 +202,17 @@ export function NodeAgentLogsTab({
                   <ArrowUpCircle className={`h-3.5 w-3.5 ${upgradingAgent || agentUpgradeBusy ? 'animate-pulse' : ''}`} />
                   {upgradingAgent || agentUpgradeBusy ? 'Agent 升级中…' : '升级 Agent'}
                 </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={syncingEndpoints || node.status !== 'online'}
+                  onClick={() => {
+                    void handleUpdateMasterEndpoints();
+                  }}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  {syncingEndpoints ? '下发地址中…' : '同步接入地址'}
+                </Button>
                 <Button variant="secondary" size="sm" onClick={onOpenInstallModal}>
                   <Terminal className="h-3.5 w-3.5" />
                   查看重装命令
@@ -198,6 +230,21 @@ export function NodeAgentLogsTab({
               target={node.agentUpgradeTarget ?? ''}
               error={node.agentUpgradeError ?? ''}
             />
+          ) : null}
+          {!isLocal && node.endpointSyncState ? (
+            <InnerTile className="space-y-1 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-[color:var(--xmb-text-muted)]">接入地址切换</span>
+                <Badge tone={node.endpointSyncState === 'unsupported' ? 'amber' : 'red'}>
+                  {node.endpointSyncState === 'unsupported' ? '需重装' : '切换失败'}
+                </Badge>
+              </div>
+              {node.endpointSyncError ? (
+                <div className="break-all text-[color:var(--xmb-danger)]">
+                  {node.endpointSyncError}
+                </div>
+              ) : null}
+            </InnerTile>
           ) : null}
         </GlassCard>
 

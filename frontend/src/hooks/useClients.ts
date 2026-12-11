@@ -231,6 +231,7 @@ export function useClients() {
   const subPath = typeof defaults.subPath === 'string' && defaults.subPath.trim() ? defaults.subPath.trim() : 's';
   const subNoPort = Boolean(defaults.subNoPort);
   const subURI = typeof defaults.subURI === 'string' ? defaults.subURI.trim() : '';
+  const publicBaseURL = typeof defaults.publicBaseURL === 'string' ? defaults.publicBaseURL.trim() : '';
 
   // Live summary: the client_stats WS event refreshes allClientStats every few
   // seconds, so the top counters track reality without a page refresh. Falls
@@ -572,6 +573,7 @@ export function useClients() {
     subPath,
     subNoPort,
     subURI,
+    publicBaseURL,
     refresh,
     create,
     bulkCreate,

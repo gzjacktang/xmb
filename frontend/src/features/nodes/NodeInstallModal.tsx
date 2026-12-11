@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Copy, KeyRound, ShieldAlert } from 'lucide-react';
+import { useInRouterContext, useNavigate } from 'react-router-dom';
+import { Cloud, Copy, KeyRound, Settings, ShieldAlert } from 'lucide-react';
 import { Modal } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import {
   AgentNodeProvisionResultSchema,
   type AgentNodeProvisionResult,
@@ -18,6 +20,44 @@ export interface NodeInstallModalProps {
   onUpdatedInfo: (next: AgentNodeProvisionResult) => void;
 }
 
+function RouterSettingsNavButton({ onNavigate }: { onNavigate: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={() => {
+        onNavigate();
+        navigate('/settings');
+      }}
+    >
+      <Settings className="h-3.5 w-3.5" />
+      前往系统设置
+    </Button>
+  );
+}
+
+function SettingsNavButton({ onNavigate }: { onNavigate: () => void }) {
+  const inRouter = useInRouterContext();
+  if (!inRouter) {
+    return (
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          onNavigate();
+          const base = (window.X_UI_BASE_PATH || '/').replace(/\/+$/, '');
+          window.location.assign(`${base}/panel/settings`);
+        }}
+      >
+        <Settings className="h-3.5 w-3.5" />
+        前往系统设置
+      </Button>
+    );
+  }
+  return <RouterSettingsNavButton onNavigate={onNavigate} />;
+}
+
 export function NodeInstallModal({
   open,
   onOpenChange,
@@ -28,6 +68,9 @@ export function NodeInstallModal({
   const [rotating, setRotating] = useState(false);
 
   const hasPlainToken = Boolean(info?.nodeToken);
+  const isCdnMode = info?.connectMode === 'cdn';
+  const usePin = Boolean(info?.usePin ?? info?.certSha256);
+  const fallbacks = info?.fallbacks ?? [];
 
   const copyCommand = async () => {
     if (!info?.installCommand) return;
@@ -73,6 +116,23 @@ export function NodeInstallModal({
       }
     >
       <div className="space-y-3">
+        {info?.cloudflareDetected ? (
+          <div className="flex flex-wrap items-start justify-between gap-2.5 rounded-xl border border-[color:var(--xmb-inbound)]/35 bg-[color:var(--xmb-inbound)]/10 p-3 text-xs">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--xmb-inbound)]" />
+              <div className="space-y-1">
+                <div className="font-semibold text-[color:var(--xmb-text)]">
+                  检测到面板在 Cloudflare 后面
+                </div>
+                <div className="text-[color:var(--xmb-text-muted)]">
+                  直连源站模式会保留源站证书指纹（--pin）防护，建议配置灰云域名或主控 IP 绕过 CDN；经 CDN / 反代模式可隐藏主控 IP 并走系统 CA 校验（--no-pin），同时建议开启「信任 Cloudflare 真实来源 IP」。
+                </div>
+              </div>
+            </div>
+            <SettingsNavButton onNavigate={() => onOpenChange(false)} />
+          </div>
+        ) : null}
+
         {!hasPlainToken ? (
           <div className="flex items-start gap-2 rounded-xl bg-[color:var(--xmb-warn)]/12 p-3 text-xs text-[color:var(--xmb-warn)]">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -83,7 +143,17 @@ export function NodeInstallModal({
         ) : null}
 
         <div className="space-y-1">
-          <div className="text-xs font-medium text-[color:var(--xmb-text-muted)]">一键安装命令</div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">一键安装命令</span>
+            <div className="flex items-center gap-1.5">
+              <Badge tone={isCdnMode ? 'purple' : 'primary'}>
+                {isCdnMode ? '经 CDN / 反代' : '直连源站'}
+              </Badge>
+              <Badge tone={usePin ? 'green' : 'amber'}>
+                {usePin ? '启用证书指纹 --pin' : '系统 CA 校验（无 pin）'}
+              </Badge>
+            </div>
+          </div>
           <pre className="xmb-inner overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-[color:var(--xmb-text)]">
             {info?.installCommand || '—'}
           </pre>
@@ -99,10 +169,35 @@ export function NodeInstallModal({
           <div className="xmb-inner p-2.5">
             <div className="text-[color:var(--xmb-text-muted)]">TLS 证书 SHA-256 指纹</div>
             <div className="mt-0.5 break-all font-mono text-[color:var(--xmb-text)]">
-              {info?.certSha256 || '未配置证书（使用 WS 或公信 CA）'}
+              {usePin
+                ? info?.certSha256
+                : isCdnMode
+                  ? '已禁用（CDN 模式自动传递 --no-pin，走系统 CA）'
+                  : '未配置证书（使用 WS 或系统 CA）'}
             </div>
           </div>
         </div>
+
+        {fallbacks.length > 0 ? (
+          <div className="xmb-inner space-y-1.5 p-2.5 text-xs">
+            <div className="text-[color:var(--xmb-text-muted)]">
+              备用接入地址（主地址连续失败 3 次后自动切换，每 10 分钟尝试回切）
+            </div>
+            {fallbacks.map((fb, idx) => (
+              <div
+                key={`${fb.masterUrl}-${idx}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[color:var(--xmb-card-solid)]/60 px-2.5 py-1.5"
+              >
+                <span className="break-all font-mono text-[color:var(--xmb-text)]">
+                  {fb.masterUrl}
+                </span>
+                <Badge tone={fb.certSha256 ? 'green' : 'neutral'}>
+                  {fb.certSha256 ? '带 --fallback-pin' : '系统 CA（--fallback-no-pin）'}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </Modal>
   );

@@ -25,6 +25,7 @@ export interface UserShareModalProps {
   webDomain: string;
   subNoPort?: boolean;
   subURI?: string;
+  publicBaseURL?: string;
 }
 
 function kindBadgeMeta(kind: string): { label: string; tone: BadgeTone } {
@@ -49,6 +50,7 @@ export function UserShareModal({
   webDomain,
   subNoPort = false,
   subURI = '',
+  publicBaseURL = '',
 }: UserShareModalProps) {
   const [svg, setSvg] = useState('');
   const [items, setItems] = useState<SubPreviewItem[]>([]);
@@ -59,7 +61,7 @@ export function UserShareModal({
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
 
   const subUrl = client
-    ? buildClientSubUrl(client.subId, { subPath, webDomain, subNoPort, subURI })
+    ? buildClientSubUrl(client.subId, { subPath, webDomain, subNoPort, subURI, publicBaseURL })
     : '';
 
   const loadPreview = useCallback(async () => {

@@ -41,6 +41,7 @@ export default function UsersPage() {
     subPath,
     subNoPort,
     subURI,
+    publicBaseURL,
     hydrate,
     refresh,
     create,
@@ -150,7 +151,7 @@ export default function UsersPage() {
   };
 
   const copySub = async (c: ClientRecord) => {
-    const url = buildClientSubUrl(c.subId, { subPath, webDomain, subNoPort, subURI });
+    const url = buildClientSubUrl(c.subId, { subPath, webDomain, subNoPort, subURI, publicBaseURL });
     if (!url) {
       getMessage().warning('该用户尚未生成订阅后缀 SubID');
       return;
@@ -436,6 +437,7 @@ export default function UsersPage() {
         webDomain={webDomain}
         subNoPort={subNoPort}
         subURI={subURI}
+        publicBaseURL={publicBaseURL}
       />
 
       <Modal

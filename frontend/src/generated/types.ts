@@ -5,22 +5,44 @@ export type addrFamily = number;
 export type settingLookup = unknown;
 export type transportBits = number;
 
+export interface AgentEndpointsBatchItem {
+  error?: string;
+  nodeId: number;
+  nodeName: string;
+  status: string;
+}
+
+export interface AgentEndpointsBatchResult {
+  failed: number;
+  items: AgentEndpointsBatchItem[];
+  offline: number;
+  unsupported: number;
+  updated: number;
+}
+
 export interface AgentNodeProvisionResult {
   certSha256?: string;
+  cloudflareDetected: boolean;
+  connectMode: string;
+  fallbacks?: MasterEndpoint[];
   installCommand: string;
   masterWsUrl: string;
   node?: Node | null;
   nodeToken?: string;
+  usePin: boolean;
 }
 
 export interface AllSetting {
   agentAutoUpgrade: boolean;
+  agentConnectMode: string;
+  agentDirectHost: string;
   datepicker: string;
   expireDiff: number;
   externalTrafficInformEnable: boolean;
   externalTrafficInformURI: string;
   pageSize: number;
   panelOutbound: string;
+  publicBaseURL: string;
   remarkTemplate: string;
   restartXrayOnClientDisable: boolean;
   sessionMaxAge: number;
@@ -29,6 +51,7 @@ export interface AllSetting {
   subURI: string;
   timeLocation: string;
   trafficDiff: number;
+  trustCloudflare: boolean;
   trustedProxyCIDRs: string;
   twoFactorEnable: boolean;
   twoFactorToken: string;
@@ -43,6 +66,8 @@ export interface AllSetting {
 
 export interface AllSettingView {
   agentAutoUpgrade: boolean;
+  agentConnectMode: string;
+  agentDirectHost: string;
   datepicker: string;
   expireDiff: number;
   externalTrafficInformEnable: boolean;
@@ -52,6 +77,7 @@ export interface AllSettingView {
   hasWarpSecret: boolean;
   pageSize: number;
   panelOutbound: string;
+  publicBaseURL: string;
   remarkTemplate: string;
   restartXrayOnClientDisable: boolean;
   sessionMaxAge: number;
@@ -60,6 +86,7 @@ export interface AllSettingView {
   subURI: string;
   timeLocation: string;
   trafficDiff: number;
+  trustCloudflare: boolean;
   trustedProxyCIDRs: string;
   twoFactorEnable: boolean;
   twoFactorToken: string;
@@ -395,6 +422,11 @@ export interface InboundOption {
   tlsFlowCapable: boolean;
 }
 
+export interface MasterEndpoint {
+  certSha256?: string;
+  masterUrl: string;
+}
+
 export interface Msg {
   msg: string;
   obj: unknown;
@@ -403,6 +435,7 @@ export interface Msg {
 
 export interface Node {
   activeCount: number;
+  activeMasterUrl?: string;
   address: string;
   agentLatestVersion?: string;
   agentTokenPrefix?: string;
@@ -424,6 +457,8 @@ export interface Node {
   depletedCount: number;
   disabledCount: number;
   enable: boolean;
+  endpointSyncError?: string;
+  endpointSyncState?: string;
   firewallBackend?: string;
   forwardCount: number;
   fwAppliedHash?: string;

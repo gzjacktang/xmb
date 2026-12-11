@@ -50,10 +50,48 @@ export const AllSettingSchema = z.object({
       '需以 http:// 或 https:// 开头，且不能包含查询参数',
     )
     .optional(),
+  publicBaseURL: z
+    .string()
+    .refine(
+      (val) => {
+        const trimmed = val.trim();
+        if (!trimmed) return true;
+        try {
+          const parsed = new URL(trimmed);
+          const cleanPath = parsed.pathname.replace(/\/+$/, '');
+          return (
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+            Boolean(parsed.hostname) &&
+            !parsed.username &&
+            !parsed.password &&
+            !parsed.search &&
+            !parsed.hash &&
+            cleanPath === ''
+          );
+        } catch {
+          return false;
+        }
+      },
+      '面板对外地址需为 http(s)://主机[:端口] 格式，不能包含路径或查询参数',
+    )
+    .optional(),
+  agentConnectMode: z.enum(['direct', 'cdn']).optional(),
+  agentDirectHost: z.string().optional(),
+  trustCloudflare: z.boolean().optional(),
   timeLocation: z.string().optional(),
   hasTwoFactorToken: z.boolean().optional(),
   hasApiToken: z.boolean().optional(),
   hasWarpSecret: z.boolean().optional(),
-}).loose();
+})
+  .loose()
+  .superRefine((data, ctx) => {
+    if (data.agentConnectMode === 'cdn' && !(data.publicBaseURL ?? '').trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['publicBaseURL'],
+        message: '选择「经 CDN / 反代」模式前，请先填写面板对外地址',
+      });
+    }
+  });
 
 export type AllSettingInput = z.infer<typeof AllSettingSchema>;
