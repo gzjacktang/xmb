@@ -24,6 +24,9 @@ export interface AllSetting {
   remarkTemplate: string;
   restartXrayOnClientDisable: boolean;
   sessionMaxAge: number;
+  subNoPort: boolean;
+  subPath: string;
+  subURI: string;
   timeLocation: string;
   trafficDiff: number;
   trustedProxyCIDRs: string;
@@ -52,6 +55,9 @@ export interface AllSettingView {
   remarkTemplate: string;
   restartXrayOnClientDisable: boolean;
   sessionMaxAge: number;
+  subNoPort: boolean;
+  subPath: string;
+  subURI: string;
   timeLocation: string;
   trafficDiff: number;
   trustedProxyCIDRs: string;
@@ -611,6 +617,7 @@ export interface RuleEntry {
   portFrom: number;
   portTo: number;
   proto: string;
+  redirectToPort?: number;
   remark?: string;
   source?: string;
 }

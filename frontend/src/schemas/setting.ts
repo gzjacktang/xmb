@@ -25,6 +25,31 @@ export const AllSettingSchema = z.object({
   externalTrafficInformURI: z.string().optional(),
   restartXrayOnClientDisable: z.boolean().optional(),
   agentAutoUpgrade: z.boolean().optional(),
+  subPath: z.string().optional(),
+  subNoPort: z.boolean().optional(),
+  subURI: z
+    .string()
+    .refine(
+      (val) => {
+        const trimmed = val.trim();
+        if (!trimmed) return true;
+        try {
+          const parsed = new URL(trimmed);
+          return (
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+            Boolean(parsed.hostname) &&
+            !parsed.username &&
+            !parsed.password &&
+            !parsed.search &&
+            !parsed.hash
+          );
+        } catch {
+          return false;
+        }
+      },
+      '需以 http:// 或 https:// 开头，且不能包含查询参数',
+    )
+    .optional(),
   timeLocation: z.string().optional(),
   hasTwoFactorToken: z.boolean().optional(),
   hasApiToken: z.boolean().optional(),

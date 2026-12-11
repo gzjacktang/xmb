@@ -21,6 +21,9 @@ export class AllSetting {
   externalTrafficInformURI = '';
   restartXrayOnClientDisable = true;
   agentAutoUpgrade = true;
+  subPath = 's';
+  subNoPort = false;
+  subURI = '';
 
   timeLocation = 'Local';
 

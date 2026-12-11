@@ -26,8 +26,30 @@ import { createDefaultInboundSettings } from '@/lib/xray/inbound-defaults';
 import { fillStreamDefaults } from '@/lib/xray/stream-defaults';
 import { composeInboundTag } from '@/lib/xray/inbound-tag';
 import { vlessEncryptionAuthKind, type VlessAuthKind } from '@/lib/xray/vless-encryption';
+import type { TlsFingerprint, UtlsFingerprint } from '@/schemas/protocols/security/tls';
 import { HttpUtil, RandomUtil } from '@/utils';
 import { getMessage } from '@/utils/messageBus';
+import { InboundTransportStep } from './InboundTransportStep';
+import {
+  applyHttpUpgradeTransportDraft,
+  applyHysteriaTransportDraft,
+  applyXhttpTransportDraft,
+  coerceRealityFingerprint,
+  coerceTlsFingerprint,
+  createDefaultHttpUpgradeDraft,
+  createDefaultHysteriaDraft,
+  createDefaultXhttpDraft,
+  parseHttpUpgradeTransportDraft,
+  parseHysteriaTransportDraft,
+  parseXhttpTransportDraft,
+  REALITY_FINGERPRINT_OPTIONS,
+  TLS_FINGERPRINT_OPTIONS,
+  validateHysteriaTransportDraft,
+  validateXhttpTransportDraft,
+  type HttpUpgradeTransportDraft,
+  type HysteriaTransportDraft,
+  type XhttpTransportDraft,
+} from './inboundTransportDraft';
 import type { RealityPresetSelection } from './NodeRealityTab';
 
 const PROTOCOLS = [
@@ -36,14 +58,6 @@ const PROTOCOLS = [
   { value: 'trojan', label: 'Trojan' },
   { value: 'shadowsocks', label: 'Shadowsocks' },
   { value: 'hysteria', label: 'Hysteria2' },
-] as const;
-
-const NETWORKS = [
-  { value: 'tcp', label: 'TCP (RAW)' },
-  { value: 'xhttp', label: 'XHTTP (SplitHTTP)' },
-  { value: 'ws', label: 'WebSocket (WS)' },
-  { value: 'grpc', label: 'gRPC' },
-  { value: 'httpupgrade', label: 'HTTPUpgrade' },
 ] as const;
 
 const SS_METHODS = [
@@ -182,6 +196,7 @@ export interface NodeInboundDrawerProps {
   onOpenChange: (open: boolean) => void;
   nodeId: number;
   isLocalNode: boolean;
+  nodeAddress?: string;
   editingRow: (RawInboundRow & { id?: number }) | null;
   siblingInbounds?: SiblingInboundOption[];
   realityPreset?: RealityPresetSelection | null;
@@ -193,6 +208,7 @@ export function NodeInboundDrawer({
   onOpenChange,
   nodeId,
   isLocalNode,
+  nodeAddress = '',
   editingRow,
   siblingInbounds = [],
   realityPreset,
@@ -220,15 +236,23 @@ export function NodeInboundDrawer({
 
   const [wsPath, setWsPath] = useState('/');
   const [wsHost, setWsHost] = useState('');
-  const [xhttpPath, setXhttpPath] = useState('/');
-  const [xhttpHost, setXhttpHost] = useState('');
   const [grpcServiceName, setGrpcServiceName] = useState('grpc');
+  const [httpUpgradeDraft, setHttpUpgradeDraft] = useState<HttpUpgradeTransportDraft>(() =>
+    createDefaultHttpUpgradeDraft('/'),
+  );
+  const [xhttpDraft, setXhttpDraft] = useState<XhttpTransportDraft>(() =>
+    createDefaultXhttpDraft('/'),
+  );
+  const [hysteriaDraft, setHysteriaDraft] = useState<HysteriaTransportDraft>(() =>
+    createDefaultHysteriaDraft(),
+  );
 
   const [realityTarget, setRealityTarget] = useState('www.microsoft.com:443');
   const [realityServerNames, setRealityServerNames] = useState('www.microsoft.com');
   const [realityPrivateKey, setRealityPrivateKey] = useState('');
   const [realityPublicKey, setRealityPublicKey] = useState('');
   const [realityShortIds, setRealityShortIds] = useState('');
+  const [realityFingerprint, setRealityFingerprint] = useState<UtlsFingerprint>('chrome');
   const [limitFallbackOpen, setLimitFallbackOpen] = useState(false);
   const [limitFallbackUpload, setLimitFallbackUpload] = useState<LimitFallbackDraft>({
     ...EMPTY_LIMIT_FALLBACK,
@@ -244,6 +268,9 @@ export function NodeInboundDrawer({
   const [tlsServerName, setTlsServerName] = useState('');
   const [tlsCertFile, setTlsCertFile] = useState('');
   const [tlsKeyFile, setTlsKeyFile] = useState('');
+  const [tlsFingerprint, setTlsFingerprint] = useState<TlsFingerprint>('chrome');
+  const [tlsCertPin, setTlsCertPin] = useState('');
+  const [tlsVerifyCertByName, setTlsVerifyCertByName] = useState('');
 
   const [ssMethod, setSsMethod] = useState<string>('2022-blake3-aes-256-gcm');
   const [ssPassword, setSsPassword] = useState('');
@@ -261,6 +288,13 @@ export function NodeInboundDrawer({
     const editingId = editingRow?.id;
     return siblingInbounds.filter((ib) => ib.id !== editingId && ib.protocol !== 'tunnel');
   }, [siblingInbounds, editingRow?.id]);
+
+  const siblingXhttpInbounds = useMemo(() => {
+    return eligibleChildInbounds.filter((ib) => {
+      const st = parseJsonRecord(ib.streamSettings);
+      return st.network === 'xhttp';
+    });
+  }, [eligibleChildInbounds]);
 
   const detectedVlessAuth = useMemo(
     () => vlessEncryptionAuthKind(vlessEncryption.trim()),
@@ -414,12 +448,12 @@ export function NodeInboundDrawer({
       setWsPath(typeof ws.path === 'string' ? ws.path : '/');
       setWsHost(typeof ws.host === 'string' ? ws.host : '');
 
-      const xh = (stream.xhttpSettings || {}) as Record<string, unknown>;
-      setXhttpPath(typeof xh.path === 'string' ? xh.path : '/');
-      setXhttpHost(typeof xh.host === 'string' ? xh.host : '');
-
       const gr = (stream.grpcSettings || {}) as Record<string, unknown>;
       setGrpcServiceName(typeof gr.serviceName === 'string' ? gr.serviceName : '');
+
+      setHttpUpgradeDraft(parseHttpUpgradeTransportDraft(stream));
+      setXhttpDraft(parseXhttpTransportDraft(stream));
+      setHysteriaDraft(parseHysteriaTransportDraft(stream));
 
       const rl = (stream.realitySettings || {}) as Record<string, unknown>;
       const rlSub = (rl.settings || {}) as Record<string, unknown>;
@@ -436,6 +470,7 @@ export function NodeInboundDrawer({
       setRealityShortIds(
         Array.isArray(rl.shortIds) ? rl.shortIds.join(',') : RandomUtil.randomShortIds(),
       );
+      setRealityFingerprint(coerceRealityFingerprint(rlSub.fingerprint ?? rl.fingerprint));
 
       const upParsed = parseLimitFallbackDraft(rl.limitFallbackUpload);
       const downParsed = parseLimitFallbackDraft(rl.limitFallbackDownload);
@@ -444,6 +479,7 @@ export function NodeInboundDrawer({
       setLimitFallbackOpen(upParsed.hasNonZero || downParsed.hasNonZero);
 
       const tls = (stream.tlsSettings || {}) as Record<string, unknown>;
+      const tlsSub = parseJsonRecord(tls.settings);
       setTlsServerName(typeof tls.serverName === 'string' ? tls.serverName : '');
       const certs = Array.isArray(tls.certificates)
         ? (tls.certificates as Array<Record<string, unknown>>)
@@ -452,6 +488,17 @@ export function NodeInboundDrawer({
         typeof certs[0]?.certificateFile === 'string' ? certs[0].certificateFile : '',
       );
       setTlsKeyFile(typeof certs[0]?.keyFile === 'string' ? certs[0].keyFile : '');
+      setTlsFingerprint(coerceTlsFingerprint(tlsSub.fingerprint ?? tls.fingerprint));
+      setTlsCertPin(
+        Array.isArray(tlsSub.pinnedPeerCertSha256)
+          ? tlsSub.pinnedPeerCertSha256
+              .filter((x): x is string => typeof x === 'string')
+              .join(',')
+          : '',
+      );
+      setTlsVerifyCertByName(
+        typeof tlsSub.verifyPeerCertByName === 'string' ? tlsSub.verifyPeerCertByName : '',
+      );
 
       const settingsObj = (form.settings || {}) as Record<string, unknown>;
       const decVal =
@@ -503,9 +550,10 @@ export function NodeInboundDrawer({
       setHadStoredFallbacks(false);
       setWsPath(`/${RandomUtil.randomLowerAndNum(8)}`);
       setWsHost('');
-      setXhttpPath(`/${RandomUtil.randomLowerAndNum(8)}`);
-      setXhttpHost('');
       setGrpcServiceName(RandomUtil.randomLowerAndNum(8));
+      setHttpUpgradeDraft(createDefaultHttpUpgradeDraft(`/${RandomUtil.randomLowerAndNum(8)}`));
+      setXhttpDraft(createDefaultXhttpDraft(`/${RandomUtil.randomLowerAndNum(8)}`));
+      setHysteriaDraft(createDefaultHysteriaDraft());
       setRealityTarget(realityPreset?.target || 'www.microsoft.com:443');
       setRealityServerNames(
         realityPreset?.serverNames && realityPreset.serverNames.length > 0
@@ -515,12 +563,16 @@ export function NodeInboundDrawer({
       setRealityPrivateKey('');
       setRealityPublicKey('');
       setRealityShortIds(RandomUtil.randomShortIds());
+      setRealityFingerprint('chrome');
       setLimitFallbackUpload({ ...EMPTY_LIMIT_FALLBACK });
       setLimitFallbackDownload({ ...EMPTY_LIMIT_FALLBACK });
       setLimitFallbackOpen(false);
       setTlsServerName('');
       setTlsCertFile('');
       setTlsKeyFile('');
+      setTlsFingerprint('chrome');
+      setTlsCertPin('');
+      setTlsVerifyCertByName('');
       setSsMethod('2022-blake3-aes-256-gcm');
       setSsPassword(RandomUtil.randomShadowsocksPassword('2022-blake3-aes-256-gcm'));
       setSniffingEnabled(false);
@@ -752,36 +804,46 @@ export function NodeInboundDrawer({
     }
 
     const effectiveNet = protocol === 'hysteria' ? 'hysteria' : network;
+
+    if (effectiveNet === 'hysteria') {
+      const hyErr = validateHysteriaTransportDraft(hysteriaDraft);
+      if (hyErr) {
+        getMessage().error(hyErr);
+        setStep(1);
+        return;
+      }
+    } else if (effectiveNet === 'xhttp') {
+      const xhErr = validateXhttpTransportDraft(xhttpDraft);
+      if (xhErr) {
+        getMessage().error(xhErr);
+        setStep(1);
+        return;
+      }
+    }
+
     const streamSeed = fillStreamDefaults({
       ...((baseForm.streamSettings || {}) as Record<string, unknown>),
       network: effectiveNet,
       security: effectiveSec,
     });
 
-    if (effectiveNet === 'ws') {
+    if (effectiveNet === 'hysteria') {
+      applyHysteriaTransportDraft(streamSeed, hysteriaDraft);
+    } else if (effectiveNet === 'ws') {
       streamSeed.wsSettings = {
         ...((streamSeed.wsSettings || {}) as Record<string, unknown>),
         path: wsPath.trim() || '/',
         host: wsHost.trim(),
       };
     } else if (effectiveNet === 'xhttp') {
-      streamSeed.xhttpSettings = {
-        ...((streamSeed.xhttpSettings || {}) as Record<string, unknown>),
-        path: xhttpPath.trim() || '/',
-        host: xhttpHost.trim(),
-        mode: 'auto',
-      };
+      applyXhttpTransportDraft(streamSeed, xhttpDraft);
     } else if (effectiveNet === 'grpc') {
       streamSeed.grpcSettings = {
         ...((streamSeed.grpcSettings || {}) as Record<string, unknown>),
         serviceName: grpcServiceName.trim(),
       };
     } else if (effectiveNet === 'httpupgrade') {
-      streamSeed.httpupgradeSettings = {
-        ...((streamSeed.httpupgradeSettings || {}) as Record<string, unknown>),
-        path: wsPath.trim() || '/',
-        host: wsHost.trim(),
-      };
+      applyHttpUpgradeTransportDraft(streamSeed, httpUpgradeDraft);
     }
 
     if (effectiveSec === 'reality') {
@@ -808,11 +870,11 @@ export function NodeInboundDrawer({
         shortIds: sids.length > 0 ? sids : [''],
         mldsa65Seed: typeof prevReality.mldsa65Seed === 'string' ? prevReality.mldsa65Seed : '',
         settings: {
-          fingerprint: 'chrome',
           serverName: '',
           spiderX: '/',
           mldsa65Verify: '',
           ...prevRealitySub,
+          fingerprint: realityFingerprint || 'chrome',
           publicKey: realityPublicKey.trim(),
         },
       };
@@ -830,8 +892,21 @@ export function NodeInboundDrawer({
       }
       streamSeed.realitySettings = nextReality;
     } else if (effectiveSec === 'tls') {
+      const prevTls = parseJsonRecord(streamSeed.tlsSettings);
+      const prevTlsSub = parseJsonRecord(prevTls.settings);
+      const prevCerts = Array.isArray(prevTls.certificates)
+        ? (prevTls.certificates as Array<Record<string, unknown>>)
+        : [];
+      const preservedInlineCerts = prevCerts.filter(
+        (c) => Array.isArray(c.certificate) && c.certificate.length > 0,
+      );
+      const pins = tlsCertPin
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       streamSeed.tlsSettings = {
-        ...((streamSeed.tlsSettings || {}) as Record<string, unknown>),
+        ...prevTls,
         serverName: tlsServerName.trim(),
         alpn: protocol === 'hysteria' ? ['h3'] : ['h2', 'http/1.1'],
         certificates:
@@ -843,7 +918,14 @@ export function NodeInboundDrawer({
                   ocspStapling: 3600,
                 },
               ]
-            : [],
+            : preservedInlineCerts,
+        settings: {
+          echConfigList: '',
+          ...prevTlsSub,
+          fingerprint: tlsFingerprint,
+          pinnedPeerCertSha256: pins,
+          verifyPeerCertByName: tlsVerifyCertByName.trim(),
+        },
       };
     }
 
@@ -1350,91 +1432,25 @@ export function NodeInboundDrawer({
         ) : null}
 
         {step === 1 ? (
-          <div className="space-y-4">
-            {protocol === 'hysteria' ? (
-              <div className="xmb-inner p-4 text-xs text-[color:var(--xmb-text-muted)]">
-                Hysteria2 基于 QUIC/UDP 传输，无需额外配置 TCP/WS/XHTTP 传输层。
-              </div>
-            ) : (
-              <>
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                    传输协议 Network
-                  </span>
-                  <NativeSelect value={network} onChange={(e) => setNetwork(e.target.value)}>
-                    {NETWORKS.map((n) => (
-                      <option key={n.value} value={n.value}>
-                        {n.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </label>
-
-                {network === 'ws' || network === 'httpupgrade' ? (
-                  <div className="xmb-inner grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        请求路径 Path
-                      </span>
-                      <Input
-                        value={wsPath}
-                        onChange={(e) => setWsPath(e.target.value)}
-                        placeholder="/ws"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        Host 头（可选）
-                      </span>
-                      <Input
-                        value={wsHost}
-                        onChange={(e) => setWsHost(e.target.value)}
-                        placeholder="cdn.example.com"
-                      />
-                    </label>
-                  </div>
-                ) : null}
-
-                {network === 'xhttp' ? (
-                  <div className="xmb-inner grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">XHTTP Path</span>
-                      <Input
-                        value={xhttpPath}
-                        onChange={(e) => setXhttpPath(e.target.value)}
-                        placeholder="/xhttp"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        XHTTP Host（可选）
-                      </span>
-                      <Input
-                        value={xhttpHost}
-                        onChange={(e) => setXhttpHost(e.target.value)}
-                        placeholder="example.com"
-                      />
-                    </label>
-                  </div>
-                ) : null}
-
-                {network === 'grpc' ? (
-                  <div className="xmb-inner p-3.5">
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        gRPC ServiceName
-                      </span>
-                      <Input
-                        value={grpcServiceName}
-                        onChange={(e) => setGrpcServiceName(e.target.value)}
-                        placeholder="grpc"
-                      />
-                    </label>
-                  </div>
-                ) : null}
-              </>
-            )}
-          </div>
+          <InboundTransportStep
+            protocol={protocol}
+            network={network}
+            onNetworkChange={setNetwork}
+            wsPath={wsPath}
+            onWsPathChange={setWsPath}
+            wsHost={wsHost}
+            onWsHostChange={setWsHost}
+            grpcServiceName={grpcServiceName}
+            onGrpcServiceNameChange={setGrpcServiceName}
+            httpUpgradeDraft={httpUpgradeDraft}
+            onHttpUpgradeDraftChange={setHttpUpgradeDraft}
+            xhttpDraft={xhttpDraft}
+            onXhttpDraftChange={setXhttpDraft}
+            hysteriaDraft={hysteriaDraft}
+            onHysteriaDraftChange={setHysteriaDraft}
+            siblingXhttpInbounds={siblingXhttpInbounds}
+            nodeAddressHint={nodeAddress}
+          />
         ) : null}
 
         {step === 2 ? (
@@ -1606,16 +1622,36 @@ export function NodeInboundDrawer({
                       </label>
                     </div>
 
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        ShortIds（逗号分隔 hex）
-                      </span>
-                      <Input
-                        value={realityShortIds}
-                        onChange={(e) => setRealityShortIds(e.target.value)}
-                        className="font-mono text-xs"
-                      />
-                    </label>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          ShortIds（逗号分隔 hex）
+                        </span>
+                        <Input
+                          value={realityShortIds}
+                          onChange={(e) => setRealityShortIds(e.target.value)}
+                          className="font-mono text-xs"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          浏览器指纹模拟（uTLS Fingerprint）
+                        </span>
+                        <NativeSelect
+                          aria-label="REALITY uTLS 浏览器指纹"
+                          value={realityFingerprint}
+                          onChange={(e) =>
+                            setRealityFingerprint(e.target.value as UtlsFingerprint)
+                          }
+                        >
+                          {REALITY_FINGERPRINT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </NativeSelect>
+                      </label>
+                    </div>
 
                     <div className="rounded-[10px] border border-[color:var(--xmb-border-subtle)] bg-[color:var(--xmb-card)] p-2.5 space-y-2.5">
                       <button
@@ -1767,35 +1803,92 @@ export function NodeInboundDrawer({
                 ) : null}
 
                 {security === 'tls' || protocol === 'hysteria' ? (
-                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">SNI 域名</span>
-                      <Input
-                        value={tlsServerName}
-                        onChange={(e) => setTlsServerName(e.target.value)}
-                        placeholder="node.example.com"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        节点证书路径
-                      </span>
-                      <Input
-                        value={tlsCertFile}
-                        onChange={(e) => setTlsCertFile(e.target.value)}
-                        placeholder="/etc/ssl/cert.pem"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[color:var(--xmb-text-muted)]">
-                        节点私钥路径
-                      </span>
-                      <Input
-                        value={tlsKeyFile}
-                        onChange={(e) => setTlsKeyFile(e.target.value)}
-                        placeholder="/etc/ssl/key.pem"
-                      />
-                    </label>
+                  <div className="space-y-3 pt-1">
+                    <p className="text-[11px] leading-relaxed text-[color:var(--xmb-text-muted)]">
+                      {isLocalNode
+                        ? '填写主控本机上的 TLS 证书与私钥绝对路径，以及客户端连接时使用的 SNI 域名。'
+                        : '被控节点请填写该被控 VPS 本机上的证书与私钥绝对路径（例如在被控端通过 acme.sh 自动申请续期的路径）以及对应的 SNI 域名。'}
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          SNI 域名
+                        </span>
+                        <Input
+                          aria-label="TLS SNI 域名"
+                          value={tlsServerName}
+                          onChange={(e) => setTlsServerName(e.target.value)}
+                          placeholder="node.example.com"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          客户端浏览器指纹（uTLS Fingerprint）
+                        </span>
+                        <NativeSelect
+                          aria-label="TLS uTLS 浏览器指纹"
+                          value={tlsFingerprint}
+                          onChange={(e) => setTlsFingerprint(e.target.value as TlsFingerprint)}
+                        >
+                          {TLS_FINGERPRINT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </NativeSelect>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          节点本机证书路径（certificateFile）
+                        </span>
+                        <Input
+                          aria-label="节点证书路径"
+                          value={tlsCertFile}
+                          onChange={(e) => setTlsCertFile(e.target.value)}
+                          placeholder="/etc/ssl/cert.pem"
+                          className="font-mono text-xs"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          节点本机私钥路径（keyFile）
+                        </span>
+                        <Input
+                          aria-label="节点私钥路径"
+                          value={tlsKeyFile}
+                          onChange={(e) => setTlsKeyFile(e.target.value)}
+                          placeholder="/etc/ssl/key.pem"
+                          className="font-mono text-xs"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          证书 SHA-256 指纹固定（pinSHA256，可选）
+                        </span>
+                        <Input
+                          aria-label="TLS 证书 SHA-256 指纹"
+                          value={tlsCertPin}
+                          onChange={(e) => setTlsCertPin(e.target.value)}
+                          placeholder="自签证书可填 hex/base64 指纹，正规证书留空"
+                          className="font-mono text-xs"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[color:var(--xmb-text-muted)]">
+                          按名称校验证书（vcn，可选）
+                        </span>
+                        <Input
+                          aria-label="按名称校验证书 vcn"
+                          value={tlsVerifyCertByName}
+                          onChange={(e) => setTlsVerifyCertByName(e.target.value)}
+                          placeholder="留空默认按 SNI 校验"
+                        />
+                      </label>
+                    </div>
                   </div>
                 ) : null}
               </div>

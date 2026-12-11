@@ -5,17 +5,43 @@ import type { Forward, ForwardShareLink } from '@/generated/zod';
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
 import { formatUrlHost, genAllLinks, getInboundClients, preferPublicHost } from '@/lib/xray/inbound-link';
 
+export interface BuildClientSubUrlOptions {
+  subPath?: string;
+  webDomain?: string;
+  subNoPort?: boolean;
+  subURI?: string;
+}
+
 export function buildClientSubUrl(
   subId: string | undefined,
-  opts?: { subPath?: string; webDomain?: string },
+  opts?: BuildClientSubUrlOptions,
 ): string {
   const token = (subId ?? '').trim();
   if (!token) return '';
   const cleanPath = (opts?.subPath || 's').trim().replace(/^\/+|\/+$/g, '') || 's';
+  const encodedToken = encodeURIComponent(token);
+
+  const customBase = (opts?.subURI ?? '').trim().replace(/\/+$/, '');
+  if (customBase) {
+    try {
+      const parsed = new URL(customBase);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const trimmedPath = parsed.pathname.replace(/\/+$/, '');
+        const suffix = `/${cleanPath}`;
+        const hasPathAlready = trimmedPath === suffix || trimmedPath.endsWith(suffix);
+        return hasPathAlready
+          ? `${customBase}/${encodedToken}`
+          : `${customBase}/${cleanPath}/${encodedToken}`;
+      }
+    } catch {
+      void 0;
+    }
+  }
+
   const host = preferPublicHost(window.location.hostname, opts?.webDomain || '');
   const authorityHost = formatUrlHost(host);
-  const portPart = window.location.port ? `:${window.location.port}` : '';
-  return `${window.location.protocol}//${authorityHost}${portPart}/${cleanPath}/${encodeURIComponent(token)}`;
+  const portPart = !opts?.subNoPort && window.location.port ? `:${window.location.port}` : '';
+  return `${window.location.protocol}//${authorityHost}${portPart}/${cleanPath}/${encodedToken}`;
 }
 
 export async function loadClientShareLinks(

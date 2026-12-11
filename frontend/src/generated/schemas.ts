@@ -70,6 +70,15 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
+      "subNoPort": {
+        "type": "boolean"
+      },
+      "subPath": {
+        "type": "string"
+      },
+      "subURI": {
+        "type": "string"
+      },
       "timeLocation": {
         "type": "string"
       },
@@ -123,6 +132,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "remarkTemplate",
       "restartXrayOnClientDisable",
       "sessionMaxAge",
+      "subNoPort",
+      "subPath",
+      "subURI",
       "timeLocation",
       "trafficDiff",
       "trustedProxyCIDRs",
@@ -184,6 +196,15 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
+      "subNoPort": {
+        "type": "boolean"
+      },
+      "subPath": {
+        "type": "string"
+      },
+      "subURI": {
+        "type": "string"
+      },
       "timeLocation": {
         "type": "string"
       },
@@ -240,6 +261,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "remarkTemplate",
       "restartXrayOnClientDisable",
       "sessionMaxAge",
+      "subNoPort",
+      "subPath",
+      "subURI",
       "timeLocation",
       "trafficDiff",
       "trustedProxyCIDRs",
@@ -2491,6 +2515,10 @@ export const SCHEMAS: Record<string, unknown> = {
       "proto": {
         "example": "tcp",
         "type": "string"
+      },
+      "redirectToPort": {
+        "example": 0,
+        "type": "integer"
       },
       "remark": {
         "example": "VLESS-443",

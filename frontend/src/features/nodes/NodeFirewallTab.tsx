@@ -66,39 +66,78 @@ function formatPortSpan(from: number, to: number): string {
 function renderRuleSummary(entry: RuleEntry): string {
   const protoLabel =
     entry.proto === 'both' ? 'TCP+UDP' : (entry.proto || 'tcp').toUpperCase();
+  const redirectLabel =
+    entry.redirectToPort && entry.redirectToPort > 0
+      ? ` · 重定向 → :${entry.redirectToPort}`
+      : '';
   const srcLabel = entry.source ? `来源 ${entry.source}` : '任意来源';
-  return `${protoLabel} · 端口 ${formatPortSpan(entry.portFrom, entry.portTo)} · ${srcLabel}`;
+  return `${protoLabel} · 端口 ${formatPortSpan(entry.portFrom, entry.portTo)}${redirectLabel} · ${srcLabel}`;
 }
 
-function collectRuleEntryPorts(entries: RuleEntry[]): number[] {
-  const set = new Set<number>();
+interface ReservedPortSpan {
+  proto: 'tcp' | 'udp' | 'both';
+  portFrom: number;
+  portTo: number;
+}
+
+function normalizeFwProto(proto: string | undefined): 'tcp' | 'udp' | 'both' {
+  const lower = (proto || 'tcp').toLowerCase().trim();
+  if (lower === 'udp') return 'udp';
+  if (lower === 'both') return 'both';
+  return 'tcp';
+}
+
+function protosOverlap(a: 'tcp' | 'udp' | 'both', b: 'tcp' | 'udp' | 'both'): boolean {
+  if (a === 'both' || b === 'both') return true;
+  return a === b;
+}
+
+function collectRuleEntrySpans(entries: RuleEntry[]): ReservedPortSpan[] {
+  const spans: ReservedPortSpan[] = [];
   for (const entry of entries) {
     if (!entry.portFrom || entry.portFrom < 1 || entry.portFrom > 65535) continue;
     const to = Math.min(65535, Math.max(entry.portFrom, entry.portTo || entry.portFrom));
-    for (let p = entry.portFrom; p <= to; p += 1) {
-      set.add(p);
-    }
+    spans.push({
+      proto: normalizeFwProto(entry.proto),
+      portFrom: entry.portFrom,
+      portTo: to,
+    });
   }
-  return [...set].sort((a, b) => a - b);
+  return spans;
 }
 
 function findReservedPortConflict(
+  proto: 'tcp' | 'udp' | 'both',
   portFrom: number,
   portTo: number,
-  safetyPorts: number[],
-  autoPorts: number[],
+  safetySpans: ReservedPortSpan[],
+  autoSpans: ReservedPortSpan[],
 ): { port: number; groupName: string } | null {
   if (portFrom < 1) return null;
   const end = Math.max(portFrom, portTo);
-  for (const p of safetyPorts) {
-    if (p >= portFrom && p <= end) {
-      return { port: p, groupName: '保护组' };
+  let safetyHit = 0;
+  for (const sp of safetySpans) {
+    if (!protosOverlap(proto, sp.proto)) continue;
+    const start = Math.max(portFrom, sp.portFrom);
+    const finish = Math.min(end, sp.portTo);
+    if (start <= finish && (safetyHit === 0 || start < safetyHit)) {
+      safetyHit = start;
     }
   }
-  for (const p of autoPorts) {
-    if (p >= portFrom && p <= end) {
-      return { port: p, groupName: '自动关联组' };
+  if (safetyHit > 0) {
+    return { port: safetyHit, groupName: '保护组' };
+  }
+  let autoHit = 0;
+  for (const sp of autoSpans) {
+    if (!protosOverlap(proto, sp.proto)) continue;
+    const start = Math.max(portFrom, sp.portFrom);
+    const finish = Math.min(end, sp.portTo);
+    if (start <= finish && (autoHit === 0 || start < autoHit)) {
+      autoHit = start;
     }
+  }
+  if (autoHit > 0) {
+    return { port: autoHit, groupName: '自动关联组' };
   }
   return null;
 }
@@ -187,12 +226,12 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
     }
   };
 
-  const safetyPorts = useMemo(
-    () => collectRuleEntryPorts(view?.safetyRules ?? []),
+  const safetySpans = useMemo(
+    () => collectRuleEntrySpans(view?.safetyRules ?? []),
     [view?.safetyRules],
   );
-  const autoPorts = useMemo(
-    () => collectRuleEntryPorts(view?.autoRules ?? []),
+  const autoSpans = useMemo(
+    () => collectRuleEntrySpans(view?.autoRules ?? []),
     [view?.autoRules],
   );
 
@@ -200,14 +239,14 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
     const pFrom = Math.trunc(Number(rulePortFrom) || 0);
     const pTo = rulePortTo.trim() ? Math.trunc(Number(rulePortTo) || 0) : pFrom;
     if (pFrom < 1 || pFrom > 65535 || pTo < pFrom || pTo > 65535) return null;
-    return findReservedPortConflict(pFrom, pTo, safetyPorts, autoPorts);
-  }, [rulePortFrom, rulePortTo, safetyPorts, autoPorts]);
+    return findReservedPortConflict(ruleProto, pFrom, pTo, safetySpans, autoSpans);
+  }, [ruleProto, rulePortFrom, rulePortTo, safetySpans, autoSpans]);
 
   const openAddRule = () => {
     let defaultPort = 8080;
     while (
       defaultPort < 65535 &&
-      findReservedPortConflict(defaultPort, defaultPort, safetyPorts, autoPorts)
+      findReservedPortConflict('tcp', defaultPort, defaultPort, safetySpans, autoSpans)
     ) {
       defaultPort += 1;
     }
@@ -241,7 +280,7 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
       getMessage().error('请填写合法的端口范围（1–65535）');
       return;
     }
-    const conflict = findReservedPortConflict(pFrom, pTo, safetyPorts, autoPorts);
+    const conflict = findReservedPortConflict(ruleProto, pFrom, pTo, safetySpans, autoSpans);
     if (conflict) {
       getMessage().error(
         `端口 ${conflict.port} 已在「${conflict.groupName}」中管理，自定义组禁止添加或操作`,
@@ -681,10 +720,11 @@ export function NodeFirewallTab({ node, onUpdated }: NodeFirewallTabProps) {
             <div className="max-h-[300px] space-y-2 overflow-auto">
               {view.customRules.map((cr, idx) => {
                 const lockedConflict = findReservedPortConflict(
+                  normalizeFwProto(cr.proto),
                   cr.portFrom,
                   cr.portTo || cr.portFrom,
-                  safetyPorts,
-                  autoPorts,
+                  safetySpans,
+                  autoSpans,
                 );
                 const isLocked = Boolean(lockedConflict);
                 return (

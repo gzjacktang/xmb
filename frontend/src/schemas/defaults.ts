@@ -9,6 +9,8 @@ export const DefaultsPayloadSchema = z.object({
   accessLogEnable: z.boolean().optional(),
   webDomain: z.string().optional(),
   subPath: z.string().optional(),
+  subNoPort: z.boolean().optional(),
+  subURI: z.string().optional(),
 }).loose();
 
 export type DefaultsPayload = z.infer<typeof DefaultsPayloadSchema>;

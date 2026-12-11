@@ -229,6 +229,8 @@ export function useClients() {
   const pageSize = (defaults.pageSize as number) ?? 0;
   const webDomain = typeof defaults.webDomain === 'string' ? defaults.webDomain : '';
   const subPath = typeof defaults.subPath === 'string' && defaults.subPath.trim() ? defaults.subPath.trim() : 's';
+  const subNoPort = Boolean(defaults.subNoPort);
+  const subURI = typeof defaults.subURI === 'string' ? defaults.subURI.trim() : '';
 
   // Live summary: the client_stats WS event refreshes allClientStats every few
   // seconds, so the top counters track reality without a page refresh. Falls
@@ -568,6 +570,8 @@ export function useClients() {
     pageSize,
     webDomain,
     subPath,
+    subNoPort,
+    subURI,
     refresh,
     create,
     bulkCreate,

@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useAllSettings } from '@/api/queries/useAllSettings';
+import { buildClientSubUrl } from '@/lib/clients/share-links';
 import { AllSettingSchema } from '@/schemas/setting';
 import { TotpCodeSchema } from '@/schemas/login';
 import { ClipboardManager, HttpUtil, IntlUtil, PromiseUtil, RandomUtil } from '@/utils';
@@ -279,76 +280,145 @@ export default function SettingsPage() {
         </TabsList>
 
         <TabsContent value="panel">
-          <GlassCard className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                面板监听 IP（留空监听全部网卡）
-              </span>
-              <Input
-                value={allSetting.webListen}
-                onChange={(e) => updateSetting({ webListen: e.target.value })}
-                placeholder="0.0.0.0"
-              />
-            </label>
+          <div className="space-y-4">
+            <GlassCard className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  面板监听 IP（留空监听全部网卡）
+                </span>
+                <Input
+                  value={allSetting.webListen}
+                  onChange={(e) => updateSetting({ webListen: e.target.value })}
+                  placeholder="0.0.0.0"
+                />
+              </label>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                面板监听端口
-              </span>
-              <Input
-                type="number"
-                min={1}
-                max={65535}
-                value={allSetting.webPort}
-                onChange={(e) => updateSetting({ webPort: Number(e.target.value) || 2053 })}
-                className="tabular-nums"
-              />
-            </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  面板监听端口
+                </span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={allSetting.webPort}
+                  onChange={(e) => updateSetting({ webPort: Number(e.target.value) || 2053 })}
+                  className="tabular-nums"
+                />
+              </label>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                面板对外域名（同时用于 Agent WSS 地址拼接）
-              </span>
-              <Input
-                value={allSetting.webDomain}
-                onChange={(e) => updateSetting({ webDomain: e.target.value })}
-                placeholder="panel.example.com"
-              />
-            </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  面板对外域名（同时用于 Agent WSS 地址拼接）
+                </span>
+                <Input
+                  value={allSetting.webDomain}
+                  onChange={(e) => updateSetting({ webDomain: e.target.value })}
+                  placeholder="panel.example.com"
+                />
+              </label>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                面板根路径 BasePath
-              </span>
-              <Input
-                value={allSetting.webBasePath}
-                onChange={(e) => updateSetting({ webBasePath: e.target.value })}
-                placeholder="/"
-              />
-            </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  面板根路径 BasePath
+                </span>
+                <Input
+                  value={allSetting.webBasePath}
+                  onChange={(e) => updateSetting({ webBasePath: e.target.value })}
+                  placeholder="/"
+                />
+              </label>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                面板公钥证书路径（强烈建议启用 HTTPS 供 Agent WSS 连接）
-              </span>
-              <Input
-                value={allSetting.webCertFile}
-                onChange={(e) => updateSetting({ webCertFile: e.target.value })}
-                placeholder="/root/cert/fullchain.pem"
-              />
-            </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  面板公钥证书路径（强烈建议启用 HTTPS 供 Agent WSS 连接）
+                </span>
+                <Input
+                  value={allSetting.webCertFile}
+                  onChange={(e) => updateSetting({ webCertFile: e.target.value })}
+                  placeholder="/root/cert/fullchain.pem"
+                />
+              </label>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                面板私钥文件路径
-              </span>
-              <Input
-                value={allSetting.webKeyFile}
-                onChange={(e) => updateSetting({ webKeyFile: e.target.value })}
-                placeholder="/root/cert/privkey.pem"
-              />
-            </label>
-          </GlassCard>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                  面板私钥文件路径
+                </span>
+                <Input
+                  value={allSetting.webKeyFile}
+                  onChange={(e) => updateSetting({ webKeyFile: e.target.value })}
+                  placeholder="/root/cert/privkey.pem"
+                />
+              </label>
+            </GlassCard>
+
+            <GlassCard className="space-y-4">
+              <div>
+                <div className="text-sm font-semibold text-[color:var(--xmb-text)]">
+                  对外订阅链接配置
+                </div>
+                <p className="text-xs text-[color:var(--xmb-text-muted)]">
+                  面板套 Cloudflare 小黄云（Origin Rules 回源非标端口）或 Nginx 443 反代时，可开启「省略端口」或指定独立的对外订阅基址（修改订阅路径前缀后需重启面板生效）
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                    订阅路径前缀（subPath）
+                  </span>
+                  <Input
+                    aria-label="订阅路径前缀"
+                    value={allSetting.subPath}
+                    onChange={(e) => updateSetting({ subPath: e.target.value })}
+                    placeholder="s"
+                    className="font-mono text-xs"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
+                    自定义对外订阅基址（可选，优先于上方域名与端口）
+                  </span>
+                  <Input
+                    aria-label="自定义对外订阅基址"
+                    value={allSetting.subURI}
+                    onChange={(e) => updateSetting({ subURI: e.target.value })}
+                    placeholder="https://sub.example.com"
+                    className="font-mono text-xs"
+                  />
+                </label>
+              </div>
+
+              <div className="xmb-inner flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <div>
+                  <div className="text-sm font-medium text-[color:var(--xmb-text)]">
+                    订阅地址省略端口
+                  </div>
+                  <div className="text-xs text-[color:var(--xmb-text-muted)]">
+                    开启后生成与复制订阅链接时自动隐藏面板端口（直接使用标准 80 / 443 端口）
+                  </div>
+                </div>
+                <Switch
+                  checked={allSetting.subNoPort}
+                  onCheckedChange={(checked) => updateSetting({ subNoPort: checked })}
+                  aria-label="订阅地址省略端口"
+                />
+              </div>
+
+              <div className="xmb-inner px-3.5 py-2.5 text-xs">
+                <span className="text-[color:var(--xmb-text-muted)]">订阅地址预览：</span>
+                <code className="ml-1.5 break-all font-mono text-[color:var(--xmb-text)]">
+                  {buildClientSubUrl('<SubID>', {
+                    subPath: allSetting.subPath,
+                    webDomain: allSetting.webDomain,
+                    subNoPort: allSetting.subNoPort,
+                    subURI: allSetting.subURI,
+                  }).replace('%3CSubID%3E', '<SubID>')}
+                </code>
+              </div>
+            </GlassCard>
+          </div>
         </TabsContent>
 
         <TabsContent value="general">

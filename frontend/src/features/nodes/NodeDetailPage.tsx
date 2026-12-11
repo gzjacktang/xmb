@@ -780,6 +780,7 @@ export default function NodeDetailPage() {
         onOpenChange={setInboundDrawerOpen}
         nodeId={node.id}
         isLocalNode={isLocal}
+        nodeAddress={node.address || ''}
         editingRow={editingInbound}
         siblingInbounds={nodeInbounds}
         realityPreset={realityPreset}

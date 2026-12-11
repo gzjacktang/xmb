@@ -18,6 +18,9 @@ export const EXAMPLES: Record<string, unknown> = {
     "remarkTemplate": "",
     "restartXrayOnClientDisable": false,
     "sessionMaxAge": 1,
+    "subNoPort": false,
+    "subPath": "",
+    "subURI": "",
     "timeLocation": "",
     "trafficDiff": 0,
     "trustedProxyCIDRs": "",
@@ -45,6 +48,9 @@ export const EXAMPLES: Record<string, unknown> = {
     "remarkTemplate": "",
     "restartXrayOnClientDisable": false,
     "sessionMaxAge": 1,
+    "subNoPort": false,
+    "subPath": "",
+    "subURI": "",
     "timeLocation": "",
     "trafficDiff": 0,
     "trustedProxyCIDRs": "",
@@ -490,6 +496,7 @@ export const EXAMPLES: Record<string, unknown> = {
         "portFrom": 443,
         "portTo": 443,
         "proto": "tcp",
+        "redirectToPort": 0,
         "remark": "VLESS-443",
         "source": ""
       }
@@ -532,6 +539,7 @@ export const EXAMPLES: Record<string, unknown> = {
         "portFrom": 443,
         "portTo": 443,
         "proto": "tcp",
+        "redirectToPort": 0,
         "remark": "VLESS-443",
         "source": ""
       }
@@ -649,6 +657,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "portFrom": 443,
     "portTo": 443,
     "proto": "tcp",
+    "redirectToPort": 0,
     "remark": "VLESS-443",
     "source": ""
   },
