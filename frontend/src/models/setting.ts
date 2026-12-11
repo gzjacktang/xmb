@@ -34,6 +34,7 @@ export class AllSetting {
   hasTwoFactorToken = false;
   hasApiToken = false;
   hasWarpSecret = false;
+  masterPublicKey = '';
 
   constructor(data?: unknown) {
     if (data != null) {

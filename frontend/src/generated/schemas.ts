@@ -72,8 +72,16 @@ export const SCHEMAS: Record<string, unknown> = {
         },
         "type": "array"
       },
+      "insecureSkipTlsVerify": {
+        "example": false,
+        "type": "boolean"
+      },
       "installCommand": {
         "example": "curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'",
+        "type": "string"
+      },
+      "masterPublicKey": {
+        "example": "AbCdEf0123456789+/0123456789abcdef012345678=",
         "type": "string"
       },
       "masterWsUrl": {
@@ -93,13 +101,14 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "string"
       },
       "usePin": {
-        "example": true,
+        "example": false,
         "type": "boolean"
       }
     },
     "required": [
       "cloudflareDetected",
       "connectMode",
+      "insecureSkipTlsVerify",
       "installCommand",
       "masterWsUrl",
       "usePin"
@@ -272,6 +281,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "hasWarpSecret": {
         "type": "boolean"
       },
+      "masterPublicKey": {
+        "type": "string"
+      },
       "pageSize": {
         "maximum": 1000,
         "minimum": 0,
@@ -359,6 +371,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "hasApiToken",
       "hasTwoFactorToken",
       "hasWarpSecret",
+      "masterPublicKey",
       "pageSize",
       "panelOutbound",
       "publicBaseURL",
@@ -1712,6 +1725,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "certSha256": {
         "type": "string"
       },
+      "insecureSkipTlsVerify": {
+        "type": "boolean"
+      },
       "masterUrl": {
         "type": "string"
       }
@@ -1751,6 +1767,9 @@ export const SCHEMAS: Record<string, unknown> = {
       "address": {
         "example": "node1.example.com",
         "type": "string"
+      },
+      "agentE2e": {
+        "type": "boolean"
       },
       "agentLatestVersion": {
         "example": "2.0.3",

@@ -434,7 +434,7 @@ export default function SettingsPage() {
 
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">
-                  Agent 接入模式
+                  Agent 接入模式（均默认启用 Ed25519 + X25519 端到端加密握手）
                 </span>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <button
@@ -452,11 +452,11 @@ export default function SettingsPage() {
                         直连源站（推荐）
                       </span>
                       <Badge tone={allSetting.agentConnectMode === 'direct' ? 'primary' : 'neutral'}>
-                        带证书指纹 --pin
+                        Ed25519 + X25519
                       </Badge>
                     </div>
                     <p className="mt-1 text-[11px] text-[color:var(--xmb-text-muted)]">
-                      连接「直连地址/面板域名 + 监听端口」，保留源站证书 SHA-256 指纹防中间人劫持；配置灰云域名或 IP 可绕过 Cloudflare。
+                      连接「直连地址/面板域名 + 监听端口」，通过持久化 Ed25519 主机公钥与临时 X25519 密钥协商防冒充与窃听；不受 90 天证书续期影响，支持灰云域名或主控 IP 直连。
                     </p>
                   </button>
 
@@ -475,15 +475,41 @@ export default function SettingsPage() {
                         经 CDN / 反代
                       </span>
                       <Badge tone={allSetting.agentConnectMode === 'cdn' ? 'primary' : 'neutral'}>
-                        系统 CA · --no-pin
+                        系统 CA + 端到端加密
                       </Badge>
                     </div>
                     <p className="mt-1 text-[11px] text-[color:var(--xmb-text-muted)]">
-                      使用面板对外地址（不带面板端口），自动传递 --no-pin 走系统 CA 校验边缘证书，隐藏主控源站 IP；需先填写面板对外地址。
+                      使用面板对外地址（不带面板端口），外层走系统 CA 校验边缘证书、内层走 Ed25519 + X25519 + AES-256-GCM 端到端加密，隐藏源站 IP 且防中转窃听。
                     </p>
                   </button>
                 </div>
               </div>
+
+              {allSetting.masterPublicKey ? (
+                <div className="xmb-inner flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs font-medium text-[color:var(--xmb-text)]">
+                      <span>主控 Ed25519 主机公钥（--master-key）</span>
+                      <Badge tone="green">永久有效 · 不受证书续期影响</Badge>
+                    </div>
+                    <div className="break-all font-mono text-[11px] text-[color:var(--xmb-text-muted)]">
+                      {allSetting.masterPublicKey}
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      void ClipboardManager.copyText(allSetting.masterPublicKey).then((ok) => {
+                        if (ok) getMessage().success('已复制主控 Ed25519 公钥');
+                      });
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    复制公钥
+                  </Button>
+                </div>
+              ) : null}
 
               <div className="xmb-inner flex items-center justify-between gap-3 px-3.5 py-2.5">
                 <div>

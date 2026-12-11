@@ -37,7 +37,9 @@ export const AgentNodeProvisionResultSchema = z.object({
   cloudflareDetected: z.boolean(),
   connectMode: z.string(),
   fallbacks: z.array(z.lazy(() => MasterEndpointSchema)).optional(),
+  insecureSkipTlsVerify: z.boolean(),
   installCommand: z.string(),
+  masterPublicKey: z.string().optional(),
   masterWsUrl: z.string(),
   node: z.lazy(() => NodeSchema).nullable().optional(),
   nodeToken: z.string().optional(),
@@ -89,6 +91,7 @@ export const AllSettingViewSchema = z.object({
   hasApiToken: z.boolean(),
   hasTwoFactorToken: z.boolean(),
   hasWarpSecret: z.boolean(),
+  masterPublicKey: z.string(),
   pageSize: z.number().int().min(0).max(1000),
   panelOutbound: z.string(),
   publicBaseURL: z.string(),
@@ -464,6 +467,7 @@ export type InboundOption = z.infer<typeof InboundOptionSchema>;
 
 export const MasterEndpointSchema = z.object({
   certSha256: z.string().optional(),
+  insecureSkipTlsVerify: z.boolean().optional(),
   masterUrl: z.string(),
 });
 export type MasterEndpoint = z.infer<typeof MasterEndpointSchema>;
@@ -479,6 +483,7 @@ export const NodeSchema = z.object({
   activeCount: z.number().int(),
   activeMasterUrl: z.string().optional(),
   address: z.string(),
+  agentE2e: z.boolean().optional(),
   agentLatestVersion: z.string().optional(),
   agentTokenPrefix: z.string().optional(),
   agentUpgradeAt: z.number().int().optional(),

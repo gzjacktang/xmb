@@ -69,7 +69,10 @@ export function NodeInstallModal({
 
   const hasPlainToken = Boolean(info?.nodeToken);
   const isCdnMode = info?.connectMode === 'cdn';
+  const masterPublicKey = info?.masterPublicKey ?? '';
+  const hasMasterKey = Boolean(masterPublicKey);
   const usePin = Boolean(info?.usePin ?? info?.certSha256);
+  const insecureTls = Boolean(info?.insecureSkipTlsVerify);
   const fallbacks = info?.fallbacks ?? [];
 
   const copyCommand = async () => {
@@ -125,7 +128,7 @@ export function NodeInstallModal({
                   检测到面板在 Cloudflare 后面
                 </div>
                 <div className="text-[color:var(--xmb-text-muted)]">
-                  直连源站模式会保留源站证书指纹（--pin）防护，建议配置灰云域名或主控 IP 绕过 CDN；经 CDN / 反代模式可隐藏主控 IP 并走系统 CA 校验（--no-pin），同时建议开启「信任 Cloudflare 真实来源 IP」。
+                  两种接入模式均默认启用 Ed25519 + X25519 端到端加密握手（与证书续期解耦）。直连源站可配置灰云域名或主控 IP 绕过 CDN；经 CDN / 反代可隐藏主控 IP，建议同时开启「信任 Cloudflare 真实来源 IP」。
                 </div>
               </div>
             </div>
@@ -145,13 +148,18 @@ export function NodeInstallModal({
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[color:var(--xmb-text-muted)]">一键安装命令</span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone={isCdnMode ? 'purple' : 'primary'}>
                 {isCdnMode ? '经 CDN / 反代' : '直连源站'}
               </Badge>
-              <Badge tone={usePin ? 'green' : 'amber'}>
-                {usePin ? '启用证书指纹 --pin' : '系统 CA 校验（无 pin）'}
-              </Badge>
+              {hasMasterKey ? (
+                <Badge tone="green">Ed25519 + X25519 端到端加密</Badge>
+              ) : (
+                <Badge tone={usePin ? 'green' : 'amber'}>
+                  {usePin ? '启用证书指纹 --pin' : '系统 CA 校验（无 pin）'}
+                </Badge>
+              )}
+              {insecureTls ? <Badge tone="neutral">--insecure-tls</Badge> : null}
             </div>
           </div>
           <pre className="xmb-inner overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-[color:var(--xmb-text)]">
@@ -167,13 +175,17 @@ export function NodeInstallModal({
             </div>
           </div>
           <div className="xmb-inner p-2.5">
-            <div className="text-[color:var(--xmb-text-muted)]">TLS 证书 SHA-256 指纹</div>
+            <div className="text-[color:var(--xmb-text-muted)]">
+              {hasMasterKey ? '主控 Ed25519 主机公钥（--master-key）' : 'TLS 证书 SHA-256 指纹'}
+            </div>
             <div className="mt-0.5 break-all font-mono text-[color:var(--xmb-text)]">
-              {usePin
-                ? info?.certSha256
-                : isCdnMode
-                  ? '已禁用（CDN 模式自动传递 --no-pin，走系统 CA）'
-                  : '未配置证书（使用 WS 或系统 CA）'}
+              {hasMasterKey
+                ? masterPublicKey
+                : usePin
+                  ? info?.certSha256
+                  : isCdnMode
+                    ? '已禁用（CDN 模式自动传递 --no-pin，走系统 CA）'
+                    : '未配置证书（使用 WS 或系统 CA）'}
             </div>
           </div>
         </div>
@@ -191,8 +203,14 @@ export function NodeInstallModal({
                 <span className="break-all font-mono text-[color:var(--xmb-text)]">
                   {fb.masterUrl}
                 </span>
-                <Badge tone={fb.certSha256 ? 'green' : 'neutral'}>
-                  {fb.certSha256 ? '带 --fallback-pin' : '系统 CA（--fallback-no-pin）'}
+                <Badge tone={fb.certSha256 ? 'green' : fb.insecureSkipTlsVerify ? 'primary' : 'neutral'}>
+                  {fb.certSha256
+                    ? '带 --fallback-pin'
+                    : fb.insecureSkipTlsVerify
+                      ? '端到端加密（--fallback-insecure-tls）'
+                      : hasMasterKey
+                        ? '系统 CA + 端到端加密'
+                        : '系统 CA（--fallback-no-pin）'}
                 </Badge>
               </div>
             ))}

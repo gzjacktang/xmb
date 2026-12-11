@@ -186,6 +186,7 @@ describe('v2.0.7-1 CDN / 反代 Agent 接入与对外地址', () => {
             agentConnectMode: 'direct',
             agentDirectHost: 'agent.example.com',
             trustCloudflare: false,
+            masterPublicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
           },
         };
       }
@@ -219,6 +220,8 @@ describe('v2.0.7-1 CDN / 反代 Agent 接入与对外地址', () => {
     });
 
     expect(screen.getByText('https://xmb.example.com/s/<SubID>')).toBeTruthy();
+    expect(screen.getByText('主控 Ed25519 主机公钥（--master-key）')).toBeTruthy();
+    expect(screen.getByText('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '下发至所有在线节点' }));
     await waitFor(() => {
@@ -244,21 +247,24 @@ describe('v2.0.7-1 CDN / 反代 Agent 接入与对外地址', () => {
     });
   });
 
-  it('NodeInstallModal 展示 Cloudflare 检测提示、CDN 无 pin 状态与备用地址', () => {
+  it('NodeInstallModal 展示 Cloudflare 检测提示、Ed25519 端到端加密与备用地址', () => {
     const info: AgentNodeProvisionResult = {
       node: makeAgentNode(),
       nodeToken: 'xmbt_plain_token',
       masterWsUrl: 'wss://xmb.example.com/xmb-agent/ws',
+      masterPublicKey: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
       certSha256: '',
+      insecureSkipTlsVerify: false,
       installCommand:
-        "curl -fsSL https://example.com/install-agent.sh | sudo bash -s -- --master 'wss://xmb.example.com/xmb-agent/ws' --token 'xmbt_plain_token' --no-pin --fallback-master 'wss://agent.example.com:20223/xmb-agent/ws' --fallback-pin 'PIN123'",
+        "curl -fsSL https://example.com/install-agent.sh | sudo bash -s -- --master 'wss://xmb.example.com/xmb-agent/ws' --token 'xmbt_plain_token' --master-key 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=' --no-pin --fallback-master 'wss://agent.example.com:20223/xmb-agent/ws' --fallback-no-pin --fallback-insecure-tls",
       connectMode: 'cdn',
       usePin: false,
       cloudflareDetected: true,
       fallbacks: [
         {
           masterUrl: 'wss://agent.example.com:20223/xmb-agent/ws',
-          certSha256: 'PIN123',
+          certSha256: '',
+          insecureSkipTlsVerify: true,
         },
       ],
     };
@@ -276,17 +282,20 @@ describe('v2.0.7-1 CDN / 反代 Agent 接入与对外地址', () => {
     expect(screen.getByText('检测到面板在 Cloudflare 后面')).toBeTruthy();
     expect(screen.getByRole('button', { name: '前往系统设置' })).toBeTruthy();
     expect(screen.getByText('经 CDN / 反代')).toBeTruthy();
-    expect(screen.getByText('系统 CA 校验（无 pin）')).toBeTruthy();
+    expect(screen.getByText('Ed25519 + X25519 端到端加密')).toBeTruthy();
+    expect(screen.getByText('BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=')).toBeTruthy();
     expect(screen.getByText('wss://agent.example.com:20223/xmb-agent/ws')).toBeTruthy();
+    expect(screen.getByText('端到端加密（--fallback-insecure-tls）')).toBeTruthy();
   });
 
-  it('NodeAgentLogsTab 展示当前接入地址、需重装状态并支持一键同步接入地址', async () => {
+  it('NodeAgentLogsTab 展示当前接入地址、端到端加密状态、需重装状态并支持一键同步接入地址', async () => {
     vi.spyOn(HttpUtil, 'get').mockResolvedValue({ success: true, msg: '', obj: { lines: [], offline: false } });
     const postSpy = vi.spyOn(HttpUtil, 'post').mockResolvedValue({ success: true, msg: 'ok', obj: makeAgentNode() });
 
     renderWithProviders(
       <NodeAgentLogsTab
         node={makeAgentNode({
+          agentE2e: true,
           activeMasterUrl: 'wss://xmb.example.com/xmb-agent/ws',
           endpointSyncState: 'unsupported',
           endpointSyncError: '该 Agent 版本过旧，请重跑安装命令',
@@ -298,6 +307,7 @@ describe('v2.0.7-1 CDN / 反代 Agent 接入与对外地址', () => {
       />,
     );
 
+    expect(screen.getByText('Ed25519 + X25519 加密')).toBeTruthy();
     expect(screen.getByText('wss://xmb.example.com/xmb-agent/ws')).toBeTruthy();
     expect(screen.getByText('需重装')).toBeTruthy();
 

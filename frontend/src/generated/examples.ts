@@ -27,14 +27,17 @@ export const EXAMPLES: Record<string, unknown> = {
     "fallbacks": [
       {
         "certSha256": "",
+        "insecureSkipTlsVerify": false,
         "masterUrl": ""
       }
     ],
+    "insecureSkipTlsVerify": false,
     "installCommand": "curl -fsSL https://raw.githubusercontent.com/gzjacktang/xmb/main/install-agent.sh | sudo bash -s -- --master 'wss://panel.example.com:2053/xmb-agent/ws' --token 'xmbt_example'",
+    "masterPublicKey": "AbCdEf0123456789+/0123456789abcdef012345678=",
     "masterWsUrl": "wss://panel.example.com:2053/xmb-agent/ws",
     "node": null,
     "nodeToken": "xmbt_0123456789abcdef0123456789abcdef0123456789abcdef",
-    "usePin": true
+    "usePin": false
   },
   "AllSetting": {
     "agentAutoUpgrade": false,
@@ -78,6 +81,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "hasApiToken": false,
     "hasTwoFactorToken": false,
     "hasWarpSecret": false,
+    "masterPublicKey": "",
     "pageSize": 0,
     "panelOutbound": "",
     "publicBaseURL": "",
@@ -437,6 +441,7 @@ export const EXAMPLES: Record<string, unknown> = {
   },
   "MasterEndpoint": {
     "certSha256": "",
+    "insecureSkipTlsVerify": false,
     "masterUrl": ""
   },
   "Msg": {
@@ -448,6 +453,7 @@ export const EXAMPLES: Record<string, unknown> = {
     "activeCount": 23,
     "activeMasterUrl": "",
     "address": "node1.example.com",
+    "agentE2e": false,
     "agentLatestVersion": "2.0.3",
     "agentTokenPrefix": "xmbt_a1b2",
     "agentUpgradeAt": 0,

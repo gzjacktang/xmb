@@ -82,6 +82,7 @@ export const AllSettingSchema = z.object({
   hasTwoFactorToken: z.boolean().optional(),
   hasApiToken: z.boolean().optional(),
   hasWarpSecret: z.boolean().optional(),
+  masterPublicKey: z.string().optional(),
 })
   .loose()
   .superRefine((data, ctx) => {

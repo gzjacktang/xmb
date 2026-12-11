@@ -127,13 +127,20 @@ export function NodeAgentLogsTab({
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <GlassCard className="space-y-3 p-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-[color:var(--xmb-text)]">
               Agent 与守护进程状态
             </h3>
-            <Badge tone={node.status === 'online' || isLocal ? 'green' : 'amber'}>
-              {isLocal ? '主控内置运行时' : node.status === 'online' ? 'WSS 在线' : '离线'}
-            </Badge>
+            <div className="flex items-center gap-1.5">
+              {!isLocal && node.status === 'online' ? (
+                <Badge tone={node.agentE2e ? 'green' : 'amber'}>
+                  {node.agentE2e ? 'Ed25519 + X25519 加密' : '旧版明文帧'}
+                </Badge>
+              ) : null}
+              <Badge tone={node.status === 'online' || isLocal ? 'green' : 'amber'}>
+                {isLocal ? '主控内置运行时' : node.status === 'online' ? 'WSS 在线' : '离线'}
+              </Badge>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 text-xs">

@@ -25,7 +25,9 @@ export interface AgentNodeProvisionResult {
   cloudflareDetected: boolean;
   connectMode: string;
   fallbacks?: MasterEndpoint[];
+  insecureSkipTlsVerify: boolean;
   installCommand: string;
+  masterPublicKey?: string;
   masterWsUrl: string;
   node?: Node | null;
   nodeToken?: string;
@@ -75,6 +77,7 @@ export interface AllSettingView {
   hasApiToken: boolean;
   hasTwoFactorToken: boolean;
   hasWarpSecret: boolean;
+  masterPublicKey: string;
   pageSize: number;
   panelOutbound: string;
   publicBaseURL: string;
@@ -424,6 +427,7 @@ export interface InboundOption {
 
 export interface MasterEndpoint {
   certSha256?: string;
+  insecureSkipTlsVerify?: boolean;
   masterUrl: string;
 }
 
@@ -437,6 +441,7 @@ export interface Node {
   activeCount: number;
   activeMasterUrl?: string;
   address: string;
+  agentE2e?: boolean;
   agentLatestVersion?: string;
   agentTokenPrefix?: string;
   agentUpgradeAt?: number;
