@@ -224,5 +224,22 @@ flowchart LR
   - 新增 RPC `update_master_endpoints`：已在线的 Agent 可由主控下发新的主 / 备地址与 pin，Agent 先用新配置试连成功后再写回 `agent.json`，失败则保留旧配置，便于不重装就从直连迁移到 CDN（或反过来）。旧版 Agent 返回 `unsupported method` 时标记为「需重装」。
 - ✅ **兼容与默认值**：以上设置项都是新增键值，默认值保持 v2.0.7 现有行为；已安装节点不受影响，只有切换模式时才需要重装或经 `update_master_endpoints` 下发。新增设置与安装信息结构体按规则加入 `tools/openapigen` 的 `StructAllow` 并重新生成前端类型。
 
+### 已确认（2026-12-11 v2.0.8 测试补充：Ed25519 + X25519 类 SSH 端到端加密握手与直连 Host 放行）
+背景：使用 90 天 ACME 证书时，基于叶子证书 `sha256(cert.Raw)` 的 `--pin` 会在每次续期时失效导致所有直连节点断线；且用户希望 Agent 对主控的身份校验与链路加密类似 SSH 握手（独立 Ed25519 主机密钥 + 临时 X25519 密钥协商），完全不依赖证书、域名或 CDN，同时防冒充与防中转窃听；另外排查发现设置 `webDomain` 时 `DomainValidatorMiddleware` 会拦截 `agentDirectHost` 返回 403（测试记录 2.0.8-1、2.0.8-2）。
+
+- ✅ **主控持久化 Ed25519 主机密钥 + 临时 X25519 端到端会话加密（类 SSH 完整握手，取代叶子证书 `--pin`）**：
+  - **密钥生成与持久化**：主控首次启动自动生成一对持久化的 Ed25519 主机密钥（私钥存数据库设置项或受保护密钥文件，公钥可展示/复制），与 TLS 证书完全解耦，90 天证书续期、换域名、套 Cloudflare 小黄云或反代均不影响主控身份。
+  - **类 SSH 完整握手与端到端帧加密**（全部使用 Go 标准库 `crypto/ecdh`、`crypto/ed25519`、`crypto/aes`、`crypto/cipher`、`crypto/hkdf`、`crypto/sha256`，零外部依赖，每连接内存开销仅数 KB）：
+    1. WebSocket 建连后，Agent 生成临时 **X25519** 密钥对与 32 字节随机 `clientNonce`，发给主控；
+    2. 主控生成临时 **X25519** 密钥对与 32 字节随机 `serverNonce`，使用持久化 **Ed25519 私钥**对完整握手摘要（`"xmb-master-e2e-v1" || clientEphemeralPub || serverEphemeralPub || clientNonce || serverNonce || tokenHash`）签名并返回；
+    3. Agent 使用本地 `--master-key` 验签，未通过立即断连并拒绝一切指令；
+    4. 双方基于 X25519 共享密钥 + 握手摘要经 HKDF-SHA256 派生出双向独立的 **AES-256-GCM** 会话密钥（上行/下行密钥分离，配合单调递增序号作 nonce 防重放），握手后的所有控制面帧（心跳、Xray 配置、密钥、防火墙规则、远程升级等）均在应用层端到端加密传输，具备前向保密。
+  - **安装与配置参数**：`agent.json` 新增 `masterKey`（Base64/Hex 编码的 Ed25519 公钥）与按地址可选的 `insecureSkipTlsVerify`（仅在配置了 `masterKey` 时允许开启，用于直连无匹配证书的灰云域名或 IP）；`install-agent.sh` 新增 `--master-key <pubkey>` 与 `--insecure-tls`，旧 `--pin` 参数与旧明文 WebSocket 帧协议保留向后兼容，确保已上线旧版 Agent 平滑过渡升级。
+  - **TLS 策略与安全效果**：
+    - 经 CDN / 反代或直连无证书灰云域名 / IP：无论外层是否经过 Cloudflare 终结 TLS 或跳过 TLS 域名校验，内层 X25519 + Ed25519 + AES-256-GCM 均保证**防主控冒充 + 防篡改 + 防中间人/CDN 窃听 + 前向保密**。
+  - **在线切换**：`update_master_endpoints` 同步支持下发 `masterKey` 与 `insecureSkipTlsVerify`，支持现有在线节点一键从旧 `--pin` 切换到 Ed25519 + X25519 加密握手，无需逐台重装。
+- ✅ **修复 `DomainValidatorMiddleware` 拦截 `agentDirectHost` 导致 403**：
+  - 当系统设置了 `webDomain` 时，`DomainValidatorMiddleware` 在 Agent WebSocket 路径上必须放行已配置的 `agentDirectHost`（以及 `publicBaseURL` 的主机名），确保面板设置访问域名限制的同时，Agent 通过灰云直连域名或对外地址仍可正常完成 WebSocket 升级。
+
 ### 待确认
 - 暂无，可以按 P0 第 8 节开工。
